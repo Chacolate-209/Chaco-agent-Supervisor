@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}推荐 · BiliNote{% endblock %}
+{% block content %}
+<div class="card">
+  <h2 style="margin-top:0">基于画像的推荐</h2>
+  <p class="muted">多路搜索召回 + 标签/关键词/热度/时长加权打分</p>
+</div>
+<div class="card">
+  <table>
+    <thead>
+      <tr><th>分数</th><th>BV</th><th>标题</th><th>理由</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for it in items %}
+      <tr>
+        <td>{{ '%.3f'|format(it.score) }}</td>
+        <td><a href="{{ it.video.url }}" target="_blank">{{ it.video.bvid }}</a></td>
+        <td>{{ it.video.title[:50] }}</td>
+        <td class="muted">{{ it.reasons[:2]|join('; ') }}</td>
+        <td>
+          <form method="post" action="/recommend/add">
+            <input type="hidden" name="bvid" value="{{ it.video.bvid }}" />
+            <button type="submit">入库</button>
+          </form>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" class="muted">无推荐结果。请在 config 中配置 profile.keywords / tags。</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

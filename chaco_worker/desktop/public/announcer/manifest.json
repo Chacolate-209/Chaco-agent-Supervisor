@@ -1,0 +1,98 @@
+{
+  "version": 1,
+  "provider": "elevenlabs",
+  "voice": {
+    "id": "MPXgVG4s6iSReUMOYiir",
+    "model_id": "eleven_multilingual_v2",
+    "output_format": "mp3_44100_128"
+  },
+  "cues": {
+    "panel.open": [
+      "/announcer/panel-open-01.mp3",
+      "/announcer/panel-open-02.mp3",
+      "/announcer/panel-open-03.mp3"
+    ],
+    "panel.close": [
+      "/announcer/panel-close-01.mp3",
+      "/announcer/panel-close-02.mp3"
+    ],
+    "sync.start": [
+      "/announcer/sync-start-01.mp3",
+      "/announcer/sync-start-02.mp3"
+    ],
+    "sync.success": [
+      "/announcer/sync-success-01.mp3",
+      "/announcer/sync-success-02.mp3"
+    ],
+    "sync.failure": [
+      "/announcer/sync-failure-01.mp3",
+      "/announcer/sync-failure-02.mp3"
+    ],
+    "pairing.start": [
+      "/announcer/pairing-start-01.mp3",
+      "/announcer/pairing-start-02.mp3"
+    ],
+    "pairing.success": [
+      "/announcer/pairing-success-01.mp3",
+      "/announcer/pairing-success-02.mp3"
+    ],
+    "floatmd.open": [
+      "/announcer/floatmd-open-01.mp3",
+      "/announcer/floatmd-open-02.mp3"
+    ],
+    "capture.start": [
+      "/announcer/capture-start-01.mp3",
+      "/announcer/capture-start-02.mp3"
+    ],
+    "capture.ask": [
+      "/announcer/capture-ask-01.mp3",
+      "/announcer/capture-ask-02.mp3"
+    ],
+    "capture.translate": [
+      "/announcer/capture-translate-01.mp3",
+      "/announcer/capture-translate-02.mp3"
+    ],
+    "capture.success": [
+      "/announcer/capture-success-01.mp3",
+      "/announcer/capture-success-02.mp3"
+    ],
+    "file.open": [
+      "/announcer/file-open-01.mp3",
+      "/announcer/file-open-02.mp3"
+    ],
+    "transfer.upload.start": [
+      "/announcer/transfer-upload-start-01.mp3",
+      "/announcer/transfer-upload-start-02.mp3"
+    ],
+    "transfer.upload.success": [
+      "/announcer/transfer-upload-success-01.mp3",
+      "/announcer/transfer-upload-success-02.mp3"
+    ],
+    "transfer.download.start": [
+      "/announcer/transfer-download-start-01.mp3",
+      "/announcer/transfer-download-start-02.mp3"
+    ],
+    "transfer.download.success": [
+      "/announcer/transfer-download-success-01.mp3",
+      "/announcer/transfer-download-success-02.mp3"
+    ],
+    "agent.terminal": [
+      "/announcer/agent-terminal-01.mp3",
+      "/announcer/agent-terminal-02.mp3"
+    ],
+    "shortcut.add": [
+      "/announcer/shortcut-add-01.mp3"
+    ],
+    "shortcut.open": [
+      "/announcer/shortcut-open-01.mp3",
+      "/announcer/shortcut-open-02.mp3"
+    ],
+    "shortcut.remove": [
+      "/announcer/shortcut-remove-01.mp3"
+    ],
+    "operation.failed": [
+      "/announcer/operation-failed-01.mp3",
+      "/announcer/operation-failed-02.mp3"
+    ]
+  }
+}

@@ -1,0 +1,158 @@
+# =============================================================================
+# Chaco / Chaco-supervisor root ignore
+# Remote target: git@github.com:Chacolate-209/Chaco-agent-Supervisor.git
+# Policy: runtime data stays local; commit code, docs, and lockfiles only.
+# =============================================================================
+
+# ----- runtime & local state (do not publish) -----
+/data/
+/logs/
+/home_fixtures/
+.agent_toolkit/
+/.codex-build/
+/.deepseek-harness/
+/.tmp/
+/.tmp_test_logs/
+/.tmpbuild/
+/_tasks/
+/deliverables/
+server/data/
+server/output/
+server/scripts/generated/
+server/scripts/agent_toolkit_real_task_runs/
+server/scripts/agent_toolkit_runtime_smoke/
+server/scripts/agent_toolkit_file_read_strategy_runs/
+server/scripts/team*_result*.json
+server/scripts/team*_run_after*.json
+server/scripts/**/__pycache__/
+
+# ----- secrets & local machine config -----
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.p12
+*.keystore
+password.json
+**/local.properties
+**/secrets/
+**/credentials/
+**/service-account*.json
+
+# ----- Python -----
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+*.egg-info/
+.eggs/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+*.tmp
+*.temp
+*.bak
+*.swp
+*~
+
+# ----- Node / frontend (chat) -----
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+chat/dist/
+chat/dist-electron*/
+chat/.desktop/
+chat/upload/
+chat/desktop-env/desktop-python-manifest.json
+
+# Keep lockfile for reproducible installs
+# (package-lock.json / pnpm-lock.yaml are tracked on purpose)
+
+# ----- Android (AI_Receiver) -----
+AI_Receiver/.gradle/
+AI_Receiver/.gradle_user/
+AI_Receiver/build/
+AI_Receiver/app/build/
+AI_Receiver/captures/
+AI_Receiver/.cxx/
+AI_Receiver/.externalNativeBuild/
+AI_Receiver/local.properties
+*.iml
+*.apk
+*.aab
+
+# ----- Worker desktop / packaging -----
+chaco_worker/desktop/node_modules/
+chaco_worker/desktop/dist/
+chaco_worker/desktop/dist-host/
+chaco_worker/desktop/dist-worker/
+chaco_worker/desktop/src-tauri/target/
+chaco_worker/desktop/src-tauri/gen/
+chaco_worker/apps/floatmd/dist/
+chaco_worker/apps/floatmd/build/
+chaco_worker/apps/floatmd/*.egg-info/
+chaco_worker/apps/floatmd/.pytest_cache/
+chaco_worker/voice-candidates/
+chaco_worker/**/__pycache__/
+desktop_skill/**/__pycache__/
+desktop_skill/.pytest_cache/
+FloatMD/.pytest_cache/
+
+# ----- editors / OS -----
+.idea/
+.vscode/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+.DS_Store
+Thumbs.db
+desktop.ini
+~$*
+
+# ----- docs scratch / office temp -----
+doc/tmp_*
+doc/~$*
+**/~$*
+
+# ----- unrelated local packages / notes -----
+/manyfishes-*/
+/doc/plugin-factbook.md
+/doc/plugin-haoduoyu.md
+/target/
+
+# ----- large / regenerated media caches (if ever outside data/) -----
+*.wav
+*.mp3
+*.mp4
+!chat/public/**/*.mp3
+!chat/public/**/*.mp4
+!chaco_worker/desktop/public/announcer/**/*.mp3
+*.safetensors
+*.gguf
+*.bin
+!**/gradle-wrapper.jar
+
+# ----- optional local notes -----
+*.log
+*.sqlite
+*.sqlite3
+*.db
+*.db-shm
+*.db-wal
+!**/fixtures/**/*.sqlite
+!**/fixtures/**/*.db

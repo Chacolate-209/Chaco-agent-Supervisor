@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="360dp"
+    android:height="640dp"
+    android:viewportWidth="360"
+    android:viewportHeight="640">
+
+    <!-- Subtle honeycomb / tech lines overlay (low opacity) -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M43,61 L69,61 L82,84 L69,107 L43,107 L30,84 Z"
+        android:strokeColor="@color/ai_glow"
+        android:strokeWidth="1.2" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M118,40 L144,40 L157,63 L144,86 L118,86 L105,63 Z"
+        android:strokeColor="@color/ai_glow"
+        android:strokeWidth="1.1" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M278,86 L304,86 L317,109 L304,132 L278,132 L265,109 Z"
+        android:strokeColor="@color/ai_glow"
+        android:strokeWidth="1.1" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M248,470 L274,470 L287,493 L274,516 L248,516 L235,493 Z"
+        android:strokeColor="@color/ai_glow"
+        android:strokeWidth="1.2" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M70,520 L96,520 L109,543 L96,566 L70,566 L57,543 Z"
+        android:strokeColor="@color/ai_glow"
+        android:strokeWidth="1.1" />
+
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M82,84 L105,63"
+        android:strokeColor="@color/ai_glow"
+        android:strokeWidth="1" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M157,63 L265,109"
+        android:strokeColor="@color/ai_glow"
+        android:strokeWidth="1" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M109,543 L235,493"
+        android:strokeColor="@color/ai_glow"
+        android:strokeWidth="1" />
+
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M34,150 L110,150 L110,226 L34,226 Z"
+        android:strokeColor="@color/ai_glow"
+        android:strokeWidth="1"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M250,210 L326,210 L326,286 L250,286 Z"
+        android:strokeColor="@color/ai_glow"
+        android:strokeWidth="1"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round" />
+</vector>

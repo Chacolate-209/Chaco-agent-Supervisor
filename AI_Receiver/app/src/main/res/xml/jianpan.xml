@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Keyboard xmlns:android="http://schemas.android.com/apk/res/android"
+    android:keyWidth="24%p"
+    android:horizontalGap="1%p"
+    android:verticalGap="1%p"
+    android:keyHeight="60dp">
+    <Row>
+        <Key android:codes="49" android:keyLabel="1" android:keyEdgeFlags="left"/>
+        <Key android:codes="50" android:keyLabel="2"/>
+        <Key android:codes="51" android:keyLabel="3"/>
+        <Key android:codes="-1" android:keyLabel="删除" android:keyWidth="24%p" android:isRepeatable="true" android:keyEdgeFlags="right"/>
+    </Row>
+    <Row>
+        <Key android:codes="52" android:keyLabel="4" android:keyEdgeFlags="left"/>
+        <Key android:codes="53" android:keyLabel="5"/>
+        <Key android:codes="54" android:keyLabel="6"/>
+        <Key android:codes="-3" android:keyLabel="清空" android:keyWidth="24%p" android:keyEdgeFlags="right"/>
+    </Row>
+    <Row>
+        <Key android:codes="55" android:keyLabel="7" android:keyEdgeFlags="left"/>
+        <Key android:codes="56" android:keyLabel="8"/>
+        <Key android:codes="57" android:keyLabel="9"/>
+        <Key android:codes="-2" android:keyLabel="确定" android:keyWidth="24%p" android:keyEdgeFlags="right"/>
+    </Row>
+    <Row>
+        <Key android:codes="46" android:keyLabel="." android:keyWidth="24%p" android:keyEdgeFlags="left"/>
+        <Key android:codes="48" android:keyLabel="0" android:keyWidth="49%p"/>
+        <Key android:codes="-4" android:keyLabel="取消" android:keyWidth="24%p" android:keyEdgeFlags="right"/>
+    </Row>
+</Keyboard>

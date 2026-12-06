@@ -1,0 +1,9 @@
+npm config edit
+registry=https://registry.npmmirror.com
+electron_mirror=https://cdn.npmmirror.com/binaries/electron/
+electron_builder_binaries_mirror=https://npmmirror.com/mirrors/electron-builder-binaries/
+npm run dev
+
+$env:NODE_ENV="development"
+
+node_modules\.bin\electron.cmd .这个有用

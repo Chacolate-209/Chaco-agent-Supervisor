@@ -1,0 +1,8 @@
+name: chaco-desktop-build-source
+dependencies:
+  - python=3.11
+metadata:
+  source_python: null
+  reuse_prepared_runtime: false
+  packaged_requirements: requirements-desktop-lock.txt
+  note: the developer Conda environment is intentionally not exported; only the packaged runtime lock is authoritative

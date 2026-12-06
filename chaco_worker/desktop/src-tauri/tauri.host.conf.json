@@ -1,0 +1,26 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Chaco 主系统面板",
+  "identifier": "com.chaco.panel.host",
+  "build": {
+    "beforeBuildCommand": "npm run build:host",
+    "frontendDist": "../dist-host"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "worker-float",
+        "title": "Chaco 主系统面板",
+        "width": 250,
+        "height": 170,
+        "minWidth": 250,
+        "minHeight": 170,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true
+      }
+    ]
+  }
+}

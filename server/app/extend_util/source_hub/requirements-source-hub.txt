@@ -1,0 +1,15 @@
+# Source Hub channel dependencies — install into the *same* Chaco Python env.
+# Do NOT create a separate venv for the Bilibili / github / topic_news channels.
+#
+# Already covered by desktop-lock (do not duplicate unless missing):
+#   requests, httpx, openai, pydantic, PyYAML, python-dotenv, funasr
+
+# Needed directly by the bundled Bilibili media downloader.  Keep it explicit:
+# the regular Anaconda development interpreter does not necessarily use desktop-lock.
+yt-dlp>=2024.8.0
+#
+# Extra packages required for bilibili channel:
+bilibili-api-python>=16.2.0
+qrcode[pil]>=7.4.0
+
+# System package (not pip): ffmpeg  — required for bilibili audio extract

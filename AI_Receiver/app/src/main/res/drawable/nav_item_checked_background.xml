@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 主背景 -->
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/ai_primary_container" />
+            <corners android:radius="12dp" />
+            <stroke
+                android:width="0.5dp"
+                android:color="#2276B8FF" />
+        </shape>
+    </item>
+
+    <!-- 左侧蓝色指示条 -->
+    <item
+        android:width="3dp"
+        android:gravity="start|center_vertical"
+        android:top="8dp"
+        android:bottom="8dp">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/ai_primary_variant" />
+            <corners android:radius="2dp" />
+        </shape>
+    </item>
+</layer-list>

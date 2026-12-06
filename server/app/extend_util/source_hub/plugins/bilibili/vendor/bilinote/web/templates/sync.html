@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}同步 · BiliNote{% endblock %}
+{% block content %}
+<div class="card">
+  <h2 style="margin-top:0">同步历史 / 收藏</h2>
+  {% if not logged_in %}
+  <p class="muted">未登录。请在终端执行：</p>
+  <pre style="background:#0d1218;padding:0.75rem;border-radius:8px">python -m bilinote auth login
+# 或
+python -m bilinote auth set --cookie 'SESSDATA=...; bili_jct=...'</pre>
+  {% else %}
+  <p class="muted">已配置登录 Cookie。也可在 CLI 使用更完整的筛选入库。</p>
+  <div class="row">
+    <form method="post" action="/sync/history">
+      <button type="submit">同步最近历史并入库</button>
+    </form>
+    <form method="post" action="/sync/favorites">
+      <button class="secondary" type="submit">同步全部收藏夹并入库</button>
+    </form>
+  </div>
+  {% endif %}
+  {% if msg %}<p style="margin-top:1rem">{{ msg }}</p>{% endif %}
+</div>
+{% endblock %}

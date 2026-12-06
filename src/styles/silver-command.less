@@ -1,0 +1,925 @@
+/*
+ * Chaco silver command-room theme.
+ * Layout and behavior stay in the owning Vue components. This layer only
+ * defines the shared material, frame and state language for the desktop UI.
+ */
+
+:root {
+  color-scheme: light;
+
+  --command-silver-0: #fbfcfc;
+  --command-silver-1: #eef1f1;
+  --command-silver-2: #d8dfe1;
+  --command-silver-3: #b7c0c4;
+  --command-silver-4: #89959b;
+  --command-ink: #222a2e;
+  --command-ink-soft: #526068;
+  --command-ink-faint: #7b878d;
+
+  --command-gold: #a8843f;
+  --command-gold-bright: #c6a45c;
+  --command-gold-dark: #715524;
+  --command-gold-rgb: 168, 132, 63;
+
+  --command-blue: #3f6c8b;
+  --command-blue-bright: #6f9bb6;
+  --command-blue-dark: #294f68;
+  --command-blue-rgb: 63, 108, 139;
+
+  --command-line: rgba(var(--command-gold-rgb), 0.34);
+  --command-line-strong: rgba(var(--command-gold-rgb), 0.64);
+  --command-line-blue: rgba(var(--command-blue-rgb), 0.44);
+  --command-shadow: 0 22px 54px rgba(46, 56, 61, 0.2);
+  --command-panel-shadow:
+    0 20px 48px rgba(48, 58, 63, 0.18),
+    inset 0 1px rgba(255, 255, 255, 0.96),
+    inset 0 -1px rgba(75, 90, 98, 0.18);
+
+  --command-metal:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.045) 0 1px, rgba(68, 84, 92, 0.018) 1px 3px),
+    linear-gradient(118deg, #fbfcfc 0%, #d7dddf 28%, #f7f8f7 49%, #c6ced1 73%, #ecefee 100%);
+  --command-metal-soft:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.06) 0 1px, transparent 1px 3px),
+    linear-gradient(125deg, rgba(249, 250, 249, 0.96), rgba(215, 221, 223, 0.94) 58%, rgba(238, 241, 240, 0.96));
+  --command-metal-recess:
+    linear-gradient(180deg, rgba(203, 211, 214, 0.78), rgba(244, 246, 245, 0.92));
+
+  /* Compatibility tokens used by existing pages while their local styles are retained. */
+  --tech-bg-0: #dbe0e1;
+  --tech-bg-1: #e9ecec;
+  --tech-bg-2: #c8d0d3;
+  --tech-bg-3: #eef0ef;
+  --tech-surface: rgba(255, 255, 255, 0.55);
+  --tech-surface-2: rgba(255, 255, 255, 0.38);
+  --tech-surface-3: rgba(255, 255, 255, 0.24);
+  --tech-text: var(--command-ink);
+  --tech-text-muted: var(--command-ink-soft);
+  --tech-text-faint: var(--command-ink-faint);
+  --tech-blue: var(--command-blue);
+  --tech-blue-2: var(--command-blue-bright);
+  --tech-cyan: var(--command-gold);
+  --tech-silver: #f6f8f8;
+  --tech-blue-rgb: var(--command-blue-rgb);
+  --tech-blue2-rgb: 111, 155, 182;
+  --tech-cyan-rgb: var(--command-gold-rgb);
+  --tech-silver-rgb: 246, 248, 248;
+  --tech-border: var(--command-line);
+  --tech-border-blue: var(--command-line-blue);
+  --tech-border-strong: var(--command-line-strong);
+  --tech-accent-gradient: linear-gradient(145deg, var(--command-gold-bright), var(--command-gold-dark));
+  --tech-accent-gradient-soft: linear-gradient(135deg, rgba(var(--command-gold-rgb), 0.13), rgba(var(--command-blue-rgb), 0.08));
+  --tech-text-gradient: linear-gradient(120deg, #20292e, #3e596a 55%, #86682f);
+  --tech-border-gradient: linear-gradient(135deg, rgba(255,255,255,.9), rgba(var(--command-gold-rgb),.54), rgba(var(--command-blue-rgb),.34), rgba(255,255,255,.78));
+  --tech-border-gradient-strong: linear-gradient(135deg, #fff, rgba(var(--command-gold-rgb),.78), rgba(var(--command-blue-rgb),.58), #eef1f1);
+  --tech-bg-gradient: linear-gradient(118deg, #e5e8e8 0%, #f5f6f5 48%, #cbd2d4 100%);
+  --tech-bg-glow:
+    radial-gradient(circle at 16% 12%, rgba(255,255,255,.78), transparent 45%),
+    radial-gradient(circle at 84% 82%, rgba(var(--command-blue-rgb),.1), transparent 48%),
+    radial-gradient(circle at 62% 18%, rgba(var(--command-gold-rgb),.09), transparent 38%);
+  --tech-app-bg: var(--tech-bg-glow), var(--tech-bg-gradient);
+  --tech-shadow-1: 0 12px 28px rgba(49, 60, 65, 0.16);
+  --tech-shadow-2: 0 24px 58px rgba(44, 54, 59, 0.22);
+}
+
+html,
+body {
+  background: var(--tech-app-bg);
+  color: var(--command-ink);
+}
+
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(112deg, transparent 8%, rgba(255,255,255,.42) 31%, transparent 43%),
+    repeating-linear-gradient(0deg, rgba(255,255,255,.075) 0 1px, rgba(77,93,101,.027) 1px 3px);
+  mix-blend-mode: soft-light;
+  opacity: .78;
+}
+
+*::-webkit-scrollbar-track { background: rgba(92, 105, 111, .08); }
+*::-webkit-scrollbar-thumb {
+  border: 2px solid rgba(238, 241, 240, .88);
+  border-radius: 0;
+  background: linear-gradient(180deg, var(--command-gold), var(--command-blue));
+}
+*::-webkit-scrollbar-thumb:hover { background: linear-gradient(180deg, var(--command-gold-bright), var(--command-blue-bright)); }
+
+/* Global shell: intentionally no persistent navigation rail. */
+#app .app-container,
+#app .app-shell,
+#app .route-host {
+  color: var(--command-ink);
+  background: transparent;
+}
+
+#app .home-return {
+  border: 1px solid rgba(var(--command-gold-rgb), .7);
+  border-radius: 0;
+  color: var(--command-blue-dark);
+  background: var(--command-metal-soft);
+  box-shadow: var(--command-panel-shadow), inset 0 0 0 3px rgba(255,255,255,.54);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 9px) 100%, 9px 100%);
+  backdrop-filter: none;
+}
+#app .home-return::after { background: var(--command-gold); box-shadow: 0 0 8px rgba(var(--command-gold-rgb), .38); }
+#app .home-return:hover { border-color: var(--command-gold); background: linear-gradient(145deg, #fff, #cdd4d6); }
+#app .home-return .anticon { color: var(--command-blue) !important; }
+
+/* Ant Design controls and floating surfaces. */
+#app .ant-btn {
+  border-radius: 0;
+  border-color: rgba(var(--command-gold-rgb), .42);
+  color: var(--command-ink);
+  background: linear-gradient(180deg, rgba(255,255,255,.84), rgba(215,221,223,.82));
+  box-shadow: inset 0 1px rgba(255,255,255,.9);
+}
+#app .ant-btn:hover { color: var(--command-blue-dark); border-color: var(--command-blue); }
+#app .ant-btn-primary {
+  color: #fffaf0;
+  border-color: var(--command-gold-dark);
+  background: linear-gradient(145deg, var(--command-gold-bright), var(--command-gold-dark));
+}
+#app .ant-input,
+#app .ant-input-affix-wrapper,
+#app .ant-select-selector,
+#app textarea,
+#app select {
+  border-radius: 0 !important;
+  border-color: rgba(var(--command-gold-rgb), .38) !important;
+  color: var(--command-ink) !important;
+  background: linear-gradient(180deg, #fbfcfc, #e4e8e9) !important;
+  box-shadow: inset 0 1px 2px rgba(49,64,71,.1) !important;
+}
+#app .ant-input:focus,
+#app .ant-input-affix-wrapper-focused,
+#app textarea:focus,
+#app select:focus {
+  border-color: rgba(var(--command-blue-rgb), .72) !important;
+  box-shadow: inset 3px 0 var(--command-blue) !important;
+  outline: none;
+}
+
+.ant-drawer-content,
+.ant-modal-content,
+.ant-popover-inner,
+.ant-dropdown-menu {
+  color: var(--command-ink) !important;
+  border: 1px solid rgba(var(--command-gold-rgb), .54) !important;
+  border-radius: 0 !important;
+  background: var(--command-metal-soft) !important;
+  box-shadow: var(--command-shadow) !important;
+}
+.ant-drawer-header,
+.ant-modal-header { border-bottom-color: rgba(var(--command-gold-rgb), .28) !important; background: transparent !important; }
+.ant-modal-title,
+.ant-drawer-title { color: var(--command-ink) !important; }
+
+/* Home remains the only global navigation surface. */
+#app .home-command {
+  color: var(--command-ink);
+  background-color: #cbd2d5;
+  background-image:
+    linear-gradient(90deg, rgba(47,86,112,.035), transparent 35%, rgba(255,255,255,.045) 62%, rgba(47,86,112,.025)),
+    var(--home-backdrop);
+  background-position: center, center;
+  background-size: cover, cover;
+  background-repeat: no-repeat;
+}
+#app .home-command::before { opacity: 1; }
+#app .home-haze--one { background: rgba(var(--command-gold-rgb), .12); }
+#app .home-haze--two { background: rgba(var(--command-blue-rgb), .12); }
+#app .home-mark,
+#app .command-heading__eyebrow { color: #80632c; }
+#app .command-heading h1 { color: var(--command-ink); text-shadow: 0 1px rgba(255,255,255,.9); }
+#app .command-card {
+  border: 1px solid rgba(var(--command-gold-rgb), .5);
+  border-radius: 0;
+  color: var(--command-ink);
+  background: var(--command-metal-soft);
+  box-shadow: var(--command-panel-shadow), inset 0 0 0 3px rgba(255,255,255,.58);
+}
+#app .command-card::before {
+  border-color: rgba(var(--command-blue-rgb), .18);
+  border-radius: 0;
+}
+#app .command-card:hover {
+  border-color: rgba(var(--command-gold-rgb), .9);
+  color: var(--command-blue-dark);
+  background: linear-gradient(135deg, #fff, #d9dcce 54%, #d4dfe4);
+  box-shadow: 0 22px 46px rgba(48,58,63,.2), inset 3px 0 var(--command-blue);
+}
+#app .command-card__index,
+#app .command-card__edge { color: var(--command-gold-dark); background: var(--command-gold); }
+#app .command-card__icon { color: var(--command-blue); }
+#app .utility-button {
+  border-radius: 0;
+  border-color: rgba(var(--command-gold-rgb), .46);
+  color: var(--command-ink-soft);
+  background: rgba(247,249,248,.76);
+}
+
+/* Intact: geometry is deliberately unchanged. */
+#app .main-container { color: var(--command-ink); background: transparent; }
+#app .main-container .chat,
+#app .semantic-memory-window {
+  border: 1px solid rgba(var(--command-gold-rgb), .62);
+  border-radius: 0;
+  outline: 1px solid rgba(255,255,255,.82);
+  outline-offset: -4px;
+  background: var(--command-metal);
+  box-shadow: var(--command-panel-shadow);
+  backdrop-filter: none;
+  clip-path: polygon(0 0, calc(100% - 15px) 0, 100% 15px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+}
+#app .main-container .chat::before {
+  border-radius: 0;
+  opacity: .88;
+}
+#app .semantic-memory-window::before {
+  border-radius: 0;
+  background: linear-gradient(90deg, transparent, var(--command-gold) 42%, var(--command-blue) 72%, transparent);
+  opacity: .8;
+}
+#app .chat-header,
+#app .semantic-memory-window .panel-header {
+  color: var(--command-ink);
+  border-bottom: 1px solid rgba(var(--command-gold-rgb), .38);
+  background:
+    linear-gradient(90deg, rgba(var(--command-gold-rgb),.065), transparent 48%),
+    repeating-linear-gradient(0deg, rgba(255,255,255,.1) 0 1px, transparent 1px 3px);
+  box-shadow: 0 1px rgba(255,255,255,.82);
+}
+#app .chat-title-group h2,
+#app .semantic-memory-window .panel-title,
+#app .semantic-memory-window .agent-card-title,
+#app .semantic-memory-window .package-title { color: var(--command-ink); }
+#app .conversation-caption,
+#app .semantic-memory-window .panel-subtitle,
+#app .semantic-memory-window .agent-card-meta,
+#app .semantic-memory-window .package-meta,
+#app .semantic-memory-window .agent-card-task { color: var(--command-ink-soft); }
+#app .connection-status.connected {
+  color: var(--command-blue-dark);
+  border-color: rgba(var(--command-blue-rgb),.42);
+  background: rgba(var(--command-blue-rgb),.07);
+  box-shadow: none;
+}
+#app .connection-status.connected::before { background: var(--command-blue); box-shadow: 0 0 8px rgba(var(--command-blue-rgb),.5); }
+#app .connection-status.disconnected,
+#app .connection-status.error {
+  color: var(--command-gold-dark);
+  border-color: rgba(var(--command-gold-rgb),.46);
+  background: rgba(var(--command-gold-rgb),.075);
+  box-shadow: none;
+}
+#app .connection-status.disconnected::before,
+#app .connection-status.error::before { background: var(--command-gold); box-shadow: 0 0 8px rgba(var(--command-gold-rgb),.5); }
+#app .chat-box { color: var(--command-ink); background: rgba(247,249,248,.42); }
+#app .welcome-message h1 { color: var(--command-ink); }
+#app .suggestion-card,
+#app .message-window-banner,
+#app .conversation-item {
+  border-color: rgba(var(--command-gold-rgb),.32);
+  border-radius: 0;
+  color: var(--command-ink);
+  background: rgba(255,255,255,.44);
+  box-shadow: inset 0 1px rgba(255,255,255,.72);
+}
+#app .suggestion-card:hover,
+#app .conversation-item:hover,
+#app .conversation-item.active {
+  border-color: rgba(var(--command-gold-rgb),.72);
+  color: var(--command-blue-dark);
+  background: linear-gradient(90deg, rgba(var(--command-blue-rgb),.08), rgba(var(--command-gold-rgb),.07));
+  transform: none;
+}
+#app .conversation-item__time,
+#app .conversation-item__meta,
+#app .conversation-item__preview { color: var(--command-ink-faint); }
+#app .input-box {
+  border-top: 1px solid rgba(var(--command-gold-rgb),.62);
+  background: var(--command-metal-recess);
+  box-shadow: 0 -1px rgba(255,255,255,.88), 0 -12px 28px rgba(50,61,66,.12);
+}
+
+/* Memory and delegated agents remain inside the existing left window. */
+#app .semantic-memory-window .panel-count,
+#app .semantic-memory-window .header-button.compact { color: var(--command-gold-dark); background: rgba(var(--command-gold-rgb),.09); }
+#app .semantic-memory-window .panel-top-tabs { gap: 0; }
+#app .semantic-memory-window .top-tab {
+  border-color: rgba(var(--command-gold-rgb),.3);
+  border-radius: 0;
+  color: var(--command-ink-soft);
+  background: rgba(255,255,255,.36);
+}
+#app .semantic-memory-window .top-tab.active {
+  color: var(--command-blue-dark);
+  border-color: rgba(var(--command-blue-rgb),.55);
+  background: linear-gradient(90deg, rgba(var(--command-blue-rgb),.11), rgba(var(--command-gold-rgb),.055));
+  box-shadow: inset 3px 0 var(--command-blue);
+}
+#app .semantic-memory-window .panel-body,
+#app .semantic-memory-window .content-area { color: var(--command-ink); }
+#app .semantic-memory-window .reference-summary { color: var(--command-ink-soft); border-color: rgba(var(--command-gold-rgb),.25); }
+#app .semantic-memory-window .agent-card,
+#app .semantic-memory-window .package-card,
+#app .semantic-memory-window .empty-state {
+  border-color: rgba(var(--command-gold-rgb),.3);
+  border-radius: 0;
+  color: var(--command-ink-soft);
+  background: rgba(255,255,255,.38);
+}
+#app .semantic-memory-window .agent-card:hover,
+#app .semantic-memory-window .package-card:hover,
+#app .semantic-memory-window .agent-card.highlighted {
+  border-color: rgba(var(--command-blue-rgb),.58);
+  background: rgba(var(--command-blue-rgb),.08);
+  box-shadow: inset 3px 0 var(--command-blue);
+}
+#app .semantic-memory-window .header-button,
+#app .semantic-memory-window .text-button,
+#app .semantic-memory-window .filter-chip {
+  border-radius: 0;
+  color: var(--command-ink-soft);
+  background: rgba(255,255,255,.48);
+  box-shadow: inset 0 0 0 1px rgba(var(--command-gold-rgb),.32);
+}
+#app .semantic-memory-window .filter-chip.active { color: var(--command-blue-dark); background: rgba(var(--command-blue-rgb),.1); box-shadow: inset 3px 0 var(--command-blue); }
+#app .memory-modal { color: var(--command-ink); border-radius: 0; background: var(--command-metal-soft); }
+
+/* Supervisor messages: gold user edge, steel-blue Chaco edge. */
+#app .message-box { color: var(--command-ink); }
+#app .message-box .message-header,
+#app .message-box .role { color: var(--command-ink-soft); }
+#app .message-box .avatar {
+  border: 1px solid rgba(var(--command-gold-rgb),.54);
+  border-radius: 0;
+  color: var(--command-ink);
+  background: var(--command-metal-soft);
+  transform: rotate(45deg);
+}
+#app .message-box .avatar::first-letter { transform: rotate(-45deg); }
+#app .message-box .message-body { color: var(--command-ink); }
+#app .message-box .message-block {
+  border-color: rgba(var(--command-gold-rgb),.32);
+  border-radius: 0;
+  color: var(--command-ink);
+  background: rgba(255,255,255,.42);
+  box-shadow: inset 0 1px rgba(255,255,255,.66);
+}
+#app .message-box.received .message-block,
+#app .message-box.sent .message-block {
+  border-left: 0;
+  border-right: 0;
+  background: transparent;
+}
+#app .message-box .block-label,
+#app .message-box .step-badge { color: var(--command-blue-dark); border-color: rgba(var(--command-blue-rgb),.36); background: rgba(var(--command-blue-rgb),.07); }
+#app .message-box .message-block.cli_terminal { border: 0; background: transparent; box-shadow: none; }
+
+/* CLI terminals keep a dark inset screen, using only silver/gold/steel-blue accents. */
+#app .cli-terminal,
+#app .native-cli-terminal {
+  border: 1px solid rgba(var(--command-blue-rgb),.68);
+  border-radius: 0;
+  color: #c1ccd1;
+  background: #091017;
+  box-shadow: inset 0 0 34px rgba(25,63,88,.28), 0 0 0 1px rgba(var(--command-gold-rgb),.2);
+}
+#app .cli-terminal .terminal-header,
+#app .native-cli-terminal .terminal-header {
+  color: #d5dfe3;
+  border-bottom-color: rgba(var(--command-gold-rgb),.4);
+  background: linear-gradient(90deg, #101b22, #0b1218);
+}
+#app .cli-terminal .terminal-lights i { border-radius: 0; background: #89959b; }
+#app .cli-terminal .terminal-lights i:first-child { background: var(--command-gold); }
+#app .cli-terminal .terminal-lights i:nth-child(2) { background: #aeb7ba; }
+#app .cli-terminal .terminal-lights i:last-child { background: var(--command-blue-bright); }
+#app .cli-terminal .terminal-state.running,
+#app .cli-terminal .terminal-line.reply .terminal-prefix,
+#app .cli-terminal .terminal-line.stdout .terminal-prefix,
+#app .cli-terminal .cursor { color: var(--command-blue-bright); background: var(--command-blue-bright); }
+#app .cli-terminal .terminal-line.status .terminal-prefix,
+#app .cli-terminal .terminal-line.input .terminal-prefix { color: var(--command-gold-bright); }
+#app .cli-terminal .terminal-line.stderr,
+#app .cli-terminal .terminal-line.stderr .terminal-prefix { color: var(--command-gold-bright); }
+#app .scheduled-agent-thread .text-button { color: var(--command-blue-dark); }
+#app .scheduled-agent-thread .thread-meta,
+#app .scheduled-agent-thread .slot { color: var(--command-ink-soft); }
+#app .scheduled-agent-thread .kind,
+#app .scheduled-agent-thread .state { border-color: rgba(var(--command-gold-rgb),.4); border-radius: 0; }
+#app .scheduled-agent-thread .state.running { color: var(--command-blue-dark); border-color: rgba(var(--command-blue-rgb),.5); }
+
+/* Shared page surfaces: Settings, Schedule, Source Hub and Profile. */
+#app .settings-page,
+#app .schedule-page,
+#app .source-hub-view,
+#app .profile-page {
+  color: var(--command-ink);
+  background: transparent;
+}
+#app .settings-header,
+#app .settings-body,
+#app .module-shell,
+#app .base-panel,
+#app .chat-settings-panel,
+#app .schedule-hero,
+#app .agenda-toolbar,
+#app .timeline-panel,
+#app .detail-panel,
+#app .hub-stage,
+#app .plugin-workspace,
+#app .profile-report,
+#app .report-section {
+  border: 1px solid rgba(var(--command-gold-rgb),.44);
+  border-radius: 0;
+  color: var(--command-ink);
+  background: var(--command-metal-soft);
+  box-shadow: var(--command-panel-shadow);
+  outline: 1px solid rgba(255,255,255,.7);
+  outline-offset: -4px;
+}
+#app .settings-header,
+#app .schedule-hero,
+#app .report-header,
+#app .workspace-bar {
+  border-bottom-color: rgba(var(--command-gold-rgb),.36);
+  background: linear-gradient(90deg, rgba(var(--command-gold-rgb),.07), transparent 55%);
+}
+#app .settings-header h1,
+#app .schedule-hero h1,
+#app .page-intro h2,
+#app .report-header h2 { color: var(--command-ink); }
+#app .settings-header p,
+#app .schedule-hero p,
+#app .report-header p,
+#app .profile-heading p,
+#app .data-note p { color: var(--command-ink-soft); }
+
+/* Settings: the outer module selector becomes a compact top index strip. */
+#app .settings-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+#app .settings-tabs {
+  width: 100%;
+  display: grid;
+  /* header + exactly five module cards: keeps every category on one row. */
+  grid-template-columns: auto repeat(5, minmax(0, 1fr));
+  align-items: stretch;
+  overflow: hidden;
+  flex: 0 0 auto;
+  border-right: 0;
+  border-bottom: 1px solid rgba(var(--command-gold-rgb),.4);
+  background: var(--command-metal-recess);
+}
+#app .settings-tabs-head { border-right: 1px solid rgba(var(--command-gold-rgb),.3); }
+#app .settings-tabs-title,
+#app .settings-tabs-sub,
+#app .tab-button,
+#app .tab-title,
+#app .tab-desc { color: var(--command-ink-soft); }
+#app .tab-button {
+  border-radius: 0;
+  border-left: 1px solid rgba(var(--command-gold-rgb),.18);
+  background: transparent;
+}
+#app .tab-button.active {
+  color: var(--command-blue-dark);
+  border-color: rgba(var(--command-blue-rgb),.48);
+  background: linear-gradient(180deg, rgba(var(--command-blue-rgb),.1), rgba(var(--command-gold-rgb),.06));
+  box-shadow: inset 0 3px var(--command-blue);
+}
+#app .settings-content {
+  width: 100%;
+  color: var(--command-ink);
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+#app .settings-content > .module-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+/* Every module uses the same shell as the model page: a side selector plus a
+   content panel that owns its own scrolling. */
+#app .base-settings {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr);
+  align-items: stretch;
+  gap: 12px;
+}
+#app .base-nav { min-height: 0; overflow: auto; }
+#app .base-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+#app .base-main > .base-panel { flex: 1; min-height: 0; overflow: auto; }
+#app .base-panel--flush { padding: 10px; overflow: auto; }
+#app .base-panel--flush > * { min-height: 0; }
+#app .settings-page .capability-manage {
+  --bg-main: #dbe0e1;
+  --bg-panel: rgba(247, 249, 249, .72);
+  --bg-soft: rgba(213, 220, 222, .72);
+  --line: rgba(var(--command-gold-rgb), .34);
+  --line-strong: rgba(var(--command-blue-rgb), .52);
+  --text-main: var(--command-ink);
+  --text-soft: var(--command-ink-soft);
+  --text-dim: var(--command-ink-faint);
+  --accent: var(--command-blue);
+  --accent-2: var(--command-gold);
+}
+#app .base-nav {
+  border-right-color: rgba(var(--command-gold-rgb),.34);
+  background: var(--command-metal-recess);
+}
+#app .base-nav-button,
+#app .base-field-card,
+#app .section-guide,
+#app .module-bridge-card,
+#app .chat-profile-field {
+  border-radius: 0;
+  border-color: rgba(var(--command-gold-rgb),.3);
+  color: var(--command-ink);
+  background: rgba(255,255,255,.4);
+}
+#app .base-nav-button.active { color: var(--command-blue-dark); background: rgba(var(--command-blue-rgb),.09); box-shadow: inset 3px 0 var(--command-blue); }
+#app .base-panel-header h2,
+#app .section-guide-title,
+#app .field-header label { color: var(--command-ink); }
+/* The settings view still declares a pale gradient text fill for a dark
+   surface; on this light metal surface it made headings nearly invisible. */
+#app .base-panel-header h2,
+#app .module-head h2 {
+  background: none;
+  -webkit-text-fill-color: currentColor;
+}
+#app .base-panel-header p,
+#app .section-guide-desc,
+#app .base-note,
+#app .nav-button-desc,
+#app .base-nav-sub,
+#app .chat-profile-field > span { color: var(--command-ink-soft); }
+#app .base-nav-title { color: var(--command-ink); }
+
+/* Schedule keeps its timeline/detail geometry. */
+#app .agenda-toolbar { background: var(--command-metal-recess); }
+#app .week-day,
+#app .mode-switch button,
+#app .today-button { border-radius: 0; color: var(--command-ink-soft); }
+#app .week-day:hover { background: rgba(var(--command-blue-rgb),.07); }
+#app .week-day.active,
+#app .mode-switch button.active {
+  color: #fff;
+  background: linear-gradient(145deg, var(--command-blue-bright), var(--command-blue-dark));
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.34);
+}
+#app .week-day i,
+#app .item-pin { border-radius: 0; background: var(--command-gold); }
+#app .timeline-list::before { background: linear-gradient(var(--command-gold), rgba(var(--command-blue-rgb),.18)); }
+#app .timeline-card {
+  border-color: rgba(var(--command-gold-rgb),.34);
+  border-radius: 0;
+  color: var(--command-ink);
+  background: rgba(255,255,255,.42);
+  box-shadow: inset 0 1px rgba(255,255,255,.72);
+}
+#app .timeline-card:hover { transform: none; border-color: rgba(var(--command-blue-rgb),.58); background: rgba(var(--command-blue-rgb),.07); box-shadow: inset 3px 0 var(--command-blue); }
+#app .timeline-heading,
+#app .detail-panel dl > div { border-color: rgba(var(--command-gold-rgb),.24); }
+#app .timeline-heading p,
+#app .timeline-item > time,
+#app .timeline-empty,
+#app .detail-placeholder { color: var(--command-ink-faint); }
+#app .detail-kicker,
+#app .kind-label { color: var(--command-blue-dark); }
+
+/* Source Hub preserves the carousel and channel routing. */
+#app .source-hub-view { background: var(--tech-app-bg); }
+#app .top-tools .tool,
+#app .carousel .nav,
+#app .enter-main,
+#app .back-btn {
+  border-radius: 0;
+  border-color: rgba(var(--command-gold-rgb),.46);
+  color: var(--command-ink);
+  background: var(--command-metal-soft);
+}
+#app .slide-face {
+  border: 1px solid rgba(var(--command-gold-rgb),.46);
+  border-radius: 0;
+  color: var(--command-ink);
+  background: var(--command-metal-soft) !important;
+  box-shadow: var(--command-panel-shadow), inset 0 0 0 3px rgba(255,255,255,.52);
+}
+#app .slide.active .slide-face {
+  border-color: rgba(var(--command-gold-rgb),.86);
+  box-shadow: var(--command-panel-shadow), inset 3px 0 var(--command-blue), inset 0 0 0 3px rgba(255,255,255,.52);
+}
+#app .slide-icon { color: var(--command-blue); }
+#app .slide-name,
+#app .ws-name { color: var(--command-ink); }
+#app .dots .dot { border-radius: 0; background: var(--command-silver-3); }
+#app .dots .dot.on { background: var(--command-gold); }
+
+/* Profile uses a top index rather than another navigation sidebar. */
+#app .profile-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 24px;
+}
+#app .profile-nav {
+  position: static;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(220px,.8fr) minmax(520px,2fr) minmax(200px,.7fr);
+  align-items: stretch;
+  padding: 0;
+  border: 1px solid rgba(var(--command-gold-rgb),.42);
+  border-radius: 0;
+  color: var(--command-ink);
+  background: var(--command-metal-soft);
+  box-shadow: var(--command-panel-shadow);
+}
+#app .profile-heading { padding: 18px 20px; border-right: 1px solid rgba(var(--command-gold-rgb),.28); }
+#app .profile-heading h1 { color: var(--command-ink); }
+#app .profile-nav nav { grid-template-columns: repeat(3,1fr); gap: 0; }
+#app .profile-nav nav button {
+  border-radius: 0;
+  border-left: 1px solid rgba(var(--command-gold-rgb),.2);
+  color: var(--command-ink-soft);
+  background: transparent;
+}
+#app .profile-nav nav button.active { color: var(--command-blue-dark); border-color: rgba(var(--command-blue-rgb),.48); background: rgba(var(--command-blue-rgb),.08); box-shadow: inset 0 3px var(--command-blue); }
+#app .profile-nav nav small { color: var(--command-ink-faint); }
+#app .data-note { margin: 0; border: 0; border-left: 1px solid rgba(var(--command-gold-rgb),.28); border-radius: 0; background: rgba(255,255,255,.28); }
+#app .profile-report { border-radius: 0; }
+#app .report-stack { background: rgba(244,247,246,.34); }
+#app .section-marker { border-color: rgba(var(--command-gold-rgb),.28); background: rgba(var(--command-gold-rgb),.055); }
+#app .section-marker strong,
+#app .nav-index { color: var(--command-gold-dark); }
+#app .section-marker span { color: var(--command-blue-dark); }
+
+/* Workbench keeps its role/chat/results three-column workflow. */
+#app .agent-workbench {
+  --bg-main: #dbe0e1;
+  --bg-panel: rgba(247, 249, 249, .72);
+  --bg-soft: rgba(213, 220, 222, .72);
+  --line: rgba(var(--command-gold-rgb), .34);
+  --line-strong: rgba(var(--command-blue-rgb), .52);
+  --text-main: var(--command-ink);
+  --text-soft: var(--command-ink-soft);
+  --text-dim: var(--command-ink-faint);
+  --accent: var(--command-blue);
+  --accent-2: var(--command-gold);
+  --danger: var(--command-gold-dark);
+  color: var(--command-ink);
+  background: var(--tech-app-bg);
+}
+#app .agent-list-panel,
+#app .agent-workbench .chat-panel,
+#app .agent-workbench .work-panel {
+  border: 1px solid rgba(var(--command-gold-rgb),.48);
+  border-radius: 0;
+  color: var(--command-ink);
+  background: var(--command-metal-soft);
+  box-shadow: var(--command-panel-shadow);
+  outline: 1px solid rgba(255,255,255,.68);
+  outline-offset: -4px;
+}
+#app .agent-workbench .panel-header,
+#app .agent-workbench .chat-header,
+#app .agent-workbench .composer {
+  border-color: rgba(var(--command-gold-rgb),.34);
+  background: var(--command-metal-recess);
+}
+#app .agent-workbench h1,
+#app .agent-workbench h2,
+#app .agent-workbench h3,
+#app .agent-workbench strong { color: var(--command-ink); }
+#app .agent-workbench small,
+#app .agent-workbench p,
+#app .agent-workbench .thread-meta { color: var(--command-ink-soft); }
+#app .agent-item,
+#app .rules-box,
+#app .work-record-item,
+#app .result-item,
+#app .message-bubble,
+#app .empty-box {
+  border-radius: 0;
+  border-color: rgba(var(--command-gold-rgb),.3);
+  color: var(--command-ink);
+  background: rgba(255,255,255,.4);
+}
+#app .agent-item:hover,
+#app .agent-item.active { border-color: rgba(var(--command-blue-rgb),.55); background: rgba(var(--command-blue-rgb),.08); box-shadow: inset 3px 0 var(--command-blue); }
+#app .agent-workbench .status-dot { border-radius: 0; background: var(--command-blue); }
+#app .agent-workbench .primary-button { border-radius: 0; color: #fffaf0; background: linear-gradient(145deg, var(--command-gold-bright), var(--command-gold-dark)); }
+#app .agent-workbench .secondary-button,
+#app .agent-workbench .icon-button { border-radius: 0; color: var(--command-blue-dark); border-color: rgba(var(--command-gold-rgb),.36); background: rgba(255,255,255,.48); }
+
+/* File workspace keeps content navigation but joins the same physical language. */
+#app .workspace-shell {
+  --bg-main: #dbe0e1;
+  --bg-panel: rgba(247, 249, 249, .72);
+  --bg-soft: rgba(213, 220, 222, .72);
+  --line: rgba(var(--command-gold-rgb), .34);
+  --line-strong: rgba(var(--command-blue-rgb), .52);
+  --text-main: var(--command-ink);
+  --text-soft: var(--command-ink-soft);
+  --text-dim: var(--command-ink-faint);
+  --accent: var(--command-blue);
+  --good: var(--command-gold);
+  color: var(--command-ink);
+  background: var(--tech-app-bg);
+}
+#app .workspace-shell .topbar,
+#app .workspace-shell .pipeline,
+#app .workspace-shell .files-area,
+#app .workspace-shell .workspace-modal {
+  border-radius: 0;
+  border-color: rgba(var(--command-gold-rgb),.46);
+  color: var(--command-ink);
+  background: var(--command-metal-soft);
+  box-shadow: var(--command-panel-shadow);
+}
+#app .workspace-shell .lane-card,
+#app .workspace-shell .summary-card,
+#app .workspace-shell .file-summary-card,
+#app .workspace-shell .result-item {
+  border-radius: 0;
+  border-color: rgba(var(--command-gold-rgb),.3);
+  color: var(--command-ink);
+  background: rgba(255,255,255,.42);
+}
+#app .workspace-shell .lane-card.selected,
+#app .workspace-shell .worker-group-btn.active,
+#app .workspace-shell .file-table tbody tr.selected { border-color: rgba(var(--command-blue-rgb),.55); background: rgba(var(--command-blue-rgb),.08); box-shadow: inset 3px 0 var(--command-blue); }
+#app .workspace-shell .workspace-id,
+#app .workspace-shell .workspace-hint,
+#app .workspace-shell .lane-meta { color: var(--command-ink-soft); }
+
+@media (max-width: 980px) {
+  /* Keep all five category cards on one row; drop the helper text instead of
+     wrapping to a second row. */
+  #app .settings-tabs { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  #app .settings-tabs-head { display: none; }
+  #app .settings-tabs .tab-desc { display: none; }
+  #app .settings-tabs .tab-button { padding: 8px 6px; }
+  #app .settings-tabs .tab-title { font-size: 12px; }
+  #app .profile-nav { grid-template-columns: 1fr; }
+  #app .profile-heading,
+  #app .data-note { border: 0; border-bottom: 1px solid rgba(var(--command-gold-rgb),.28); }
+}
+
+@media (max-width: 720px) {
+  #app .profile-page { padding: 12px; }
+  #app .profile-nav nav { grid-template-columns: 1fr; }
+  #app .settings-tabs { grid-template-columns: 1fr; }
+}
+
+/* ---------------------------------------------------------------------------
+   Readability safety net.
+   Several components still carry their dark-theme palette (near-white text)
+   while the app now renders on light metal. These semantic "hint" surfaces are
+   always light, so pin them to the ink scale regardless of component scope.
+--------------------------------------------------------------------------- */
+#app .notice,
+#app .base-note,
+#app .form-tip,
+#app .hint,
+#app .target-sub,
+#app .status-chip,
+#app .install-status,
+#app .dir-error,
+#app .no-breakdown,
+#app .source-modal p,
+#app .file-list span,
+#app .file-list strong {
+  color: var(--command-ink-soft) !important;
+}
+
+#app .empty,
+#app .empty-hint,
+#app .no-breakdown {
+  color: var(--command-ink-faint) !important;
+}
+
+#app .notice {
+  background: rgba(255, 255, 255, .5);
+  border: 1px solid rgba(var(--command-gold-rgb), .22);
+}
+
+/* Toast surfaces are light in this theme; their inherited text colour was
+   still the dark-theme near-white, which made every message unreadable. */
+#app .ant-message-notice-content {
+  color: var(--command-ink) !important;
+  background: #ffffff !important;
+  border: 1px solid rgba(var(--command-gold-rgb), .38);
+  box-shadow: 0 10px 26px rgba(46, 56, 61, .18);
+}
+
+#app .ant-message-notice-content .ant-message-custom-content,
+#app .ant-message-notice-content .ant-message-custom-content > span,
+#app .ant-message-notice-content .ant-message-custom-content > div {
+  color: var(--command-ink) !important;
+}
+
+#app .ant-message-notice-content .anticon-info-circle { color: var(--command-blue) !important; }
+#app .ant-message-notice-content .anticon-check-circle { color: #15803d !important; }
+#app .ant-message-notice-content .anticon-exclamation-circle { color: #b45309 !important; }
+#app .ant-message-notice-content .anticon-close-circle { color: #b91c1c !important; }
+
+/* Modal bodies can be teleported outside #app, so these use plain selectors.
+   Explicit ink colours keep the light metal modal readable. */
+.ant-modal-body .new-conversation-hint,
+.ant-modal-body .workspace-value,
+.ant-modal-body .project-capture-option small {
+  color: #526068 !important;
+}
+
+.ant-modal-body .workspace-label,
+.ant-modal-body .project-capture-option strong {
+  color: #222a2e !important;
+}
+
+/* Ant message is teleported to <body>, outside #app; keep the light toast readable. */
+.ant-message-notice-content {
+  color: var(--command-ink) !important;
+  background: #ffffff !important;
+  border: 1px solid rgba(var(--command-gold-rgb), .38) !important;
+  box-shadow: 0 10px 26px rgba(46, 56, 61, .18) !important;
+}
+.ant-message-notice-content .ant-message-custom-content,
+.ant-message-notice-content .ant-message-custom-content > span,
+.ant-message-notice-content .ant-message-custom-content > div {
+  color: var(--command-ink) !important;
+}
+.ant-message-notice-content .anticon-close-circle { color: #b91c1c !important; }
+.ant-message-notice-content .anticon-check-circle { color: #15803d !important; }
+.ant-message-notice-content .anticon-exclamation-circle { color: #b45309 !important; }
+
+/* Form controls across Settings/Workbench still inherited the dark-theme
+   near-white text colour, which is invisible on the light metal panels. */
+#app input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
+#app textarea,
+#app select,
+#app .ant-input,
+#app .ant-input-affix-wrapper > input,
+#app .ant-select-selection-search-input,
+#app .ant-select-selection-item,
+.ant-modal-body input:not([type="checkbox"]):not([type="radio"]),
+.ant-modal-body textarea {
+  color: var(--command-ink) !important;
+  caret-color: var(--command-ink);
+}
+
+#app input::placeholder,
+#app textarea::placeholder,
+.ant-modal-body input::placeholder,
+.ant-modal-body textarea::placeholder {
+  color: var(--command-ink-faint) !important;
+}
+
+#app .ant-select-selection-placeholder {
+  color: var(--command-ink-faint) !important;
+}
+
+/* Settings inputs sat on light cards but kept a dark control surface with
+   near-white text; normalise them to a light control with ink text. */
+#app .base-panel input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+#app .base-panel textarea,
+#app .base-panel select {
+  background: #ffffff !important;
+  color: var(--command-ink) !important;
+  border: 1px solid rgba(var(--command-gold-rgb), .35) !important;
+}
+
+/* Guide bullet lists in Settings still used the dark-theme near-white. */
+#app .base-panel li,
+#app .section-guide li,
+#app .section-guide p,
+#app .section-guide small,
+#app .section-guide-desc {
+  color: var(--command-ink-soft) !important;
+}

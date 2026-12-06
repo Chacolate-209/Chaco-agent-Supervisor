@@ -1,0 +1,39 @@
+{
+  "files": [
+    ".chaco_legacy_sync_complete",
+    "account_data.db",
+    "agents.json",
+    "chat_history.db",
+    "daily_reports.json",
+    "file_summaries.json",
+    "icon.png",
+    "kb_registry.json",
+    "mood_state.json",
+    "password.json",
+    "refresh_state.pkl",
+    "schedules.json",
+    "schedules_history.json",
+    "simfang.ttf",
+    "sticker_registry.json",
+    "thresholds.json"
+  ],
+  "dirs": [
+    "agent_toolkit",
+    "browser",
+    "chaco",
+    "chat_history",
+    "demo",
+    "diet",
+    "external_agents",
+    "remote_devices",
+    "graphbase",
+    "knowledge_bases",
+    "mcp",
+    "memory",
+    "model_embedding",
+    "periodic_reports",
+    "skills",
+    "tool_profiles",
+    "workspace"
+  ]
+}

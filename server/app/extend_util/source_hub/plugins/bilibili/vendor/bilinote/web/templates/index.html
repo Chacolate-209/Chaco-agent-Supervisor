@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}仓库 · BiliNote{% endblock %}
+{% block content %}
+<div class="card">
+  <div class="row" style="justify-content:space-between">
+    <div>
+      <h2 style="margin:0">视频仓库 <span class="muted">({{ total }})</span></h2>
+      <p class="muted">{% if logged_in %}已配置登录 Cookie{% else %}未登录（历史/收藏需 Cookie）{% endif %}</p>
+    </div>
+    <form class="row" method="post" action="/warehouse/add">
+      <input name="bvid" placeholder="BV 号或链接" required style="min-width:220px" />
+      <button type="submit">入库</button>
+    </form>
+  </div>
+  <form class="row" method="get" action="/" style="margin-top:0.75rem">
+    <input name="q" value="{{ q }}" placeholder="搜索标题/BV" />
+    <select name="status">
+      <option value="">全部状态</option>
+      {% for s in ['in_warehouse','audio_ready','transcribed','noted'] %}
+      <option value="{{ s }}" {% if status==s %}selected{% endif %}>{{ s }}</option>
+      {% endfor %}
+    </select>
+    <button class="secondary" type="submit">筛选</button>
+  </form>
+</div>
+
+<div class="card">
+  <table>
+    <thead>
+      <tr><th>BV</th><th>标题</th><th>状态</th><th>来源</th><th>操作</th></tr>
+    </thead>
+    <tbody>
+      {% for v in items %}
+      <tr>
+        <td><a href="{{ v.url or ('https://www.bilibili.com/video/' + v.bvid) }}" target="_blank">{{ v.bvid }}</a></td>
+        <td>{{ v.title[:60] }}</td>
+        <td><span class="badge">{{ v.status.value }}</span></td>
+        <td class="muted">{{ v.source.value }}</td>
+        <td class="row">
+          <form method="post" action="/action/transcribe">
+            <input type="hidden" name="bvid" value="{{ v.bvid }}" />
+            <button type="submit">转写</button>
+          </form>
+          <form method="post" action="/action/note">
+            <input type="hidden" name="bvid" value="{{ v.bvid }}" />
+            <button class="secondary" type="submit">笔记</button>
+          </form>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" class="muted">仓库为空。先搜索推荐或同步收藏。</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

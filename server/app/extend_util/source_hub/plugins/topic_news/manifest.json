@@ -1,0 +1,57 @@
+{
+  "plugin_id": "topic_news",
+  "name": "专题新闻",
+  "version": "1.0.0",
+  "description": "基于关注目标组与信源包的新闻聚合、日报与知识库入库（内置通道）。",
+  "kind": "source_channel",
+  "icon": "news",
+  "tags": [
+    "news",
+    "builtin",
+    "kb"
+  ],
+  "capabilities": [
+    "collect",
+    "profiles",
+    "reports",
+    "search",
+    "export_kb"
+  ],
+  "permissions": [
+    "net",
+    "kb:write"
+  ],
+  "api_version": "1",
+  "enabled_by_default": true,
+  "builtin": true,
+  "entry": "plugin:TopicNewsPlugin",
+  "ui": {
+    "mode": "builtin",
+    "builtin_key": "topic_news"
+  },
+  "dependencies": [
+    "requests>=2.31"
+  ],
+  "actions": [
+    {
+      "name": "health",
+      "label": "健康检查"
+    },
+    {
+      "name": "recommend_today",
+      "label": "今日推荐"
+    },
+    {
+      "name": "list_profiles",
+      "label": "关注目标组"
+    },
+    {
+      "name": "collect",
+      "label": "采集"
+    },
+    {
+      "name": "save_to_library",
+      "label": "存入资料库"
+    }
+  ]
+}

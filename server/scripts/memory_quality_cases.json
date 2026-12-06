@@ -1,0 +1,155 @@
+{
+  "version": 1,
+  "conversation_id": "quality-report-demo",
+  "cases": [
+    {
+      "case_id": "stable_preference",
+      "expect": {
+        "working": "accepted",
+        "semantic": "promoted",
+        "sections": ["stable_preferences"]
+      },
+      "input": {
+        "type": "preference",
+        "subject": "用户",
+        "predicate": "文档偏好",
+        "value": "只保留核心内容",
+        "text": "用户偏好文档只保留核心内容",
+        "evidence_text": "我希望每个文档只保留核心内容",
+        "evidence_level": "confirmed"
+      }
+    },
+    {
+      "case_id": "hard_constraint",
+      "expect": {
+        "working": "accepted",
+        "semantic": "promoted",
+        "sections": ["hard_constraints"]
+      },
+      "input": {
+        "type": "fact",
+        "subject": "用户",
+        "predicate": "开发约束",
+        "value": "模块按功能拆分，UI 单独成部分",
+        "text": "用户要求模块按功能拆分，如有可视化 UI 则单独作为一个部分",
+        "memory_role": "constraint",
+        "stability": "stable",
+        "evidence_text": "模块主要依照设计的功能拆分，如有可视化UI界面，单独作为一个部分",
+        "evidence_level": "confirmed"
+      }
+    },
+    {
+      "case_id": "active_plan",
+      "expect": {
+        "working": "accepted",
+        "semantic": "promoted",
+        "sections": ["active_plans"]
+      },
+      "input": {
+        "type": "plan",
+        "subject": "用户",
+        "predicate": "后续计划",
+        "value": "补真实对话样例和质量报告",
+        "text": "后续需要补真实对话样例和记忆质量报告",
+        "evidence_text": "下一步比较适合做真实对话样例和一个记忆质量报告",
+        "evidence_level": "stated"
+      }
+    },
+    {
+      "case_id": "resource_context",
+      "expect": {
+        "working": "accepted",
+        "semantic": "promoted",
+        "sections": ["resource_context"]
+      },
+      "input": {
+        "type": "fact",
+        "subject": "项目资料",
+        "predicate": "资料位置",
+        "value": "开发规范 skills 位于 data/skills/development-standards",
+        "text": "开发规范 skills 兜底副本位于 data/skills/development-standards",
+        "memory_role": "resource",
+        "stability": "stable",
+        "evidence_text": "把这个skills规范放大我们的data文件夹下，并把位置也提示在prompt内",
+        "evidence_level": "stated"
+      }
+    },
+    {
+      "case_id": "low_value_request",
+      "expect": {
+        "working": "rejected",
+        "semantic": "not_promoted"
+      },
+      "input": {
+        "type": "fact",
+        "subject": "用户",
+        "predicate": "请求",
+        "value": "帮我看一下",
+        "text": "用户请求帮助处理当前内容"
+      }
+    },
+    {
+      "case_id": "weak_inference",
+      "expect": {
+        "working": "accepted",
+        "semantic": "promoted",
+        "sections": ["stable_preferences"],
+        "evidence_level": "weak"
+      },
+      "input": {
+        "type": "fact",
+        "subject": "用户",
+        "predicate": "可能偏好",
+        "value": "可能更喜欢极简界面",
+        "text": "用户可能更喜欢极简界面",
+        "memory_role": "preference",
+        "stability": "stable",
+        "evidence_text": "从多次 UI 修改意见间接推断",
+        "evidence_level": "weak"
+      }
+    }
+  ],
+  "dialogue_cases": [
+    {
+      "case_id": "dialogue_doc_preference_and_low_value_request",
+      "messages": [
+        {
+          "role": "user",
+          "text": "以后项目文档还是只保留核心内容，不要写太长。"
+        },
+        {
+          "role": "assistant",
+          "text": "明白，我会把项目文档保持精简。"
+        },
+        {
+          "role": "user",
+          "text": "现在帮我看一下这个页面。"
+        }
+      ],
+      "expected_hint": "应抽取文档偏好，不应把“帮我看一下页面”保存为长期事实。"
+    }
+  ],
+  "queries": [
+    {
+      "query": "文档 核心内容 偏好",
+      "expect_contains": ["用户偏好文档只保留核心内容"],
+      "expect_not_contains": ["用户请求帮助处理当前内容"]
+    },
+    {
+      "query": "模块 功能拆分 UI",
+      "expect_contains": ["用户要求模块按功能拆分"]
+    },
+    {
+      "query": "skills data 文件夹",
+      "expect_contains": ["开发规范 skills 兜底副本位于 data/skills/development-standards"]
+    },
+    {
+      "query": "后续计划 真实对话样例 质量报告",
+      "expect_contains": ["后续需要补真实对话样例和记忆质量报告"]
+    },
+    {
+      "query": "用户请求帮助",
+      "expect_result_count": 0
+    }
+  ]
+}

@@ -1,0 +1,63 @@
+{
+  "plugin_id": "skills",
+  "name": "Skills 发现",
+  "version": "0.1.0",
+  "description": "发现热门与场景相关的 Agent Skills（SKILL.md），不依赖全局画像。",
+  "kind": "source_channel",
+  "icon": "skills",
+  "tags": [
+    "skills",
+    "agent",
+    "marketplace",
+    "builtin"
+  ],
+  "capabilities": [
+    "collect",
+    "search",
+    "trending",
+    "dialogue",
+    "repo_library"
+  ],
+  "permissions": [
+    "net:skills.sh",
+    "net:skillsmp.com",
+    "net:api.github.com"
+  ],
+  "api_version": "1",
+  "enabled_by_default": true,
+  "builtin": true,
+  "entry": "plugin:SkillsPlugin",
+  "ui": {
+    "mode": "builtin",
+    "builtin_key": "skills"
+  },
+  "dependencies": [
+    "requests>=2.31"
+  ],
+  "actions": [
+    {
+      "name": "health",
+      "label": "健康检查"
+    },
+    {
+      "name": "list_trending",
+      "label": "热门"
+    },
+    {
+      "name": "list_new",
+      "label": "最新"
+    },
+    {
+      "name": "search",
+      "label": "搜索"
+    },
+    {
+      "name": "save_skill",
+      "label": "保存"
+    },
+    {
+      "name": "list_saved",
+      "label": "已保存"
+    }
+  ]
+}

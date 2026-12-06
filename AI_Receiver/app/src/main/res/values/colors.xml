@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Calm, content-first semantic palette. Names stay stable for legacy layouts. -->
+    <color name="ai_bg_0">#E5E5EA</color>
+    <color name="ai_bg_1">#ECECF2</color>
+    <color name="ai_bg_2">#F2F2F7</color>
+
+    <color name="ai_surface">#FFFFFF</color>
+    <color name="ai_surface_alt">#F2F2F7</color>
+    <color name="ai_surface_elevated">#FFFFFF</color>
+    <color name="ai_control_fill">#E9E9EE</color>
+
+    <color name="ai_primary">#0A84FF</color>
+    <color name="ai_primary_variant">#007AFF</color>
+    <color name="ai_primary_container">#E6F2FF</color>
+
+    <color name="ai_secondary">#5AC8FA</color>
+    <color name="ai_secondary_variant">#32ADE6</color>
+    <color name="ai_secondary_container">#E8F8FF</color>
+
+    <color name="ai_tertiary">#AF52DE</color>
+    <color name="ai_tertiary_container">#F5EAFB</color>
+
+    <color name="ai_on_bg">#1C1C1E</color>
+    <color name="ai_on_surface">#1C1C1E</color>
+    <color name="ai_on_surface_muted">#3A3A3C</color>
+    <color name="ai_muted">#8E8E93</color>
+    <color name="ai_on_primary">#FFFFFF</color>
+    <color name="ai_on_primary_container">#003B70</color>
+
+    <!-- Lines / borders -->
+    <color name="ai_outline">#C6C6C8</color>
+    <color name="ai_outline_soft">#E5E5EA</color>
+
+    <!-- FX -->
+    <color name="ai_sheen">#20FFFFFF</color>
+    <color name="ai_glow">#140A84FF</color>
+    <color name="ai_ripple">#220A84FF</color>
+    <color name="ai_shadow">#16000000</color>
+
+    <!-- Status -->
+    <color name="ai_success">#34C759</color>
+    <color name="ai_warning">#FF9F0A</color>
+    <color name="ai_error">#FF3B30</color>
+    <color name="ai_error_ripple">#22FF3B30</color>
+
+    <!-- Timeline segment palette (0..7) -->
+    <color name="tl_c0">#5B8DEF</color>
+    <color name="tl_c1">#34C38F</color>
+    <color name="tl_c2">#F1B44C</color>
+    <color name="tl_c3">#F46A6A</color>
+    <color name="tl_c4">#A78BFA</color>
+    <color name="tl_c5">#50A5F1</color>
+    <color name="tl_c6">#E83E8C</color>
+    <color name="tl_c7">#6C757D</color>
+
+    <!-- Basics -->
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+
+    <!-- Legacy aliases (kept to avoid breaking references) -->
+    <color name="purple_200">@color/ai_primary_container</color>
+    <color name="purple_500">@color/ai_primary</color>
+    <color name="purple_700">@color/ai_primary_variant</color>
+    <color name="teal_200">@color/ai_secondary</color>
+    <color name="teal_700">@color/ai_secondary_variant</color>
+
+    <!-- App semantic names used across layouts -->
+    <color name="background_light">@color/ai_bg_2</color>
+    <color name="background_grey">@color/ai_bg_2</color>
+    <color name="light_gray">@color/ai_bg_2</color>
+
+    <color name="card_background">@color/ai_surface</color>
+    <color name="surface">@color/ai_surface</color>
+    <color name="surfaceVariant">@color/ai_surface_alt</color>
+    <color name="onSurface">@color/ai_on_surface</color>
+
+    <color name="primary_text">@color/ai_on_bg</color>
+    <color name="text_primary">@color/ai_on_bg</color>
+    <color name="secondaryText">@color/ai_muted</color>
+
+    <color name="divider_grey">@color/ai_outline</color>
+    <color name="outline">@color/ai_outline</color>
+
+    <color name="primary">@color/ai_primary</color>
+    <color name="primary_color">@color/ai_primary</color>
+    <color name="onPrimary">@color/ai_on_primary</color>
+    <color name="colorPrimary">@color/ai_primary</color>
+
+    <color name="accent_color">@color/ai_secondary</color>
+    <color name="success_color">@color/ai_success</color>
+    <color name="info_color">@color/ai_primary</color>
+    <color name="warning_color">@color/ai_warning</color>
+    <color name="green500">@color/ai_success</color>
+    <color name="red500">@color/ai_error</color>
+
+    <color name="info_background">@color/ai_primary_container</color>
+    <color name="info_text">@color/ai_primary_variant</color>
+    <color name="status_background">@color/ai_secondary_container</color>
+    <color name="status_text">#00668F</color>
+    <color name="progress_track">@color/ai_outline_soft</color>
+
+    <color name="primary_container_light">@color/ai_primary_container</color>
+    <color name="secondary_container_light">@color/ai_secondary_container</color>
+    <color name="selection_overlay">@color/ai_glow</color>
+
+    <!-- Report cards -->
+    <color name="diet_report_bg">@color/ai_primary_container</color>
+    <color name="diet_report_text">@color/ai_primary_variant</color>
+    <color name="account_report_bg">@color/ai_tertiary_container</color>
+    <color name="account_report_text">@color/ai_tertiary</color>
+    <color name="default_report_bg">@color/ai_surface</color>
+    <color name="default_report_text">@color/ai_on_surface_muted</color>
+
+    <!-- Compatibility: some layouts misuse these names -->
+    <color name="orange">@color/ai_on_surface_muted</color>
+    <color name="blue">@color/ai_secondary_container</color>
+</resources>

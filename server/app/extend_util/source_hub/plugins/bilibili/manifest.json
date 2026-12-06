@@ -1,0 +1,80 @@
+{
+  "plugin_id": "bilibili",
+  "name": "B站视频",
+  "version": "0.1.0",
+  "description": "基于画像的 B 站推荐/搜索，收藏导入、仓库管理、转写与笔记整理。",
+  "kind": "source_channel",
+  "icon": "bilibili",
+  "tags": [
+    "bilibili",
+    "video",
+    "notes",
+    "builtin"
+  ],
+  "capabilities": [
+    "collect",
+    "search",
+    "recommend",
+    "auth",
+    "favorites",
+    "repo_library",
+    "transcribe",
+    "notes"
+  ],
+  "permissions": [
+    "net:api.bilibili.com",
+    "net:passport.bilibili.com"
+  ],
+  "api_version": "1",
+  "enabled_by_default": true,
+  "builtin": true,
+  "entry": "plugin:BilibiliPlugin",
+  "ui": {
+    "mode": "builtin",
+    "builtin_key": "bilibili"
+  },
+  "dependencies": [
+    "yt-dlp>=2024.8.0",
+    "bilibili-api-python>=16.2.0",
+    "qrcode[pil]>=7.4.0"
+  ],
+  "actions": [
+    {
+      "name": "health",
+      "label": "健康检查"
+    },
+    {
+      "name": "resolve_profile",
+      "label": "解析画像"
+    },
+    {
+      "name": "recommend",
+      "label": "推荐"
+    },
+    {
+      "name": "search",
+      "label": "搜索"
+    },
+    {
+      "name": "collect",
+      "label": "收藏"
+    },
+    {
+      "name": "list_library",
+      "label": "仓库"
+    },
+    {
+      "name": "transcribe",
+      "label": "转写"
+    },
+    {
+      "name": "generate_note",
+      "label": "生成笔记"
+    }
+  ],
+  "extra": {
+    "system_dependencies": [
+      "ffmpeg"
+    ]
+  }
+}

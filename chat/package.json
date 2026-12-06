@@ -1,0 +1,139 @@
+{
+  "name": "chat-vue",
+  "version": "0.1.0",
+  "private": true,
+  "main": "electron.js",
+  "homepage": "./",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "prepare-desktop-python": "node scripts/prepare-python-env.js",
+    "prepare-worker-panel": "node scripts/prepare-worker-panel.js",
+    "export-desktop-python-env": "node scripts/prepare-python-env.js",
+    "verify-desktop-runtime": "node scripts/verify-desktop-runtime.js",
+    "electron": "cross-env ELECTRON=true npm run build && node scripts/run-electron.js .",
+    "electron-dev": "concurrently \"cross-env ELECTRON=true npm run dev\" \"wait-on tcp:5090 && cross-env NODE_ENV=development node scripts/run-electron.js .\"",
+    "build-electron": "npm run prepare-desktop-python && npm run prepare-worker-panel && cross-env ELECTRON=true npm run build && npm run verify-desktop-runtime && electron-builder",
+    "dist": "npm run prepare-desktop-python && npm run prepare-worker-panel && cross-env ELECTRON=true npm run build && npm run verify-desktop-runtime && electron-builder --publish=never"
+  },
+  "devDependencies": {
+    "@ant-design/icons-vue": "^7.0.0",
+    "@babel/core": "^7.12.16",
+    "@babel/eslint-parser": "^7.12.16",
+    "@vitejs/plugin-vue": "^4.4.0",
+    "@vue/cli-plugin-babel": "~5.0.0",
+    "@vue/cli-plugin-eslint": "~5.0.0",
+    "@vue/cli-service": "~5.0.0",
+    "ant-design-vue": "^4.0.0",
+    "axios": "^1.9.0",
+    "concurrently": "^7.6.0",
+    "cross-env": "^7.0.3",
+    "echarts": "^5.0.0",
+    "electron": "^22.3.27",
+    "electron-builder": "^24.0.0",
+    "eslint": "^7.32.0",
+    "eslint-plugin-vue": "^8.0.3",
+    "less": "^4.0.0",
+    "less-loader": "^11.0.0",
+    "pinia": "^3.0.1",
+    "simple-icons": "^16.38.1",
+    "vite": "^4.4.5",
+    "vue": "^3.3.4",
+    "vue-router": "^4.2.5",
+    "wait-on": "^7.0.1"
+  },
+  "build": {
+    "appId": "com.yourcompany.chaco",
+    "productName": "Chaco",
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
+    "compression": "maximum",
+    "directories": {
+      "output": "dist-electron"
+    },
+    "files": [
+      "package.json",
+      "electron.js",
+      "backendProcess.js",
+      "preload.js"
+    ],
+    "extraResources": [
+      {
+        "from": "../server",
+        "to": "server",
+        "filter": [
+          "**/*",
+          "!.env",
+          "!**/.env",
+          "!**/*.log",
+          "!**/__pycache__/**",
+          "!**/*.pyc",
+          "!**/.idea/**",
+          "!scripts/**",
+          "!.agent_toolkit/**",
+          "!output/**"
+        ]
+      },
+      {
+        "from": "dist",
+        "to": "frontend-dist"
+      },
+      {
+        "from": ".desktop/python-env",
+        "to": "python-env"
+      },
+      {
+        "from": ".desktop/data-seed",
+        "to": "data-seed"
+      },
+      {
+        "from": ".desktop/worker-panel",
+        "to": "worker-panel"
+      },
+      {
+        "from": "../chaco_worker/chaco_worker",
+        "to": "worker-runtime/chaco_worker",
+        "filter": [
+          "**/*",
+          "!**/__pycache__/**",
+          "!**/*.pyc",
+          "!**/*.log"
+        ]
+      },
+      {
+        "from": "../infra/docker/searxng",
+        "to": "docker-templates/searxng"
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "src/assets/favicon.png",
+      "requestedExecutionLevel": "asInvoker",
+      "signAndEditExecutable": false,
+      "verifyUpdateCodeSignature": false
+    },
+    "mac": {
+      "target": "dmg",
+      "icon": "src/assets/favicon.png",
+      "category": "public.app-category.productivity"
+    },
+    "linux": {
+      "target": "AppImage",
+      "icon": "src/assets/favicon.png",
+      "category": "Office"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0"
+  }
+}

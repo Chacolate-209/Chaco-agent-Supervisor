@@ -1,0 +1,169 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Shared shape and type tokens for a calm, platform-native mobile UI. -->
+    <style name="RoundedCornerShape" parent="ShapeAppearance.Material3.MediumComponent">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">12dp</item>
+    </style>
+
+    <!-- 适用于不同尺寸的变体 -->
+    <style name="RoundedCornerShape.Small">
+        <item name="cornerSize">8dp</item>
+    </style>
+
+    <style name="RoundedCornerShape.Large">
+        <item name="cornerSize">20dp</item>
+    </style>
+
+    <!-- 添加自定义工具栏样式 -->
+    <style name="Widget.App.Toolbar" parent="Widget.Material3.Toolbar">
+        <item name="android:background">@drawable/toolbar_background</item>
+        <item name="titleTextAppearance">@style/ToolbarTitleStyle</item>
+        <item name="titleTextColor">@color/ai_on_surface</item>
+        <item name="subtitleTextColor">@color/ai_muted</item>
+        <item name="colorControlNormal">@color/ai_on_surface</item>
+        <item name="android:elevation">0dp</item>
+    </style>
+
+    <style name="Widget.App.ActionBar" parent="Widget.Material3.ActionBar.Solid">
+        <item name="background">@drawable/toolbar_background</item>
+        <item name="titleTextStyle">@style/ToolbarTitleStyle</item>
+    </style>
+    <!-- 文本样式 -->
+    <style name="TextAppearance.TitleLarge" parent="TextAppearance.Material3.TitleLarge">
+        <item name="android:textSize">28sp</item>
+        <item name="android:lineSpacingExtra">2sp</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">@color/ai_on_surface</item>
+    </style>
+
+    <style name="TextAppearance.HeadlineMedium" parent="TextAppearance.Material3.HeadlineMedium">
+        <item name="android:textSize">22sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="android:textColor">@color/ai_on_surface</item>
+    </style>
+
+    <style name="TextAppearance.HeadlineSmall" parent="TextAppearance.Material3.HeadlineSmall">
+        <item name="android:textSize">17sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="android:textColor">@color/ai_on_surface</item>
+    </style>
+
+    <style name="TextAppearance.BodyMedium" parent="TextAppearance.Material3.BodyMedium">
+        <item name="android:textSize">15sp</item>
+        <item name="android:lineSpacingExtra">3sp</item>
+        <item name="android:textColor">@color/ai_on_surface</item>
+    </style>
+
+    <style name="TextAppearance.Chaco.Secondary" parent="TextAppearance.Material3.BodyMedium">
+        <item name="android:textSize">13sp</item>
+        <item name="android:lineSpacingExtra">2sp</item>
+        <item name="android:textColor">@color/ai_muted</item>
+    </style>
+
+    <style name="TextAppearance.Chaco.Caption" parent="TextAppearance.Material3.LabelSmall">
+        <item name="android:textSize">12sp</item>
+        <item name="android:textColor">@color/ai_muted</item>
+    </style>
+
+    <!-- 按钮样式 -->
+    <style name="Button.Filled" parent="Widget.Material3.Button">
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:minHeight">50dp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textSize">15sp</item>
+        <item name="backgroundTint">@color/ai_primary</item>
+        <item name="android:textColor">@color/ai_on_primary</item>
+        <item name="shapeAppearance">@style/ShapeAppearance.Medium</item>
+    </style>
+
+    <style name="Button.Outlined" parent="Widget.Material3.Button.OutlinedButton">
+        <item name="strokeWidth">1dp</item>
+        <item name="strokeColor">@color/ai_outline</item>
+        <item name="android:minHeight">50dp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:textColor">@color/ai_primary_variant</item>
+        <item name="shapeAppearance">@style/ShapeAppearance.Medium</item>
+    </style>
+
+    <style name="Button.Tonal" parent="Widget.Material3.Button.TonalButton">
+        <item name="android:minHeight">50dp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textSize">15sp</item>
+        <item name="backgroundTint">@color/ai_control_fill</item>
+        <item name="android:textColor">@color/ai_on_surface</item>
+        <item name="shapeAppearance">@style/ShapeAppearance.Medium</item>
+    </style>
+
+    <!-- 形状样式 -->
+    <style name="ShapeAppearance.Medium" parent="ShapeAppearance.Material3.MediumComponent">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">12dp</item>
+    </style>
+    <style name="ShapeAppearance.Circle" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">50%</item>
+    </style>
+    <style name="ShapeAppearance.NavDrawer" parent="ShapeAppearance.Material3.LargeComponent">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">16dp</item> <!-- 统一设置所有角 -->
+    </style>
+        <style name="NavigationViewStyle" parent="Widget.Material3.NavigationView">
+            <item name="itemIconSize">24dp</item>
+            <item name="itemVerticalPadding">10dp</item>
+            <item name="itemHorizontalPadding">14dp</item>
+            <item name="itemIconPadding">16dp</item>
+            <item name="itemMinHeight">62dp</item>
+            <item name="itemShapeInsetStart">0dp</item>
+            <item name="itemShapeInsetEnd">0dp</item>
+            <item name="dividerInsetStart">16dp</item>
+            <item name="dividerInsetEnd">16dp</item>
+            <item name="dividerColor">@android:color/transparent</item>
+            <item name="itemTextAppearance">@style/NavItemTextStyle</item>
+        </style>
+
+        <style name="NavItemTextStyle" parent="TextAppearance.MaterialComponents.Body1">
+            <item name="android:textSize">15sp</item>
+            <item name="android:letterSpacing">0.01</item>
+            <item name="fontFamily">sans-serif-medium</item>
+        </style>
+
+<!-- 添加到现有styles.xml文件中 -->
+<style name="CustomKeyboardView">
+    <item name="android:background">@drawable/keyboard_background</item>
+    <item name="android:keyBackground">@drawable/keyboard_key_bg</item>
+    <item name="android:keyTextColor">@color/ai_on_surface</item>
+    <item name="android:keyTextSize">22sp</item>
+    <item name="android:keyPreviewLayout">@null</item>
+    <item name="android:paddingTop">8dp</item>
+    <item name="android:paddingBottom">8dp</item>
+    <item name="android:shadowColor">#00000000</item>
+</style>
+<style name="ToolbarTitleStyle" parent="TextAppearance.AppCompat.Widget.ActionBar.Title">
+    <item name="android:textSize">17sp</item>
+    <item name="android:fontFamily">sans-serif-medium</item>
+    <item name="android:textStyle">normal</item>
+    <item name="android:letterSpacing">0</item>
+    <item name="android:textColor">@color/ai_on_surface</item>
+</style>
+
+    <!-- 日期选择器主题 -->
+    <style name="DatePickerTheme" parent="Theme.AppCompat.Light.Dialog">
+        <item name="colorPrimary">@color/ai_primary</item>
+        <item name="colorOnPrimary">@color/ai_on_primary</item>
+        <item name="colorAccent">@color/ai_primary</item>
+    </style>
+
+    <!-- 时间选择器主题 -->
+    <style name="TimePickerTheme" parent="Theme.AppCompat.Light.Dialog">
+        <item name="colorPrimary">@color/ai_primary</item>
+        <item name="colorOnPrimary">@color/ai_on_primary</item>
+        <item name="colorAccent">@color/ai_primary</item>
+    </style>
+</resources>

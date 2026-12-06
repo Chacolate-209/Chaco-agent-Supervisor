@@ -1,0 +1,60 @@
+{
+  "plugin_id": "github",
+  "name": "GitHub 项目",
+  "version": "0.1.0",
+  "description": "基于总画像与 GitHub 专项偏好，轻量搜索并收录开源仓库（不接完整 Radar 流水线）。",
+  "kind": "source_channel",
+  "icon": "github",
+  "tags": [
+    "github",
+    "opensource",
+    "repo",
+    "builtin"
+  ],
+  "capabilities": [
+    "collect",
+    "search",
+    "match_profile",
+    "repo_library"
+  ],
+  "permissions": [
+    "net:api.github.com"
+  ],
+  "api_version": "1",
+  "enabled_by_default": true,
+  "builtin": true,
+  "entry": "plugin:GitHubPlugin",
+  "ui": {
+    "mode": "builtin",
+    "builtin_key": "github"
+  },
+  "dependencies": [
+    "requests>=2.31"
+  ],
+  "actions": [
+    {
+      "name": "health",
+      "label": "健康检查"
+    },
+    {
+      "name": "resolve_profile",
+      "label": "解析画像"
+    },
+    {
+      "name": "search",
+      "label": "搜索"
+    },
+    {
+      "name": "collect",
+      "label": "收录"
+    },
+    {
+      "name": "list_saved",
+      "label": "已收录"
+    },
+    {
+      "name": "save_repo",
+      "label": "保存仓库"
+    }
+  ]
+}

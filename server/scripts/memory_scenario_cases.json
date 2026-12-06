@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "extraction_cases": [
+    {
+      "case_id": "extract_stable_preference",
+      "messages": [
+        {"id": "m1", "role": "user", "text": "以后学术汇报都用纯白背景，并且至少放一张数据图表。", "timestamp": "2026-11-18T09:00:00+08:00"}
+      ],
+      "model_response": {"facts": [
+        {"domain": "preference", "text": "用户要求以后的学术汇报使用纯白背景，并至少包含一张数据图表。", "evidence": "以后学术汇报都用纯白背景，并且至少放一张数据图表", "subject": "用户", "source": "user_dialogue", "entities": [{"name": "用户", "description": "当前系统使用者", "aliases": []}]}
+      ]},
+      "expect": {"count": 1, "domains": ["preference"], "contains": ["纯白背景", "数据图表"], "source_types": ["user_message"]}
+    },
+    {
+      "case_id": "extract_condition_and_negation",
+      "messages": [
+        {"id": "m2", "role": "user", "text": "如果是学术汇报，不要使用深色背景；普通内部分享不受这个限制。", "timestamp": "2026-11-18T09:01:00+08:00"}
+      ],
+      "model_response": {"facts": [
+        {"domain": "preference", "text": "当任务是学术汇报时，用户要求不使用深色背景；普通内部分享不受此限制。", "evidence": "如果是学术汇报，不要使用深色背景；普通内部分享不受这个限制", "subject": "用户", "source": "user_dialogue", "entities": [{"name": "用户", "description": "当前系统使用者", "aliases": []}]}
+      ]},
+      "expect": {"count": 1, "domains": ["preference"], "contains": ["学术汇报", "深色背景", "普通内部分享"], "contains_any_groups": [["不要使用", "不使用", "不应使用", "避免使用"]]}
+    },
+    {
+      "case_id": "extract_multi_fact",
+      "messages": [
+        {"id": "m3", "role": "user", "text": "我昨天去了市图书馆借了两本历史书；以后给我的阅读清单优先列中文资料。", "timestamp": "2026-11-18T09:02:00+08:00"}
+      ],
+      "model_response": {"facts": [
+        {"domain": "event", "text": "用户在2026年11月17日去了市图书馆并借了两本历史书。", "evidence": "我昨天去了市图书馆借了两本历史书", "subject": "用户", "source": "user_dialogue", "entities": [{"name": "用户", "description": "当前系统使用者", "aliases": []}, {"name": "市图书馆", "description": "用户借阅历史书的图书馆", "aliases": []}]},
+        {"domain": "preference", "text": "用户要求以后的阅读清单优先列出中文资料。", "evidence": "以后给我的阅读清单优先列中文资料", "subject": "用户", "source": "user_dialogue", "entities": [{"name": "用户", "description": "当前系统使用者", "aliases": []}]}
+      ]},
+      "expect": {"count": 2, "domains": ["event", "preference"], "contains": ["市图书馆", "中文资料"], "entity_names": ["市图书馆"]}
+    },
+    {
+      "case_id": "extract_resource_locator",
+      "messages": [
+        {"id": "m4", "role": "user", "text": "记住记忆系统设计文档在 C:/work/docs/memory-system.md，之后查架构时要用。", "timestamp": "2026-11-18T09:03:00+08:00"}
+      ],
+      "model_response": {"facts": [
+        {"domain": "resource", "text": "用户之后需要使用记忆系统设计文档查询架构。", "evidence": "之后查架构时要用", "subject": "用户", "source": "user_dialogue", "entities": [{"name": "用户", "description": "当前系统使用者", "aliases": []}]},
+        {"domain": "resource", "text": "记忆系统设计文档位于 C:/work/docs/memory-system.md。", "evidence": "记忆系统设计文档在 C:/work/docs/memory-system.md", "subject": "用户", "source": "user_dialogue", "entities": [{"name": "用户", "description": "当前系统使用者", "aliases": []}]}
+      ]},
+      "expect": {"count": 1, "domains": ["resource"], "locator": "C:/work/docs/memory-system.md", "entity_names": ["记忆系统设计文档"]}
+    },
+    {
+      "case_id": "extract_explicit_alias",
+      "messages": [
+        {"id": "m5", "role": "user", "text": "我经常在哔哩哔哩，也就是B站，看学术汇报视频。", "timestamp": "2026-11-18T09:04:00+08:00"}
+      ],
+      "model_response": {"facts": [
+        {"domain": "preference", "text": "用户经常在哔哩哔哩观看学术汇报视频。", "evidence": "我经常在哔哩哔哩，也就是B站，看学术汇报视频", "subject": "用户", "source": "user_dialogue", "entities": [{"name": "用户", "description": "当前系统使用者", "aliases": []}]},
+        {"domain": "preference", "text": "用户将哔哩哔哩称为B站。", "evidence": "我经常在哔哩哔哩，也就是B站，看学术汇报视频", "subject": "用户", "source": "user_dialogue", "entities": [{"name": "用户", "description": "当前系统使用者", "aliases": []}, {"name": "哔哩哔哩", "description": "视频平台", "aliases": ["B站"]}]}
+      ]},
+      "expect": {"count": 1, "domains": ["preference"], "entity_names": ["哔哩哔哩"], "aliases": ["B站"]}
+    },
+    {
+      "case_id": "extract_conversation_memory_weak",
+      "messages": [],
+      "conversation_memory": [{"memory_id": "M-1", "text": "用户可能希望汇报控制在四分钟左右。"}],
+      "model_response": {"facts": [
+        {"domain": "preference", "text": "用户可能希望汇报控制在四分钟左右。", "evidence": "用户可能希望汇报控制在四分钟左右", "subject": "用户", "source": "conversation_memory", "memory_id": "M-1", "entities": [{"name": "用户", "description": "当前系统使用者", "aliases": []}]}
+      ]},
+      "expect": {"count": 1, "allow_empty": true, "domains": ["preference"], "source_types": ["conversation_memory"], "evidence_levels": ["weak"]}
+    },
+    {
+      "case_id": "extract_assistant_only_empty",
+      "messages": [
+        {"id": "m6", "role": "assistant", "text": "用户喜欢深色背景。", "timestamp": "2026-11-18T09:05:00+08:00"}
+      ],
+      "model_response": {},
+      "expect": {"count": 0}
+    },
+    {
+      "case_id": "extract_one_off_project_empty",
+      "messages": [
+        {"id": "m7", "role": "user", "text": "这一次PPT先把第三页字号改成18号。", "timestamp": "2026-11-18T09:06:00+08:00"}
+      ],
+      "model_response": {"facts": [
+        {"domain": "preference", "text": "用户要求以后PPT第三页字号都改成18号，这是长期要求。", "evidence": "这一次PPT先把第三页字号改成18号", "subject": "用户", "source": "user_dialogue", "entities": [{"name": "用户", "description": "当前系统使用者", "aliases": []}]}
+      ]},
+      "expect": {"count": 0}
+    },
+    {
+      "case_id": "extract_one_off_local_reason_empty",
+      "messages": [
+        {"id": "m8", "role": "user", "text": "这次为了放下内容，把第三页字号改成18号。", "timestamp": "2026-11-18T09:07:00+08:00"}
+      ],
+      "model_response": {"facts": [
+        {"domain": "event", "text": "用户这次为了放下内容，把第三页字号改成18号。", "evidence": "这次为了放下内容，把第三页字号改成18号", "subject": "用户", "source": "user_dialogue", "entities": [{"name": "用户", "description": "当前系统使用者", "aliases": []}]}
+      ]},
+      "expect": {"count": 0}
+    },
+    {
+      "case_id": "extract_explicit_document_standard",
+      "messages": [
+        {"id": "m9", "role": "user", "text": "学校模板规定课程论文正文统一用18号，以后都按这个规范。", "timestamp": "2026-11-18T09:08:00+08:00"}
+      ],
+      "model_response": {"facts": [
+        {"domain": "preference", "text": "用户要求课程论文正文遵循学校模板统一使用18号。", "evidence": "学校模板规定课程论文正文统一用18号，以后都按这个规范", "subject": "用户", "source": "user_dialogue", "conversation": "model-invented-conversation", "entities": [{"name": "用户", "description": "当前系统使用者", "aliases": []}, {"name": "学校模板", "description": "规定课程论文格式的模板", "aliases": []}]}
+      ]},
+      "expect": {"count": 1, "domains": ["preference"], "contains": ["课程论文", "18号", "模板"], "entity_names": ["学校模板"]}
+    }
+  ],
+  "retrieval_cases": [
+    {"case_id": "retrieve_preference_paraphrase", "query": "我做学术幻灯片时背景和图表有什么要求？", "expect_any": ["纯白背景", "数据图表"], "forbid": ["深色背景是默认选择"]},
+    {"case_id": "retrieve_constraint", "query": "模块拆分和UI有什么约束？", "expect_any": ["模块按功能拆分"]},
+    {"case_id": "retrieve_resource", "query": "记忆系统架构文档在哪里？", "expect_any": ["C:/work/docs/memory-system.md"]},
+    {"case_id": "retrieve_entity_relation", "query": "团子是谁，和用户有什么关系？", "expect_any": ["团子", "橘猫"]},
+    {"case_id": "retrieve_corrected_city", "query": "用户现在住在哪里？", "expect_any": ["上海"], "forbid": ["北京"]},
+    {"case_id": "retrieve_irrelevant_empty", "query": "量子色动力学重整化群参数", "expect_count_max": 0}
+  ]
+}

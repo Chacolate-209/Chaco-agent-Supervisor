@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:padding="14dp"
+    android:layout_marginBottom="6dp"
+    android:background="@drawable/file_item_card">
+
+    <!-- 文件类型图标（圆形底色） -->
+    <FrameLayout
+        android:layout_width="42dp"
+        android:layout_height="42dp">
+
+        <View
+            android:id="@+id/iconBg"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:background="@drawable/file_icon_circle" />
+
+        <ImageView
+            android:id="@+id/fileIcon"
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:layout_gravity="center"
+            android:src="@drawable/ic_folder_open"
+            android:tint="@color/ai_primary_variant" />
+    </FrameLayout>
+
+    <!-- 文件信息 -->
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:layout_marginStart="14dp"
+        android:layout_marginEnd="10dp">
+
+        <TextView
+            android:id="@+id/fileName"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textSize="14sp"
+            android:textColor="@color/ai_on_surface"
+            android:ellipsize="middle"
+            android:singleLine="true" />
+
+        <TextView
+            android:id="@+id/fileDetail"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textSize="11sp"
+            android:textColor="@color/ai_muted"
+            android:layout_marginTop="3dp"
+            android:singleLine="true" />
+    </LinearLayout>
+
+    <!-- 分类标签 -->
+    <TextView
+        android:id="@+id/fileCategory"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:textSize="10sp"
+        android:textColor="@color/ai_primary_variant"
+        android:background="@drawable/file_chip_normal"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="3dp"
+        android:letterSpacing="0.05" />
+</LinearLayout>

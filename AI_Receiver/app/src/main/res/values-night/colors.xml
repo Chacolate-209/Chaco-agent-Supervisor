@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ai_bg_0">#000000</color>
+    <color name="ai_bg_1">#121214</color>
+    <color name="ai_bg_2">#000000</color>
+    <color name="ai_surface">#1C1C1E</color>
+    <color name="ai_surface_alt">#2C2C2E</color>
+    <color name="ai_surface_elevated">#2C2C2E</color>
+    <color name="ai_control_fill">#3A3A3C</color>
+
+    <color name="ai_primary">#0A84FF</color>
+    <color name="ai_primary_variant">#409CFF</color>
+    <color name="ai_primary_container">#103B66</color>
+    <color name="ai_secondary">#64D2FF</color>
+    <color name="ai_secondary_variant">#64D2FF</color>
+    <color name="ai_secondary_container">#143947</color>
+    <color name="ai_tertiary">#BF5AF2</color>
+    <color name="ai_tertiary_container">#44234F</color>
+
+    <color name="ai_on_bg">#F2F2F7</color>
+    <color name="ai_on_surface">#F2F2F7</color>
+    <color name="ai_on_surface_muted">#D1D1D6</color>
+    <color name="ai_muted">#98989D</color>
+    <color name="ai_on_primary">#FFFFFF</color>
+    <color name="ai_on_primary_container">#D9ECFF</color>
+
+    <color name="ai_outline">#48484A</color>
+    <color name="ai_outline_soft">#38383A</color>
+    <color name="ai_sheen">#12FFFFFF</color>
+    <color name="ai_glow">#200A84FF</color>
+    <color name="ai_ripple">#330A84FF</color>
+    <color name="ai_shadow">#66000000</color>
+
+    <color name="ai_success">#30D158</color>
+    <color name="ai_warning">#FFD60A</color>
+    <color name="ai_error">#FF453A</color>
+    <color name="ai_error_ripple">#33FF453A</color>
+    <color name="status_text">#64D2FF</color>
+</resources>

@@ -1,0 +1,236 @@
+import base64
+import io
+import os
+import requests
+from pathlib import Path
+
+from dotenv import load_dotenv
+from openai import OpenAI
+from PIL import Image
+
+from server.app.core_tool.core.llm_error_handling import (
+    format_llm_exception,
+    resolve_retry_attempts,
+    resolve_retry_delay_seconds,
+    run_llm_request,
+)
+
+
+def _load_project_env() -> None:
+    candidate_files = []
+    current = Path(__file__).resolve()
+    for parent in [current.parent, *current.parents]:
+        candidate_files.append(parent / ".env")
+        candidate_files.append(parent / "server" / ".env")
+
+    seen: set[str] = set()
+    for path in candidate_files:
+        key = str(path.resolve())
+        if key in seen:
+            continue
+        seen.add(key)
+        if path.exists():
+            load_dotenv(dotenv_path=str(path), override=False)
+
+
+_load_project_env()
+ollama_client = None
+
+
+def _resolve_chat_timeout_seconds() -> float:
+    raw = str(
+        os.getenv("AGENT_TOOLKIT_LLM_TIMEOUT_SECONDS")
+        or os.getenv("SYSTEM_LLM_TIMEOUT_SECONDS")
+        or os.getenv("LLM_TIMEOUT_SECONDS")
+        or "180"
+    ).strip()
+    try:
+        value = float(raw)
+    except Exception:
+        value = 180.0
+    return max(10.0, value)
+
+
+def _resolve_chat_retry_attempts(flag: int) -> int:
+    if flag == 0:
+        return resolve_retry_attempts(
+            "TOOL_LLM_RETRY_ATTEMPTS",
+            "LLM_RETRY_ATTEMPTS",
+            default=2,
+        )
+    return resolve_retry_attempts(
+        "SYSTEM_LLM_RETRY_ATTEMPTS",
+        "LLM_RETRY_ATTEMPTS",
+        default=2,
+    )
+
+
+def _resolve_chat_retry_delay_seconds(flag: int) -> float:
+    if flag == 0:
+        return resolve_retry_delay_seconds(
+            "TOOL_LLM_RETRY_DELAY_SECONDS",
+            "LLM_RETRY_DELAY_SECONDS",
+            default=1.5,
+        )
+    return resolve_retry_delay_seconds(
+        "SYSTEM_LLM_RETRY_DELAY_SECONDS",
+        "LLM_RETRY_DELAY_SECONDS",
+        default=1.5,
+    )
+
+
+def Chat_llm(message, prompt, history=None, flag=1):
+    """LLM 对话函数，支持工具 LLM 与系统 LLM 两种模式。"""
+    try:
+        use_ollama = os.getenv("USE_OLLAMA", "false").lower() == "true"
+        if use_ollama:
+            return call_local_ollama(message, prompt, history, flag)
+
+        if flag == 0:
+            api_key = os.getenv("TOOL_LLM_API_KEY", os.getenv("LLM_API_KEY"))
+            base_url = os.getenv("TOOL_LLM_BASE_URL", os.getenv("LLM_BASE_URL", "https://api.siliconflow.cn/v1"))
+            model_name = os.getenv("TOOL_LLM_MODEL_NAME", "THUDM/GLM-4-9B-0414")
+            scope = "extend.chat_llm.tool"
+        else:
+            api_key = os.getenv("SYSTEM_LLM_API_KEY", os.getenv("LLM_API_KEY"))
+            base_url = os.getenv(
+                "SYSTEM_LLM_BASE_URL",
+                os.getenv("LLM_BASE_URL", "https://api.siliconflow.cn/v1"),
+            )
+            model_name = os.getenv("SYSTEM_LLM_MODEL_NAME", "THUDM/GLM-4-9B-0414")
+            scope = "extend.chat_llm.system"
+
+        if not api_key:
+            return "LLM API密钥未配置，请在配置界面中设置"
+
+        messages = [{"role": "system", "content": prompt}]
+        if history:
+            messages[0]["content"] += f"\n\n历史对话：\n{history}"
+        messages.append({"role": "user", "content": message})
+
+        client = OpenAI(base_url=base_url, api_key=api_key)
+        extra = {}
+        if "qwen3" in model_name.lower():
+            extra["extra_body"] = {"enable_thinking": False}
+
+        completion = run_llm_request(
+            lambda: client.chat.completions.create(
+                model=model_name,
+                messages=messages,
+                timeout=_resolve_chat_timeout_seconds(),
+                **extra,
+            ),
+            scope=scope,
+            provider=base_url,
+            model=model_name,
+            attempts=_resolve_chat_retry_attempts(flag),
+            delay_seconds=_resolve_chat_retry_delay_seconds(flag),
+        )
+        return completion.choices[0].message.content or ""
+    except Exception as e:
+        return f"LLM服务调用失败: {format_llm_exception(e)}"
+
+
+def call_local_ollama(message, prompt, history=None, flag=0, host="http://localhost:11434"):
+    """调用本地 Ollama 服务。"""
+    try:
+        try:
+            response = requests.get(f"{host}/api/tags", timeout=5)
+            if response.status_code != 200:
+                return "本地Ollama服务未启动，请先启动Ollama服务"
+        except requests.exceptions.RequestException:
+            return "无法连接到本地Ollama服务，请检查服务是否启动"
+
+        if flag == 0:
+            model_name = os.getenv("OLLAMA_TOOL_MODEL", "glm4")
+        else:
+            model_name = os.getenv("OLLAMA_SYSTEM_MODEL", "glm4")
+
+        full_message = prompt
+        if history:
+            full_message += f"\n\n历史对话：\n{history}"
+        full_message += f"\n\n用户：{message}"
+
+        payload = {
+            "model": model_name,
+            "prompt": full_message,
+            "stream": False,
+        }
+        response = requests.post(f"{host}/api/generate", json=payload, timeout=60)
+        if response.status_code == 200:
+            result = response.json()
+            return result.get("response", "模型返回为空")
+        return f"Ollama API调用失败，状态码：{response.status_code}"
+    except requests.exceptions.Timeout:
+        return "Ollama服务响应超时，请稍后重试"
+    except requests.exceptions.RequestException as e:
+        return f"网络请求错误：{str(e)}"
+    except Exception as e:
+        return f"本地Ollama调用失败：{str(e)}"
+
+
+def Chat_vision(image_path, message, prompt="", model_name=None):
+    """与视觉模型对话。"""
+    try:
+        def convert_image_to_base64(img_path):
+            try:
+                with Image.open(img_path) as img:
+                    byte_arr = io.BytesIO()
+                    if img.mode == "RGBA":
+                        img = img.convert("RGB")
+                    img.save(byte_arr, format="JPEG")
+                    return base64.b64encode(byte_arr.getvalue()).decode("utf-8")
+            except Exception as e:
+                print(f"图片转换错误: {str(e)}")
+                return None
+
+        base64_image = convert_image_to_base64(image_path)
+        if not base64_image:
+            return "图片转换失败，请检查图片格式"
+
+        api_key = os.getenv("VISION_LLM_API_KEY", os.getenv("LLM_API_KEY"))
+        base_url = os.getenv("VISION_LLM_BASE_URL", os.getenv("LLM_BASE_URL", "https://api.siliconflow.cn/v1"))
+        if model_name is None:
+            model_name = os.getenv("VISION_LLM_MODEL_NAME", "Qwen/Qwen3-VL-8B-Instruct")
+
+        if not api_key:
+            return "视觉LLM API密钥未配置，请在配置界面中设置"
+
+        client = OpenAI(api_key=api_key, base_url=base_url)
+        messages = []
+        if prompt:
+            messages.append({"role": "system", "content": prompt})
+        messages.append(
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": f"data:image/jpeg;base64,{base64_image}",
+                            "detail": "high",
+                        },
+                    },
+                    {
+                        "type": "text",
+                        "text": message,
+                    },
+                ],
+            }
+        )
+
+        response = run_llm_request(
+            lambda: client.chat.completions.create(model=model_name, messages=messages),
+            scope="extend.chat_vision",
+            provider=base_url,
+            model=model_name,
+            attempts=resolve_retry_attempts("VISION_LLM_RETRY_ATTEMPTS", "LLM_RETRY_ATTEMPTS", default=2),
+            delay_seconds=resolve_retry_delay_seconds(
+                "VISION_LLM_RETRY_DELAY_SECONDS",
+                "LLM_RETRY_DELAY_SECONDS",
+                default=1.5,
+            ),
+        )
+        return response.choices[0].message.content
+    except Exception as e:
+        return f"视觉模型对话失败: {format_llm_exception(e)}"

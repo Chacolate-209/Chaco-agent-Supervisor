@@ -1,0 +1,235 @@
+/* Source archive desk — structural silver, gold indexing, blue interaction. */
+.warehouse-shell {
+  --bg: #c7cdd0;
+  --panel: #dce0e2;
+  --panel-2: #eef0f1;
+  --line: rgba(72, 82, 89, .34);
+  --line-strong: rgba(164, 116, 31, .64);
+  --text: #1e2b34;
+  --text-soft: #465660;
+  --text-dim: #6a7780;
+  --gold: #a9761d;
+  --blue: #2f6687;
+  color: var(--text);
+  background:
+    linear-gradient(rgba(58,69,77,.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(58,69,77,.035) 1px, transparent 1px),
+    linear-gradient(145deg, #eef0f1, #bac1c5);
+  background-size: 32px 32px, 32px 32px, auto;
+}
+
+.topbar {
+  min-height: 78px;
+  padding: 0 22px;
+  border-bottom: 1px solid rgba(116,82,27,.48);
+  background:
+    linear-gradient(105deg, rgba(255,255,255,.82), transparent 38%),
+    linear-gradient(180deg, #e9ebec, #c4c9cc 62%, #adb5ba);
+  box-shadow: inset 0 1px #fff, inset 0 -1px rgba(69,76,81,.32), 0 7px 22px rgba(34,44,52,.1);
+}
+
+.brand { gap: 12px; }
+.back-btn,
+.icon-btn {
+  border-radius: 3px;
+  border-color: rgba(72,83,91,.42);
+  color: #273640;
+  background: linear-gradient(180deg, #f5f6f6, #bdc4c8);
+  box-shadow: inset 0 1px #fff, 0 2px 5px rgba(37,46,52,.14);
+}
+.back-btn { width: 32px; height: 32px; }
+.logo {
+  width: 38px;
+  height: 38px;
+  border-radius: 2px;
+  border: 1px solid rgba(120,82,19,.64);
+  color: #3f2d0d;
+  background: linear-gradient(145deg, #ebd69e, #a67520);
+  box-shadow: inset 0 1px rgba(255,255,255,.7), 0 3px 7px rgba(55,45,29,.18);
+}
+.workspace-id {
+  color: #182730;
+  font-size: 16px;
+  font-weight: 760;
+  letter-spacing: .12em;
+}
+.workspace-hint {
+  margin-top: 3px;
+  color: #6a5632;
+  font-size: 10px;
+  letter-spacing: .15em;
+}
+
+.view-switch {
+  padding: 3px;
+  border-radius: 3px;
+  border: 1px solid rgba(73,82,88,.32);
+  background: rgba(255,255,255,.32);
+  box-shadow: inset 0 1px 3px rgba(50,58,64,.1);
+}
+.view-switch button {
+  min-width: 72px;
+  border-radius: 2px;
+  color: #59666e;
+}
+.view-switch button.active {
+  color: #33240d;
+  background: linear-gradient(180deg, #e5cc8d, #b98a35);
+  box-shadow: inset 0 1px rgba(255,255,255,.65), 0 1px 3px rgba(70,51,21,.18);
+}
+
+.field-inline,
+.tool-select,
+.record-select {
+  color: #4d5b64;
+}
+.tool-select,
+.record-select {
+  border-radius: 3px;
+  border-color: rgba(65,77,86,.38);
+  background: rgba(247,248,248,.78);
+  color: #1d2d37;
+  box-shadow: inset 0 1px 2px rgba(43,53,61,.09);
+}
+
+.warehouse-grid {
+  grid-template-columns: 252px minmax(400px, 1fr) 318px;
+  gap: 0;
+  margin: 14px;
+  height: calc(100vh - 106px);
+  border: 1px solid rgba(65,75,82,.38);
+  background: rgba(224,227,229,.78);
+  box-shadow: inset 0 1px #fff, 0 10px 30px rgba(41,49,55,.12);
+}
+
+.tree-panel,
+.meta-panel,
+.preview-panel {
+  position: relative;
+  border-color: var(--line);
+  color: var(--text);
+  background: transparent;
+}
+.tree-panel {
+  background:
+    linear-gradient(90deg, rgba(255,255,255,.68), transparent 56%),
+    linear-gradient(180deg, #d9dddf, #bcc3c7);
+}
+.tree-panel::after,
+.meta-panel::before {
+  content: "";
+  position: absolute;
+  z-index: 2;
+  top: 52px;
+  bottom: 0;
+  width: 2px;
+  pointer-events: none;
+  background: linear-gradient(180deg, #d1aa5e, #76501a 46%, transparent);
+  opacity: .7;
+}
+.tree-panel::after { right: -1px; }
+.meta-panel::before { left: -1px; }
+
+.preview-panel {
+  background:
+    linear-gradient(90deg, rgba(90,101,109,.04) 1px, transparent 1px),
+    #eceeee;
+  background-size: 44px 100%;
+}
+.meta-panel {
+  background:
+    linear-gradient(100deg, rgba(255,255,255,.62), transparent 48%),
+    linear-gradient(180deg, #d9dddf, #bec5c9);
+}
+
+.lane-head,
+.files-head {
+  min-height: 52px;
+  border-bottom: 1px solid rgba(113,82,34,.34);
+  background:
+    linear-gradient(110deg, rgba(255,255,255,.74), transparent 46%),
+    linear-gradient(180deg, #e5e8e9, #c6cccf);
+  box-shadow: inset 0 1px #fff, inset 0 -1px rgba(79,87,92,.2);
+}
+.lane-head h2,
+.files-title {
+  color: #604516;
+  font-size: 12px;
+  font-weight: 760;
+  letter-spacing: .1em;
+}
+.count-pill {
+  border: 1px solid rgba(47,102,135,.35);
+  background: rgba(47,102,135,.1);
+  color: #285a78;
+}
+.path-hint { color: #6b7780; }
+
+.tree-scroll { padding: 10px 7px; }
+.tree-scroll :deep(.ant-tree) { color: #2b3942; background: transparent; }
+.tree-scroll :deep(.ant-tree-node-content-wrapper) { border-radius: 2px; }
+.tree-scroll :deep(.ant-tree-node-content-wrapper:hover) { background: rgba(47,102,135,.09); }
+.tree-scroll :deep(.ant-tree-node-selected) {
+  color: #3d2d13 !important;
+  background: linear-gradient(90deg, rgba(182,137,49,.26), rgba(255,255,255,.32)) !important;
+  box-shadow: inset 3px 0 #aa7922;
+}
+.tree-scroll :deep(.ant-tree-switcher) { color: #6b7780; }
+
+.preview-scroll { padding: clamp(16px, 2.5vw, 34px); }
+.preview-body {
+  max-width: 980px;
+  min-height: calc(100% - 8px);
+  margin: 0 auto;
+  padding: clamp(24px, 4vw, 54px);
+  box-sizing: border-box;
+  border: 1px solid rgba(84,93,99,.24);
+  border-top: 3px solid rgba(166,118,31,.62);
+  border-radius: 1px;
+  color: #24313a;
+  background:
+    linear-gradient(90deg, transparent 41px, rgba(47,102,135,.11) 42px, transparent 43px),
+    linear-gradient(#f8f8f6, #eeefec);
+  box-shadow: 0 12px 28px rgba(41,49,55,.12), inset 0 1px #fff;
+  line-height: 1.75;
+}
+
+.meta-scroll { padding: 14px; }
+.meta-card,
+.summary-card,
+.block,
+.meta-dl > div {
+  border-radius: 2px;
+  border-color: rgba(71,83,91,.24);
+  color: #26343d;
+  background: rgba(247,248,247,.56);
+  box-shadow: inset 0 1px rgba(255,255,255,.78);
+}
+.meta-title { color: #1e2d36; }
+.chip {
+  border-color: rgba(151,105,28,.38);
+  color: #6d4c15;
+  background: rgba(190,145,58,.13);
+}
+.chip.soft { border-color: rgba(47,102,135,.28); color: #315e78; background: rgba(47,102,135,.08); }
+.summary-card strong,
+.meta-dl a { color: #765318; }
+.summary-card span,
+.meta-dl dt,
+.block-label { color: #6b7780; }
+.meta-dl dd,
+.block p { color: #35444e; }
+.empty { color: #6c7780; }
+
+@media (max-width: 1100px) {
+  .warehouse-grid { grid-template-columns: 220px minmax(360px, 1fr) 280px; }
+}
+
+@media (max-width: 900px) {
+  .warehouse-grid { margin: 8px; height: calc(100vh - 94px); }
+}
+
+@media (max-width: 760px) {
+  .topbar { padding: 10px 12px; }
+  .warehouse-grid { grid-template-columns: 1fr; margin: 0; border-left: 0; border-right: 0; }
+}

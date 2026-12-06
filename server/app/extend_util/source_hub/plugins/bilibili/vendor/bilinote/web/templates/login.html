@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}登录 · BiliNote{% endblock %}
+{% block content %}
+<div class="card">
+  <h2 style="margin-top:0">B 站扫码登录</h2>
+  {% if user_name %}
+  <p style="color:var(--ok)">当前已登录：<strong>{{ user_name }}</strong> (mid={{ user_mid }})</p>
+  <form method="post" action="/login/logout"><button class="secondary" type="submit">退出登录</button></form>
+  {% else %}
+  <p class="muted">用手机哔哩哔哩 App 扫描下方二维码。也可在 Windows 资源管理器打开图片文件。</p>
+  <div class="row" style="margin:1rem 0">
+    <form method="post" action="/login/start">
+      <button type="submit">生成 / 刷新二维码</button>
+    </form>
+  </div>
+  {% if has_qr %}
+  <div style="background:#fff;display:inline-block;padding:12px;border-radius:12px">
+    <img src="/login/qrcode.png?t={{ ts }}" alt="B站登录二维码" width="280" height="280" style="display:block" />
+  </div>
+  <p id="status" class="muted" style="margin-top:0.75rem">状态：{{ status_text }}</p>
+  {% if win_path %}
+  <p class="muted">Windows 路径：<code style="color:var(--text)">{{ win_path }}</code></p>
+  {% endif %}
+  <script>
+    async function poll() {
+      try {
+        const r = await fetch('/login/status');
+        const j = await r.json();
+        const el = document.getElementById('status');
+        if (el) el.textContent = '状态：' + (j.message || j.state);
+        if (j.state === 'done') {
+          el.style.color = 'var(--ok)';
+          setTimeout(() => location.reload(), 800);
+          return;
+        }
+        if (j.state === 'timeout' || j.state === 'error') {
+          el.style.color = '#f66';
+          return;
+        }
+        setTimeout(poll, 1500);
+      } catch (e) {
+        setTimeout(poll, 2000);
+      }
+    }
+    poll();
+  </script>
+  {% else %}
+  <p class="muted">点击上方按钮生成二维码图片。</p>
+  {% endif %}
+  {% endif %}
+  {% if msg %}<p style="margin-top:1rem">{{ msg }}</p>{% endif %}
+</div>
+{% endblock %}

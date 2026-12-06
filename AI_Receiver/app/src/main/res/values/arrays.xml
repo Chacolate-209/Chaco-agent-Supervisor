@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- res/values/arrays.xml -->
+<resources>
+    <string-array name="entity_types">
+        <item>人</item>
+        <item>物品</item>
+        <item>事情</item>
+    </string-array>
+</resources>
