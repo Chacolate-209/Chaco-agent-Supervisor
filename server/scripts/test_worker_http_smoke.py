@@ -13,6 +13,8 @@ import tempfile
 from unittest.mock import Mock, patch
 from pathlib import Path
 
+from werkzeug.datastructures import FileStorage
+
 ROOT = Path(__file__).resolve().parents[2]
 WORKER_PROJECT = ROOT / "chaco_worker"
 for p in (str(WORKER_PROJECT), str(ROOT)):
@@ -273,6 +275,46 @@ async def _async_main() -> int:
         assert get_profile.call_args.args[0].endswith("/api/agent/children/child-http-smoke/panel/runtime-profile")
         assert "profile" not in (await snapshot.get_json()).get("master", {})
         print("MASTER_RUNTIME_PROFILE_OK")
+
+        # The Worker desktop's manual transfer entry streams the selected
+        # file to the paired master's authenticated warehouse-review route.
+        paired_client = paired_app.test_client()
+        upload_response = Mock(status_code=200, content=b"uploaded")
+        upload_response.json.return_value = {
+            "success": True,
+            "host_temp_rel": "temp/worker_uploads/child-http-smoke/manual.txt",
+            "review_status": "pending_review",
+        }
+        with patch("chaco_worker.app.requests.post", return_value=upload_response) as post_upload:
+            uploaded = await paired_client.post(
+                "/v1/panel/upload",
+                headers={"Authorization": "Bearer smoke-token-http"},
+                files={"file": FileStorage(stream=io.BytesIO(b"manual-upload"), filename="manual.txt")},
+            )
+        uploaded_body = await uploaded.get_json()
+        assert uploaded.status_code == 200 and uploaded_body.get("review_status") == "pending_review", uploaded_body
+        assert post_upload.call_args.args[0].endswith("/api/agent/children/child-http-smoke/panel/upload")
+        assert post_upload.call_args.kwargs["files"]["file"][0] == "manual.txt"
+        print("WORKER_PANEL_UPLOAD_PROXY_OK")
+
+        exchange_response = Mock(status_code=200, content=b"")
+        exchange_response.raw = Mock()
+        exchange_response.raw.read.side_effect = [b"exchange-download", b""]
+        exchange_response.close = Mock()
+        with patch("chaco_worker.app.requests.post", return_value=exchange_response) as post_download:
+            downloaded = await paired_client.post(
+                "/v1/panel/exchange/download",
+                headers={"Authorization": "Bearer smoke-token-http"},
+                json={"path": "temp/exchange/from-master.txt", "password": "login-password"},
+            )
+        downloaded_body = await downloaded.get_json()
+        assert downloaded.status_code == 200 and downloaded_body.get("success") is True, downloaded_body
+        assert Path(downloaded_body["path"]).read_bytes() == b"exchange-download"
+        assert post_download.call_args.kwargs["json"] == {
+            "path": "temp/exchange/from-master.txt",
+            "password": "login-password",
+        }
+        print("WORKER_EXCHANGE_PASSWORD_DOWNLOAD_OK")
 
         inbox = children_api.receive_worker_panel_upload_stream(
             "child-http-smoke",

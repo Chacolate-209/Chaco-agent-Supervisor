@@ -21,7 +21,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from chaco_worker.cli_detect import detect_local_clis
+from chaco_worker import dsh_credentials
+from chaco_worker.cli_detect import detect_local_clis, dsh_interactive_profile, dsh_profiles
 
 # Only CLIs with an explicit headless invocation can execute a task.  Other
 # discovered CLIs stay available as "open a terminal" targets.
@@ -93,6 +94,9 @@ def _base_env(spec: CliSpec) -> Dict[str, str]:
     # CLI reads its own variable; unknown variables are ignored by the others.
     if spec.id == "deepseek_harness":
         env.setdefault("DSH_PERMISSION_MODE", "workspace-write")
+        # The profile resolves provider keys through apiKeyEnv; DSH's own
+        # credential store is not read by a headless process we spawn.
+        dsh_credentials.apply_to(env)
     env.setdefault("NO_COLOR", "1")
     env.update({key: str(value) for key, value in spec.env.items()})
     return env
@@ -279,7 +283,9 @@ def describe_executors(*, default_cli: str = "") -> List[Dict[str, Any]]:
                 "binary": str(item.get("binary") or ""),
                 "available": True,
                 "executable": bool(spec),
-                "launchable": True,
+                # DeepSeek Harness has no interactive profile by default, so
+                # the terminal entry point must stay hidden until one exists.
+                "launchable": cli_id != "deepseek_harness" or bool(dsh_interactive_profile()),
                 "default": cli_id == resolved_default,
                 "local_execution_enabled": bool(spec),
                 "status": (

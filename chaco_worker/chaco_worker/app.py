@@ -471,73 +471,23 @@ def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
             return {"success": False, "error": "pairing_identity_missing"}
         return {"success": True, "master_base_url": base, "child_id": child_id}
 
+    from datetime import datetime, timezone
+
+    def _now_iso() -> str:
+        return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+    _LAST_MASTER_SEEN: Dict[str, str] = {"at": ""}
+
+    @app.before_request
+    async def _record_master_contact():
+        """Remember when the main system last authenticated against us."""
+        if request.headers.get("X-Chaco-Master"):
+            _LAST_MASTER_SEEN["at"] = _now_iso()
+        return None
+
     cfg.master_runtime_profile_fetcher = _fetch_master_runtime_profile
     if _master_panel_url():
         _start_master_heartbeat()
-
-    def _floatmd_root() -> Path:
-        """Locate the optional local FloatMD package without trusting UI input."""
-        candidates = [
-            Path(str(os.environ.get("CHACO_FLOATMD_ROOT") or "")).expanduser(),
-            # FloatMD is a Worker sub-application.  Keep its source beside the
-            # service so a Worker bundle has one explicit application root.
-            Path(__file__).resolve().parents[1] / "apps" / "floatmd",
-            # Compatibility for an older checkout during an in-place upgrade.
-            Path(__file__).resolve().parents[2] / "FloatMD",
-        ]
-        for candidate in candidates:
-            try:
-                if candidate and (candidate / "floatmd" / "app.py").is_file():
-                    return candidate.resolve()
-            except OSError:
-                continue
-        raise FileNotFoundError("FloatMD is not installed in chaco_worker/apps/floatmd")
-
-    def _launch_floatmd_window(open_path: str = "") -> Dict[str, Any]:
-        """Start FloatMD through this Worker with a one-session model profile."""
-        root = _floatmd_root()
-        notes = zone_dir(cfg.data_root, "storage") / "notes"
-        notes.mkdir(parents=True, exist_ok=True)
-        env = dict(os.environ)
-        env["FLOATMD_NOTES_DIR"] = str(notes)
-        # FloatMD never stores a second API key.  When this Worker is paired,
-        # obtain the current main-system profile only for the spawned process;
-        # the child inherits it in memory and FloatMD's bridge keeps it out of
-        # the persisted preferences/keyring.
-        profile_response = _fetch_master_runtime_profile()
-        profile = profile_response.get("profile") if isinstance(profile_response, dict) else None
-        if isinstance(profile, dict):
-            base_url = str(profile.get("base_url") or "").strip()
-            model_name = str(profile.get("model_name") or "").strip()
-            api_key = str(profile.get("api_key") or "").strip()
-            if base_url:
-                env["FLOATMD_BASE_URL"] = base_url
-            if model_name:
-                env["FLOATMD_MODEL"] = model_name
-            if api_key:
-                env["FLOATMD_API_KEY"] = api_key
-        current_pythonpath = str(env.get("PYTHONPATH") or "").strip()
-        env["PYTHONPATH"] = f"{root}{os.pathsep}{current_pythonpath}" if current_pythonpath else str(root)
-        command = [sys.executable, "-m", "floatmd", "--notes-dir", str(notes)]
-        target_text = str(open_path or "").strip()
-        if target_text:
-            target = Path(target_text).expanduser().resolve()
-            if not target.is_file() or target.suffix.lower() not in {".md", ".markdown", ".txt"}:
-                raise ValueError("only an existing Markdown/text file can be opened")
-            command.extend(["--open-path", str(target)])
-        process = subprocess.Popen(
-            command,
-            cwd=str(root),
-            env=env,
-            start_new_session=True,
-        )
-        return {
-            "success": True,
-            "pid": process.pid,
-            "notes_dir": str(notes),
-            "model_profile": "worker-session" if isinstance(profile, dict) else "worker-local",
-            "open_path": target_text,
-        }
 
     def _unauthorized(message: str = "unauthorized"):
         return jsonify({"success": False, "error": message}), 401
@@ -624,6 +574,15 @@ def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
         if auth_err is not None:
             return auth_err
         clis = detect_local_clis()
+        # Tell the main system which CLIs can drive an interactive terminal;
+        # DeepSeek Harness has no TUI and only supports one-shot runs.
+        launchable = {
+            item["id"]: bool(item.get("launchable"))
+            for item in local_cli.describe_executors(
+                default_cli=panel_store.default_cli(cfg.data_root)
+            )
+        }
+        clis = [{**item, "terminal": launchable.get(item["id"], True)} for item in clis]
         workspace = summarize_workspace(cfg.data_root)
         return jsonify(
             {
@@ -649,6 +608,8 @@ def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
                     "workspace": True,
                     "workspace_zones": ["temp", "storage"],
                     "workspace_summary": workspace,
+                    "panel_upload_to_master": True,
+                    "remote_tui": True,
                     "warehouse": False,
                     "long_term_memory": False,
                     "run_memory": True,
@@ -800,6 +761,33 @@ def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
         except Exception as exc:
             return jsonify({"success": False, "error": str(exc)}), 502
 
+    @app.get("/v1/panel/executors/diagnose")
+    async def panel_executor_diagnose():
+        """Explain why the panel does or does not see local CLIs."""
+        auth_err = _check_auth()
+        if auth_err is not None:
+            return auth_err
+        from chaco_worker import cli_detect
+
+        detected = cli_detect.detect_local_clis()
+        return jsonify({
+            "success": True,
+            "python": sys.executable,
+            "platform": sys.platform,
+            "env": {
+                key: (str(os.environ.get(key) or "")[:200])
+                for key in ("APPDATA", "LOCALAPPDATA", "USERPROFILE", "PATH", "PATHEXT", "NVM_HOME")
+            },
+            "extra_dirs": [str(item) for item in cli_detect._extra_binary_dirs()],
+            "candidates": {
+                "codex": cli_detect._which("codex"),
+                "claude": cli_detect._which("claude"),
+                "opencode": cli_detect._which("opencode"),
+                "dsh": cli_detect._which("dsh") or cli_detect._deepseek_harness_desktop_cli(),
+            },
+            "detected": detected,
+        })
+
     @app.post("/v1/panel/executors/default")
     async def panel_set_default_executor():
         """Remember which local CLI runs a master job that names no executor."""
@@ -869,6 +857,44 @@ def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
         )
         return jsonify(result), (200 if result.get("success") else 400)
 
+    @app.get("/v1/panel/endpoint")
+    async def panel_endpoint():
+        """How the main system should reach this Worker, plus last contact."""
+        auth_err = _check_auth()
+        if auth_err is not None:
+            return auth_err
+        import socket as _socket
+
+        urls = []
+        try:
+            hostname = _socket.gethostname()
+            for info in _socket.getaddrinfo(hostname, None, _socket.AF_INET):
+                addr = str(info[4][0])
+                if addr.startswith(("127.", "169.254.")) or addr in urls:
+                    continue
+                urls.append(addr)
+        except OSError:
+            pass
+        try:
+            for info in _socket.getaddrinfo(None, 0, _socket.AF_INET):
+                addr = str(info[4][0])
+                if addr.startswith(("127.", "169.254.")) or addr in urls:
+                    continue
+                urls.append(addr)
+        except OSError:
+            pass
+        port = int(getattr(cfg, "port", 7100) or 7100)
+        return jsonify(
+            {
+                "success": True,
+                "worker_id": cfg.worker_id,
+                "host": str(getattr(cfg, "host", "") or ""),
+                "port": port,
+                "addresses": [f"{addr}:{port}" for addr in urls[:6]],
+                "last_master_seen_at": _LAST_MASTER_SEEN.get("at", ""),
+            }
+        )
+
     @app.get("/v1/panel/credentials")
     async def panel_credentials():
         """Connection credentials for the pairing flow (masked by default)."""
@@ -914,6 +940,8 @@ def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
         if root.is_dir():
             for path in sorted(root.rglob("*")):
                 if not path.is_file():
+                    continue
+                if path.name in {"AGENTS.md", "CLAUDE.md"} or ".chaco" in path.parts:
                     continue
                 try:
                     stat = path.stat()
@@ -984,6 +1012,127 @@ def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
             "path": str(target.relative_to(root)).replace("\\", "/"),
             "size": target.stat().st_size,
         })
+
+    # ------------------------------------------------ workspace file manager
+
+    def _workspace_root() -> Path:
+        root = Path(str(cfg.workspace_dir)).expanduser().resolve()
+        root.mkdir(parents=True, exist_ok=True)
+        return root
+
+    def _workspace_target(raw: str) -> Optional[Path]:
+        """Resolve one path inside the workspace, refusing escapes."""
+        rel = str(raw or "").strip().replace("\\", "/").strip("/")
+        root = _workspace_root()
+        target = (root / rel).resolve() if rel else root
+        try:
+            target.relative_to(root)
+        except ValueError:
+            return None
+        return target
+
+    def _workspace_entry(root: Path, path: Path) -> Dict[str, Any]:
+        rel = str(path.relative_to(root)).replace("\\", "/")
+        is_dir = path.is_dir()
+        try:
+            stat = path.stat()
+            size = 0 if is_dir else stat.st_size
+            mtime = stat.st_mtime
+        except OSError:
+            size, mtime = 0, 0
+        return {"name": path.name, "path": rel, "is_dir": is_dir, "size": size, "mtime": mtime}
+
+    @app.get("/v1/panel/workspace/files")
+    async def panel_workspace_files():
+        auth_err = _check_auth()
+        if auth_err is not None:
+            return auth_err
+        target = _workspace_target(str(request.args.get("path") or ""))
+        if target is None:
+            return jsonify({"success": False, "error": "invalid path"}), 400
+        if not target.is_dir():
+            return jsonify({"success": False, "error": "not a directory"}), 404
+        root = _workspace_root()
+        items: List[Dict[str, Any]] = []
+        try:
+            for child in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+                if child.name in {".chaco"}:
+                    continue
+                items.append(_workspace_entry(root, child))
+        except OSError as exc:
+            return jsonify({"success": False, "error": str(exc)}), 500
+        rel = "" if target == root else str(target.relative_to(root)).replace("\\", "/")
+        parent = ""
+        if rel:
+            parent = str(Path(rel).parent).replace("\\", "/")
+            if parent == ".":
+                parent = ""
+        return jsonify({
+            "success": True,
+            "root": str(root),
+            "path": rel,
+            "parent": parent,
+            "entries": items,
+        })
+
+    @app.get("/v1/panel/workspace/files/download")
+    async def panel_workspace_download():
+        auth_err = _check_auth()
+        if auth_err is not None:
+            return auth_err
+        target = _workspace_target(str(request.args.get("path") or ""))
+        if target is None:
+            return jsonify({"success": False, "error": "invalid path"}), 400
+        if not target.is_file():
+            return jsonify({"success": False, "error": "file not found"}), 404
+        return await send_file(str(target), as_attachment=True, attachment_filename=target.name)
+
+    @app.post("/v1/panel/workspace/files")
+    async def panel_workspace_upload():
+        auth_err = _check_auth()
+        if auth_err is not None:
+            return auth_err
+        form = await request.form
+        upload = (await request.files).get("file")
+        if upload is None:
+            return jsonify({"success": False, "error": "file is required"}), 400
+        target_dir = _workspace_target(str(form.get("path") or ""))
+        if target_dir is None:
+            return jsonify({"success": False, "error": "invalid path"}), 400
+        if not target_dir.is_dir():
+            return jsonify({"success": False, "error": "not a directory"}), 404
+        name = Path(str(upload.filename or "upload.bin")).name or "upload.bin"
+        target = target_dir / name
+        if target.exists():
+            return jsonify({"success": False, "error": f"{name} 已存在"}), 409
+        try:
+            await upload.save(str(target))
+        except Exception as exc:
+            return jsonify({"success": False, "error": str(exc)}), 500
+        return jsonify({"success": True, "path": str(target.relative_to(_workspace_root())).replace("\\", "/")})
+
+    @app.post("/v1/panel/workspace/files/delete")
+    async def panel_workspace_delete():
+        auth_err = _check_auth()
+        if auth_err is not None:
+            return auth_err
+        payload = await request.get_json(silent=True) or {}
+        raw = str((payload or {}).get("path") or "")
+        if not raw.strip("/\\"):
+            return jsonify({"success": False, "error": "refuse to delete the workspace root"}), 400
+        target = _workspace_target(raw)
+        if target is None:
+            return jsonify({"success": False, "error": "invalid path"}), 400
+        try:
+            if target.is_dir():
+                shutil.rmtree(target)
+            elif target.exists():
+                target.unlink()
+            else:
+                return jsonify({"success": False, "error": "not found"}), 404
+        except OSError as exc:
+            return jsonify({"success": False, "error": str(exc)}), 500
+        return jsonify({"success": True})
 
     @app.websocket("/v1/panel/terminal/<terminal_id>/ws")
     async def panel_terminal_ws(terminal_id: str):
@@ -1096,27 +1245,6 @@ def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
             raise
         return jsonify({"success": True, "accepted": True, "run": record.to_dict()})
 
-    @app.post("/v1/panel/floatmd/open")
-    async def panel_open_floatmd():
-        """Open the local Markdown tool from the Worker desktop panel.
-
-        FloatMD uses this Worker's storage/notes folder.  The Worker obtains
-        a one-session model profile for FloatMD when paired; the panel itself
-        never sees model credentials.
-        """
-        auth_err = _check_auth()
-        if auth_err is not None:
-            return auth_err
-        try:
-            payload = await request.get_json(silent=True) or {}
-            return jsonify(_launch_floatmd_window(str(payload.get("path") or payload.get("open_path") or "")))
-        except ValueError as exc:
-            return jsonify({"success": False, "error": str(exc)}), 400
-        except FileNotFoundError as exc:
-            return jsonify({"success": False, "error": str(exc)}), 404
-        except OSError as exc:
-            return jsonify({"success": False, "error": f"cannot launch FloatMD: {exc}"}), 500
-
     async def _proxy_panel_capture(suffix: str):
         auth_err = _check_auth()
         if auth_err is not None:
@@ -1209,6 +1337,41 @@ def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
         except Exception as exc:
             return jsonify({"success": False, "error": str(exc)}), 502
 
+    @app.post("/v1/panel/upload")
+    async def panel_upload_to_master():
+        """Stream one owner-selected local file into the master's review queue."""
+        auth_err = _check_auth()
+        if auth_err is not None:
+            return auth_err
+        url = _master_panel_url("/upload")
+        if not url:
+            return jsonify({"success": False, "error": "master_not_configured"}), 400
+        upload = (await request.files).get("file")
+        if upload is None:
+            return jsonify({"success": False, "error": "file is required"}), 400
+        filename = Path(str(upload.filename or "upload.bin")).name or "upload.bin"
+
+        def _post():
+            return requests.post(
+                url,
+                headers=_master_headers(),
+                files={"file": (filename, upload.stream, "application/octet-stream")},
+                timeout=(15, 60 * 60),
+            )
+
+        try:
+            response = await asyncio.to_thread(_post)
+            body = response.json() if response.content else {}
+        except Exception as exc:
+            _mark_master_link(ok=False, error=str(exc))
+            return jsonify({"success": False, "error": str(exc)}), 502
+        if response.status_code >= 400:
+            error = str((body or {}).get("error") or f"master_http_{response.status_code}")
+            _mark_master_link(ok=False, error=error)
+            return jsonify(body if isinstance(body, dict) else {"success": False, "error": error}), response.status_code
+        _mark_master_link(ok=True)
+        return jsonify(body if isinstance(body, dict) else {"success": False, "error": "invalid_master_response"})
+
     @app.post("/v1/panel/exchange/copy")
     async def panel_copy_to_exchange():
         """Copy one master file into temp/exchange after password confirmation."""
@@ -1232,7 +1395,7 @@ def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
         except Exception as exc:
             return jsonify({"success": False, "error": str(exc)}), 502
 
-    @app.get("/v1/panel/exchange/download")
+    @app.post("/v1/panel/exchange/download")
     async def panel_download_exchange_file():
         """Download one exchange file into the Worker storage zone."""
         auth_err = _check_auth()
@@ -1241,25 +1404,48 @@ def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
         url = _master_panel_url("/exchange/download")
         if not url:
             return jsonify({"success": False, "error": "master_not_configured"}), 400
-        path = str(request.args.get("path") or "").strip()
-        try:
-            response = await asyncio.to_thread(
-                requests.get, url, headers=_master_headers(), params={"path": path}, stream=True, timeout=120
+        payload = await request.get_json(silent=True) or {}
+        path = str(payload.get("path") or "").strip()
+        password = str(payload.get("password") or "")
+        if not path or not password:
+            return jsonify({"success": False, "error": "path and password are required"}), 400
+
+        def _download():
+            response = requests.post(
+                url,
+                headers=_master_headers(),
+                json={"path": path, "password": password},
+                stream=True,
+                timeout=(15, 60 * 60),
             )
-            if response.status_code >= 400:
-                body = response.json() if response.content else {}
-                return jsonify({"success": False, "error": str((body or {}).get("error") or f"master_http_{response.status_code}")}), 400
-            name = Path(path).name or "exchange-file"
-            target_dir = zone_dir(cfg.data_root, "storage") / "exchange"
-            target_dir.mkdir(parents=True, exist_ok=True)
-            target = target_dir / name
-            if target.exists():
-                target = target_dir / f"{target.stem}_{int(time.time())}{target.suffix}"
-            with target.open("wb") as handle:
-                for chunk in response.iter_content(chunk_size=1024 * 1024):
-                    if chunk:
-                        handle.write(chunk)
-            return jsonify({"success": True, "path": str(target), "name": target.name})
+            try:
+                if response.status_code >= 400:
+                    body = response.json() if response.content else {}
+                    error = str((body or {}).get("error") or f"master_http_{response.status_code}")
+                    return None, error, response.status_code
+                response.raw.decode_content = True
+                saved = write_workspace_file_stream(
+                    cfg.data_root,
+                    "storage",
+                    f"exchange/{Path(path).name or 'exchange-file'}",
+                    response.raw,
+                    overwrite=False,
+                )
+                return saved, "", 200
+            finally:
+                response.close()
+
+        try:
+            saved, error, status = await asyncio.to_thread(_download)
+            if saved is None:
+                return jsonify({"success": False, "error": error}), status
+            target = zone_dir(cfg.data_root, "storage") / str(saved.get("path") or "")
+            return jsonify({
+                "success": True,
+                "path": str(target),
+                "name": saved.get("name"),
+                "size": saved.get("size"),
+            })
         except Exception as exc:
             return jsonify({"success": False, "error": str(exc)}), 502
 

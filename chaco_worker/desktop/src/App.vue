@@ -37,7 +37,7 @@ type PanelBootstrap = { api_url?: string; token?: string; docked?: boolean };
 type PanelFile = { path: string; name: string; size?: number; modified_at?: string; category?: string; source_label?: string };
 type MasterRole = { id: string; name: string; cli_provider?: string; duties?: string; schedule_enabled?: boolean };
 type LocalAgent = { id: string; name: string; kind: "cli"; available: boolean; launchable: boolean; executable: boolean; default: boolean; status: string; binary?: string; local_execution_enabled?: boolean };
-type Settings = { workerUrl: string; workerToken: string; masterUrl: string; childId: string; masterToken: string; announcerEnabled: boolean; announcerVolume: number; autoStartWorker: boolean };
+type Settings = { workerUrl: string; workerToken: string; masterUrl: string; childId: string; masterToken: string; announcerEnabled: boolean; announcerVolume: number; autoStartWorker: boolean; panelAutostart: boolean };
 type Shortcut = { id: string; name: string; path: string; kind: ShortcutKind; category: string; created_at: number; exists: boolean; icon_data?: string | null };
 type ShortcutStore = { categories: string[]; shortcuts: Shortcut[] };
 type ScratchLine = { id: string; text: string; createdAt: number };
@@ -66,11 +66,9 @@ const panelRef = ref<HTMLElement | null>(null);
 const connected = ref(false);
 const busy = ref(false);
 const notice = ref("尚未连接 Worker");
-const settings = ref<Settings>({ workerUrl: DEFAULT_WORKER_URL, workerToken: "", masterUrl: "", childId: "", masterToken: "", announcerEnabled: true, announcerVolume: .7, autoStartWorker: true });
+const settings = ref<Settings>({ workerUrl: DEFAULT_WORKER_URL, workerToken: "", masterUrl: "", childId: "", masterToken: "", announcerEnabled: true, announcerVolume: .7, autoStartWorker: true, panelAutostart: false });
 const master = ref<Record<string, unknown>>({});
 const worker = ref<Record<string, unknown>>({});
-const pullZone = ref("temp");
-const uploadZone = ref("inbox");
 const warehousePath = ref("");
 const warehouseDirs = ref<string[]>([]);
 const warehouseFiles = ref<Array<Record<string, unknown>>>([]);
@@ -255,7 +253,6 @@ async function workerApi(path: string, init: RequestInit = {}) {
   Object.entries(authHeaders()).forEach(([key, value]) => headers.set(key, value));
   const hostRoutes: Record<string, string> = {
     "/v1/panel/snapshot": "/api/workspace/desktop-panel/snapshot",
-    "/v1/panel/floatmd/open": "/api/workspace/desktop-panel/floatmd/open",
     "/v1/panel/files": "/api/workspace/desktop-panel/files",
     "/v1/panel/files/delete": "/api/workspace/desktop-panel/files/delete",
     "/v1/panel/files/copy": "/api/workspace/desktop-panel/files/copy",
@@ -304,6 +301,69 @@ async function ensureWorkerService() {
     return null;
   }
 }
+const endpointInfo = ref<{ addresses: string[]; last_master_seen_at: string }>({ addresses: [], last_master_seen_at: "" });
+const endpointAddresses = computed(() => endpointInfo.value.addresses || []);
+const primaryAddress = computed(() => {
+  const rows = endpointAddresses.value;
+  return rows.find((item) => item.startsWith("100.")) || rows[0] || "";
+});
+const masterSeen = computed(() => Boolean(endpointInfo.value.last_master_seen_at));
+const masterStatusText = computed(() => {
+  const at = endpointInfo.value.last_master_seen_at;
+  if (!at) return "等待主系统连接";
+  const diff = Date.now() - new Date(at).getTime();
+  if (!Number.isFinite(diff) || diff < 0) return "已连接";
+  const minutes = Math.floor(diff / 60000);
+  if (minutes < 1) return "已连接 · 刚刚";
+  if (minutes < 60) return `已连接 · ${minutes} 分钟前`;
+  return `已连接 · ${Math.floor(minutes / 60)} 小时前`;
+});
+
+async function refreshEndpoint() {
+  try {
+    const result = await workerApi("/v1/panel/endpoint");
+    endpointInfo.value = {
+      addresses: Array.isArray(result.addresses) ? result.addresses.map(String) : [],
+      last_master_seen_at: String(result.last_master_seen_at || ""),
+    };
+  } catch {
+    // The local Worker is not running yet; keep the previous values.
+  }
+}
+
+async function regenerateToken() {
+  if (busy.value) return;
+  busy.value = true;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const bytes = new Uint8Array(18);
+    crypto.getRandomValues(bytes);
+    const token = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    settings.value.workerToken = token;
+    settings.value.masterToken = token;
+    await invoke("save_panel_settings", { settings: settings.value });
+    await invoke("set_worker_autostart", { enabled: false });
+    await ensureWorkerService();
+    notice.value = "已生成新令牌，请复制到主系统";
+    triggerInteraction("success", "acknowledge", 1_100);
+  } catch (error) {
+    notice.value = error instanceof Error ? error.message : "生成令牌失败";
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function togglePanelAutostart() {
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("set_panel_autostart", { enabled: settings.value.panelAutostart });
+    await invoke("save_panel_settings", { settings: settings.value });
+  } catch (error) {
+    settings.value.panelAutostart = !settings.value.panelAutostart;
+    window.alert(`开机启动设置失败：${String(error)}`);
+  }
+}
+
 async function toggleAutoStartWorker() {
   try {
     await saveSettings();
@@ -316,6 +376,58 @@ async function toggleAutoStartWorker() {
   }
   await refresh();
 }
+function generateWorkerToken() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function ensureWorkerToken() {
+  if (hostMode.value) return false;
+  if (settings.value.workerToken) return false;
+  // A Worker refuses to start without a shared token, so the panel creates one
+  // on first launch instead of leaving the user with an empty field.
+  settings.value.workerToken = generateWorkerToken();
+  settings.value.masterToken = settings.value.workerToken;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("save_panel_settings", { settings: settings.value });
+  } catch { /* browser preview */ }
+  return true;
+}
+async function diagnoseExecutors() {
+  try {
+    const raw = (await workerApi("/v1/panel/executors/diagnose")) as Record<string, unknown>;
+    const detected = Array.isArray(raw.detected) ? (raw.detected as Array<Record<string, unknown>>) : [];
+    const found = detected.map((item) => `${item.id}: ${item.binary}`).join(" | ") || "没有探测到任何 CLI";
+    const envMap = (raw.env || {}) as Record<string, string>;
+    const envKeys = Object.keys(envMap).filter((key) => envMap[key]).join(", ");
+    const extraDirs = Array.isArray(raw.extra_dirs) ? (raw.extra_dirs as string[]) : [];
+    const pythonPath = String(raw.python || "");
+    notice.value = `${found}｜python=${pythonPath}｜env=${envKeys}`;
+    try { console.debug("[chaco-worker] executor diagnose", raw); } catch { /* ignore */ }
+    if (!detected.length) {
+      window.alert(
+        `没有探测到 CLI。\n\npython: ${pythonPath}\n\n搜索目录:\n${extraDirs.join("\n")}\n\n请把这段信息发给维护者。`
+      );
+    }
+  } catch (error) {
+    notice.value = `诊断失败：${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+async function regenerateWorkerToken() {
+  if (!window.confirm("重新生成令牌后，主系统那边的旧令牌会失效，需要重新填写。继续？")) return;
+  settings.value.workerToken = generateWorkerToken();
+  settings.value.masterToken = settings.value.workerToken;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("save_panel_settings", { settings: settings.value });
+    await invoke("set_worker_autostart", { enabled: settings.value.autoStartWorker });
+  } catch { /* browser preview */ }
+  await ensureWorkerService();
+  await refresh();
+}
+
 async function loadSettings() {
   try {
     const { invoke } = await import("@tauri-apps/api/core");
@@ -347,6 +459,7 @@ async function loadSettings() {
       if (legacy && typeof legacy === "object") settings.value = { ...settings.value, ...legacy };
     } catch { /* use defaults */ }
   }
+  await ensureWorkerToken();
 }
 function configureAnnouncer() {
   announcer.configure({ enabled: settings.value.announcerEnabled, volume: settings.value.announcerVolume });
@@ -421,18 +534,17 @@ function clearScratchpad() {
 async function writeClipboard(text: string) {
   if (!text) return;
   try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("copy_to_clipboard", { text });
+    showScratchFeedback("已复制");
+    return;
+  } catch { /* fall back to the WebView clipboard */ }
+  try {
     await navigator.clipboard.writeText(text);
+    showScratchFeedback("已复制");
   } catch {
-    const helper = document.createElement("textarea");
-    helper.value = text;
-    helper.style.position = "fixed";
-    helper.style.opacity = "0";
-    document.body.appendChild(helper);
-    helper.select();
-    document.execCommand("copy");
-    helper.remove();
+    showScratchFeedback("复制失败，请手动选中");
   }
-  showScratchFeedback("已复制");
 }
 const showWorkerToken = ref(false);
 const tokenCopied = ref(false);
@@ -478,7 +590,7 @@ function setTab(next: Exclude<Tab, "settings">) {
   const [signal, action] = feedback[next];
   triggerInteraction(signal, action, 1_050);
   if (next === "files" && hostMode.value) void loadPanelFiles();
-  if (next === "transfer") void loadWarehouse(warehousePath.value);
+  if (next === "transfer") void loadWarehouse("temp/exchange");
   if (next === "agent") {
     syncAgentCliSelection();
     syncMasterRoleSelection();
@@ -490,7 +602,12 @@ function setTab(next: Exclude<Tab, "settings">) {
 function toggleSettings() {
   if (!isTabAllowed("settings")) return;
   if (tab.value === "settings") setTab("schedule");
-  else { tab.value = "settings"; triggerInteraction("wake", "focused", 900); }
+  else {
+    tab.value = "settings";
+    triggerInteraction("wake", "focused", 900);
+    void refreshEndpoint();
+    window.setTimeout(() => { if (tab.value === "settings") void refreshEndpoint(); }, 2_500);
+  }
 }
 function setCaptureMode(mode: CaptureMode) {
   captureMode.value = mode;
@@ -971,7 +1088,7 @@ async function uploadToMaster(event: Event) {
   triggerInteraction("upload", "scan", 2_400);
   announce("transfer.upload.start");
   busy.value = true;
-  try { const form = new FormData(); form.append("file", file); form.append("zone", uploadZone.value); const result = await workerApi("/v1/panel/upload", { method: "POST", body: form }); notice.value = uploadZone.value === "exchange" ? `已提交共享交换区：${String(result.host_temp_rel || file.name)}` : `已提交主系统仓库审核：${String(result.host_temp_rel || file.name)}`; triggerInteraction("success", "acknowledge", 1_100); announce("transfer.upload.success"); }
+  try { const form = new FormData(); form.append("file", file); const result = await workerApi("/v1/panel/upload", { method: "POST", body: form }); notice.value = `已提交主系统仓库审核：${String(result.host_temp_rel || file.name)}`; triggerInteraction("success", "acknowledge", 1_100); announce("transfer.upload.success"); }
   catch (error) { notice.value = error instanceof Error ? error.message : "上传失败"; triggerInteraction("error", "focused", 1_600); announce("operation.failed"); }
   finally { if (uploadInput.value) uploadInput.value.value = ""; busy.value = false; }
 }
@@ -997,69 +1114,40 @@ function isExchangePath(path: unknown) {
 }
 
 async function warehouseUp() {
-  if (!warehousePath.value) return;
+  if (!warehousePath.value || warehousePath.value === "temp/exchange") return;
   const parent = warehousePath.value.includes("/") ? warehousePath.value.slice(0, warehousePath.value.lastIndexOf("/")) : "";
-  await loadWarehouse(parent);
-}
-
-async function copyWarehouseFile(file: Record<string, unknown>) {
-  const path = String(file.path || "");
-  if (!path) return;
-  const password = window.prompt("请输入主系统登录密码以复制到交换区") || "";
-  if (!password) return;
-  busy.value = true;
-  try {
-    const result = await workerApi("/v1/panel/exchange/copy", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path, password }),
-    });
-    notice.value = `已复制到交换区：${String(result.path || path)}`;
-    announce("transfer.upload.success");
-    await loadWarehouse("temp/exchange");
-  } catch (error) {
-    notice.value = error instanceof Error ? error.message : "复制到交换区失败";
-    announce("operation.failed");
-  } finally {
-    busy.value = false;
-  }
+  await loadWarehouse(parent.startsWith("temp/exchange") ? parent : "temp/exchange");
 }
 
 async function downloadExchangeFile(file: Record<string, unknown>) {
   const path = String(file.path || "");
   if (!path || exchangeDownloading.value) return;
+  const password = window.prompt("请输入主系统登录密码以下载此文件") || "";
+  if (!password) {
+    notice.value = "已取消下载";
+    return;
+  }
   exchangeDownloading.value = path;
+  triggerInteraction("download", "scan", 2_400);
+  announce("transfer.download.start");
   try {
-    const result = await workerApi(`/v1/panel/exchange/download?path=${encodeURIComponent(path)}`);
+    const result = await workerApi("/v1/panel/exchange/download", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path, password }),
+    });
     notice.value = `已下载到存储区：${String(result.path || result.name || "")}`;
+    triggerInteraction("success", "acknowledge", 1_100);
     announce("transfer.download.success");
   } catch (error) {
     notice.value = error instanceof Error ? error.message : "下载交换区文件失败";
+    triggerInteraction("error", "focused", 1_600);
     announce("operation.failed");
   } finally {
     exchangeDownloading.value = "";
   }
 }
 
-async function pullFromMaster(file: Record<string, unknown>) {
-  const password = window.prompt("请输入主系统登录密码以下载此文件") || "";
-  if (!password) {
-    notice.value = "已取消下载";
-    return;
-  }
-  triggerInteraction("download", "scan", 2_400);
-  announce("transfer.download.start");
-  busy.value = true;
-  try {
-    const result = await workerApi("/v1/panel/pull", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ source_id: file.source_id, zone: pullZone.value, password }) });
-    const succeeded = result.success === true;
-    notice.value = succeeded ? `已接收：${String(file.name || "文件")}` : String(result.error || "传输失败");
-    triggerInteraction(succeeded ? "success" : "error", succeeded ? "acknowledge" : "focused", succeeded ? 1_100 : 1_600);
-    announce(succeeded ? "transfer.download.success" : "operation.failed");
-    await refresh();
-  } catch (error) { notice.value = error instanceof Error ? error.message : "下载失败"; triggerInteraction("error", "focused", 1_600); announce("operation.failed"); }
-  finally { busy.value = false; }
-}
 function executorLabel(job: Record<string, unknown>) {
   const meta = job.meta && typeof job.meta === "object" ? job.meta as Record<string, unknown> : {};
   const cli = String(meta.cli_id || "").trim();
@@ -1207,33 +1295,6 @@ async function runLocalAgent() {
   } finally {
     busy.value = false;
   }
-}
-async function openFloatMd(path = "") {
-  triggerInteraction("wake", "acknowledge", 1_100);
-  announce("floatmd.open");
-  busy.value = true;
-  try {
-    const result = await workerApi("/v1/panel/floatmd/open", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(path ? { path } : {}),
-    });
-    notice.value = result.success === true ? (path ? "已在 FloatMD 中打开文档" : "已打开独立 Markdown 窗口") : String(result.error || "无法打开 Markdown 工具");
-    triggerInteraction(result.success === true ? "success" : "error", result.success === true ? "acknowledge" : "focused", 1_200);
-  } catch (error) {
-    notice.value = error instanceof Error ? error.message : "无法打开 Markdown 工具";
-    triggerInteraction("error", "focused", 1_600);
-  } finally { busy.value = false; }
-}
-async function openPanelFileInFloatMd(file: PanelFile) {
-  if (!isMarkdownPanelFile(file)) {
-    notice.value = "FloatMD 仅支持 Markdown / 文本文件";
-    return;
-  }
-  await openFloatMd(file.path);
-}
-function isMarkdownPanelFile(file: PanelFile) {
-  return /\.(md|markdown|txt)$/i.test(String(file.name || file.path || ""));
 }
 async function captureDesktop() {
   triggerInteraction("sync", "scan", 1_400);
@@ -1535,19 +1596,12 @@ async function bindNativeDrops() {
         dropShortcutCategory.value = null;
       }
       if (event.payload.type === "drop") {
-        const markdownPath = event.payload.paths.find(path => /\.(md|markdown|txt)$/i.test(path));
-        if (hostMode.value && !(tab.value === "tools" && markdownPath)) {
+        if (hostMode.value) {
           // Main-system mode: a drop is a file hand-off to the supervisor
           // workspace (the only writable drop target in this mode).
           draggingShortcuts.value = false;
           dropShortcutCategory.value = null;
           await importDroppedToSupervisor(event.payload.paths);
-          return;
-        }
-        if (tab.value === "tools" && markdownPath) {
-          draggingShortcuts.value = false;
-          dropShortcutCategory.value = null;
-          await openFloatMd(markdownPath);
           return;
         }
         const category = categoryAtDropPosition(event.payload.position);
@@ -1661,16 +1715,22 @@ watch([tab, notice], () => { if (!isCaptureOverlay) void fitNativeWindow(); }, {
           </div>
         </div>
         <div v-if="tab === 'settings'" class="settings">
-          <input v-model.trim="settings.workerUrl" placeholder="Worker 地址（默认 127.0.0.1:7100）" />
-          <input v-model.trim="settings.masterUrl" placeholder="主系统地址（可选，100.x.x.x，可附 :7000）" />
-          <div class="token-row">
-            <input v-model="settings.workerToken" :type="showWorkerToken ? 'text' : 'password'" placeholder="Worker 访问令牌 / 配对令牌" @input="settings.masterToken = settings.workerToken" />
-            <button class="icon-button" type="button" :disabled="!settings.workerToken" :title="showWorkerToken ? '隐藏令牌' : '显示令牌'" :aria-label="showWorkerToken ? '隐藏令牌' : '显示令牌'" @click="showWorkerToken = !showWorkerToken">{{ showWorkerToken ? '◉' : '◎' }}</button>
+          <div class="settings-row">
+            <span class="settings-label">访问令牌</span>
+            <code class="settings-token" :title="settings.workerToken || '尚未生成'">{{ settings.workerToken || "尚未生成" }}</code>
+            <button class="icon-button" type="button" :disabled="busy" title="生成新令牌" aria-label="生成新令牌" @click="regenerateToken">⟳</button>
             <button class="icon-button" type="button" :disabled="!settings.workerToken" title="复制令牌" aria-label="复制令牌" @click="copyWorkerToken">{{ tokenCopied ? '✓' : '⧉' }}</button>
           </div>
+          <div class="settings-row">
+            <span class="settings-label">主系统</span>
+            <span class="settings-value" :class="{ connected: masterSeen }">{{ masterStatusText }}</span>
+          </div>
+          <div class="announcer-settings">
+            <label><input v-model="settings.announcerEnabled" type="checkbox" @change="saveAnnouncerPreferences" /> OPERATION ANNOUNCER</label>
+            <input v-model.number="settings.announcerVolume" type="range" min="0" max="1" step="0.05" :disabled="!settings.announcerEnabled" aria-label="播报音量" @change="saveAnnouncerPreferences" />
+          </div>
           <label class="service-settings"><input v-model="settings.autoStartWorker" type="checkbox" @change="toggleAutoStartWorker" /> 自动启动本机 Worker</label>
-           <div class="announcer-settings"><label><input v-model="settings.announcerEnabled" type="checkbox" @change="saveAnnouncerPreferences" /> OPERATION ANNOUNCER</label><input v-model.number="settings.announcerVolume" type="range" min="0" max="1" step="0.05" :disabled="!settings.announcerEnabled" aria-label="播报音量" @change="saveAnnouncerPreferences" /></div>
-          <button class="command-button compact-command" :disabled="busy" title="保存并连接" aria-label="保存并连接" @click="connect">✓</button>
+          <label class="service-settings"><input v-model="settings.panelAutostart" type="checkbox" @change="togglePanelAutostart" /> 开机启动面板</label>
         </div>
 
         <div v-else class="option-body">
@@ -1682,7 +1742,6 @@ watch([tab, notice], () => { if (!isCaptureOverlay) void fitNativeWindow(); }, {
             </template>
             <template v-else-if="tab === 'tools'">
               <section class="tool-workspace">
-                <button class="tool-markdown-launch" :disabled="busy" title="打开 Markdown 阅读器" aria-label="打开 Markdown 阅读器" @click="openFloatMd()"><b>M</b><span>Markdown</span><i>↗</i></button>
 
                 <section class="tool-fold-group">
                   <button class="group-heading" :aria-expanded="!collapsedToolGroups.capture" @click="toggleToolGroup('capture')"><span class="fold-mark">{{ collapsedToolGroups.capture ? "＋" : "－" }}</span><strong>图像识别</strong><em>{{ captureMode === "ask" ? "问图" : "翻译" }}</em></button>
@@ -1758,20 +1817,19 @@ watch([tab, notice], () => { if (!isCaptureOverlay) void fitNativeWindow(); }, {
             </template>
             <template v-else-if="tab === 'transfer'">
               <div class="transfer-actions">
-                <button class="micro-button" type="button" @click="loadWarehouse('')">仓库</button>
-                <button class="micro-button" type="button" @click="loadWarehouse('temp/exchange')">交换区</button>
-                <button class="micro-button" type="button" :disabled="!warehousePath" title="上一级" @click="warehouseUp">↑</button>
-                <span class="panel-path-text">{{ warehousePath || '仓库根' }}</span>
+                <label class="micro-button upload-button" title="主动上传到主系统仓库审核">↑<input ref="uploadInput" type="file" :disabled="busy" @change="uploadToMaster" /></label>
+                <button class="micro-button" type="button" :disabled="busy" title="刷新交换区" @click="loadWarehouse('temp/exchange')">↻</button>
+                <button class="micro-button" type="button" :disabled="warehousePath === 'temp/exchange'" title="上一级" @click="warehouseUp">←</button>
+                <span class="panel-path-text">交换区{{ warehousePath && warehousePath !== 'temp/exchange' ? ` / ${warehousePath.slice('temp/exchange/'.length)}` : '' }}</span>
               </div>
               <article v-for="dir in warehouseDirs" :key="`wd-${dir}`" class="status-card file-card" title="进入文件夹" @click="loadWarehouse(joinWarehousePath(dir))">
                 <div><strong>📁 {{ dir }}</strong><small>文件夹</small></div>
               </article>
               <article v-for="file in warehouseFiles" :key="String(file.path)" class="status-card file-card">
                 <div><strong>{{ file.name }}</strong><small>{{ file.path }} · {{ formatSize(file.size) }}</small></div>
-                <button v-if="isExchangePath(file.path)" class="icon-button" :disabled="Boolean(exchangeDownloading)" title="下载到存储区" aria-label="下载到存储区" @click="downloadExchangeFile(file)">↓</button>
-                <button v-else class="micro-button" :disabled="busy" title="复制到交换区（需要密码）" @click="copyWarehouseFile(file)">→交换区</button>
+                <button class="icon-button" :disabled="Boolean(exchangeDownloading)" title="输入密码并下载到存储区" aria-label="输入密码并下载到存储区" @click="downloadExchangeFile(file)">↓</button>
               </article>
-              <p v-if="!warehouseDirs.length && !warehouseFiles.length" class="empty-card">当前目录为空</p>
+              <p v-if="!warehouseDirs.length && !warehouseFiles.length" class="empty-card">交换区暂无文件</p>
             </template>
             <template v-else-if="tab === 'shortcuts'">
               <div class="shortcut-drop" :class="{ dragging: draggingShortcuts }" @dragover.prevent="draggingShortcuts = true" @dragleave="draggingShortcuts = false" @drop.prevent="handleBrowserDrop">
@@ -1799,7 +1857,11 @@ watch([tab, notice], () => { if (!isCaptureOverlay) void fitNativeWindow(); }, {
                 </button>
                 <div v-if="agentGroupsOpen.cli" class="agent-group-body">
                   <section class="agent-section">
-                    <div class="agent-section-head"><span>本机执行器</span><em>{{ defaultCli ? `默认 ${defaultCli}` : "未选择" }}</em></div>
+                    <div class="agent-section-head">
+                      <span>本机执行器</span>
+                      <em>{{ defaultCli ? `默认 ${defaultCli}` : "未选择" }}</em>
+                      <button class="micro-button" type="button" title="检查 CLI 探测结果" @click="diagnoseExecutors">诊断</button>
+                    </div>
                     <article v-for="agent in localAgents" :key="agent.id" class="status-card agent-card" :class="{ unavailable: !agent.available }">
                       <div><strong>{{ agent.name || agent.id }}</strong><small :title="agent.binary">{{ agent.status }}</small></div>
                       <div class="agent-actions">

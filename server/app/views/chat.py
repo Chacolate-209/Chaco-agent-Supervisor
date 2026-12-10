@@ -21,7 +21,7 @@ from server.app.core_tool.core.main_manager.memory_identity import (
 
 mod = Blueprint('chat', __name__, url_prefix='/api/chat')
 CHAT_SSE_HEARTBEAT_SECONDS = 10
-_ALLOWED_CHAT_CLIENT_TYPES = {"web", "mobile", "floating_window", "floatmd_orb"}
+_ALLOWED_CHAT_CLIENT_TYPES = {"web", "mobile", "floating_window"}
 
 
 def _normalize_chat_client_type(value: object, default: str = "web") -> str:
@@ -188,11 +188,13 @@ async def clear_conversation(conversation_id):
             from server.app.core_tool.core.recent_work_context import (
                 conversation_block_state_store,
             )
+            from server.app.core_tool.core.role_builder_tool import role_draft_store
 
             blocks_cleared = conversation_block_state_store.delete(
                 conversation_id=normalized,
                 session_id=get_memory_owner_session_id(),
             )
+            role_draft_store.clear(normalized)
         except Exception:
             pass
         try:

@@ -115,7 +115,7 @@
           </article>
           <div v-if="!filteredProfiles.length" class="role-empty">没有匹配的角色</div>
         </div>
-        <button type="button" class="create-role-button" @click="goRoleManagement">＋ 创建角色</button>
+        <button type="button" class="create-role-button" @click="goRoleCreation">＋ 创建角色</button>
       </aside>
     </div>
 
@@ -461,6 +461,7 @@ const goHome = () => router.push('/home')
 const openRole = (roleId) => router.push(`/multi-agent/role/${encodeURIComponent(roleId)}`)
 const openStationRole = (station) => { if (station.role_id) openRole(station.role_id) }
 const goRoleManagement = () => router.push('/agent-management')
+const goRoleCreation = () => router.push({ name: 'intact', query: { createRole: '1' } })
 
 onMounted(async () => {
   await refreshAll()

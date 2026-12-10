@@ -2778,3 +2778,120 @@
 验证：npm run build:worker 通过（dist-worker 输出正常）。
 后续：面板 UI 已用本地 settings.workerToken 实现复制，无需新接口；主系统侧按约定不加复制，只保留绑定状态。
 ```
+
+```text
+日期：2026-12-07
+变更：安装包瘦身 + 根目录安装包目录
+模块：packaging, chaco-worker-desktop
+改动：① 从 chat/.desktop/python-env 卸载 opencv-python(108MB)、sympy(72MB)、PySide6_WebEngine(380MB 级)，并删除 PySide6 的 translations/qml/resources/opengl32sw/av*.dll 与 Qt3D/Quick/Qml/WebChannel/Multimedia/Charts/Sql 等未使用模块（PySide6 645.8MB → 135.3MB）；② 环境总量 1201MB → 509MB；③ Worker 打包 NSIS 314MB → 129MB、MSI 461MB → 195MB；④ 新建根目录 installers/，放入主系统 setup、Worker setup、standalone 与 INSTALL.txt。
+验证：PySide6.QtWidgets/QtGui/QtNetwork/QtPrintSupport 导入正常；floatmd 导入正常且 webengine_available=False（回退 QTextBrowser）；主系统 dist 构建通过（226MB，其导出环境本来就不含 PySide6，属既有状态）。
+后续：floatmd 依赖 PySide6，桌面版导出环境未包含它；若要 Worker 保留 Markdown 阅读器需把 PySide6_Essentials 加回 Worker 环境（约 +80MB）。
+```
+
+```text
+日期：2026-12-09
+变更：修复安装版启动失败与默认图标
+模块：server(source_hub), packaging
+改动：① source_hub/paths.py 不再用「向上找含 data/ 的目录」猜项目根，改为走 server.app.runtime 的 get_project_root()/get_data_path()（尊重 CHACO_DATA_PATH）；新增 data_root()，pack_store.py 与 materials/migrate.py 同步改用。安装到 Program Files 时旧逻辑会把 resources/data 当数据目录，mkdir 触发 PermissionError: [WinError 5]，后端 exit 1，前端报 ECONNREFUSED 127.0.0.1:7000。② 新增 chat/build/icon.ico（由 chaco-app-icon-tsundere.png 生成 16-256 多尺寸）；electron-builder 的 signAndEditExecutable 保持 false（winCodeSign 解压会失败），改为 afterPack 钩子 chat/scripts/after-pack.js 调用缓存里的 rcedit-x64.exe 写入图标；NSIS 增加 installerIcon/uninstallerIcon/installerHeaderIcon。
+验证：打包后 win-unpacked/Chaco.exe 提取图标为角色图标（非 Electron 默认）；用打包运行时 + 外部 CHACO_DATA_PATH 启动，/api/system/health 返回 200（修复前 PermissionError 直接退出）；installers/ 内主安装包已更新（226MB）。
+后续：安装版需重新安装验证一次；Worker 安装包未受影响。
+```
+
+```text
+日期：2026-12-09（续）
+变更：降低两台机器联调的人工步骤
+模块：server, chaco-worker installers
+改动：① server/desktop_entry.py 默认监听 0.0.0.0（原 127.0.0.1），网页版启动即可被另一台机器访问；② 新增 chaco_worker/desktop/src-tauri/installer-hooks.nsh，NSIS 安装时执行 netsh 添加入站规则「Chaco Worker」放行 TCP 7100，卸载时删除；tauri.conf.json 增加 bundle.windows.nsis.installerHooks + installMode=perMachine（netsh 需要管理员权限，安装时会有 UAC）。
+验证：netstat 显示 0.0.0.0:7000 LISTENING；主系统 POST /api/agent/children {"address":"127.0.0.1:7210","token":...} 登记成功（仅写 IP 时按默认端口 7100 解析）；nsis/x64/installer.nsi 已 include installer-hooks.nsh 并插入 POSTINSTALL/PREUNINSTALL 宏；Worker 安装包 93MB（环境导出后不含 PySide6）。
+后续：Worker 不再带 PySide6，面板里的 Markdown 阅读器（floatmd）在安装版里不可用；需要的话把 PySide6_Essentials 加回 Worker 环境（约 +80MB）。
+```
+
+```text
+日期：2026-12-09（续2）
+变更：Worker 本机 CLI 探测修复 + 面板设置页重做
+模块：chaco-worker, chaco-worker-desktop
+改动：① chaco_worker/cli_detect.py 新增 _extra_binary_dirs()/_which()：在 PATH 之外额外搜索 %APPDATA%\npm、%LOCALAPPDATA%\npm、%ProgramFiles%\nodejs、scoop/volta/bun/.local\bin、pnpm，并按 PATHEXT 优先匹配 .CMD/.EXE（扩展名缺失的 npm shim 无法被 CreateProcess 启动）；② 新增 GET /v1/panel/endpoint 返回本机可达地址、worker_id、last_master_seen_at；③ before_request 在收到 X-Chaco-Master 头时记录主系统最近访问时间，主系统注册与 probe 请求已带上该头；④ 面板设置页去掉「Worker 地址」「主系统地址」输入，改为只读「本机地址 / 访问令牌 / 主系统状态」，「访问令牌」只保留「生成」「复制」，生成随机 36 位十六进制令牌并重启本地 Worker 服务。
+验证：PATH 仅保留 System32 时仍能探测到 codex/claude/opencode/deepseek_harness（均解析到 .CMD）；/v1/panel/endpoint 返回 ["10.213.195.18:7211", ...] 且过滤 127./169.254.；主系统 register 之后 last_master_seen_at 由空变为 2026-12-09T13:38:28Z；npm run build:worker 通过。
+后续：安装包未重打；面板「已连接」状态依赖主系统带 X-Chaco-Master 头访问，worker→master 心跳场景不记录。
+```
+
+```text
+日期：2026-12-09（续3）
+变更：远程工作台支持「无 TUI 的 CLI」按一问一答展示；CLI 能力带 terminal 标记
+模块：chaco-worker, chat-ui, delegate-agent
+改动：① worker /v1/node-info 的 cli_details 增加 terminal 字段（依据 describe_executors.launchable，dsh 为 false）；② 主系统远程工作台下拉把不可终端 CLI 标为「· 问答」，TUI 位置改用新组件 chat/src/components/RemoteWorkerAsk.vue（历史列表 + textarea + 运行 + 结果/错误），走 POST /api/agent/children/<id>/runs（cli_id + goal + sync），读取 response.run.result_text；③ 错误信息优先取 response.run.error，避免只显示 "status code 500"。
+验证：probe 返回 codex/claude/opencode terminal=true、deepseek_harness=false；/remote-devices 选 deepseek_harness 时显示一问一答面板；点击运行后 master→worker /v1/runs 成功往返，失败原因（dsh MISSING_CREDENTIAL: OPENCODE_GO_API_KEY 未配置）原样回显。
+后续：dsh 真正跑通需在 Worker 侧配置模型凭据（OPENCODE_GO_API_KEY 或改 provider 路由）；主/Worker 安装包未重打。
+```
+
+```text
+日期：2026-12-09（续4）
+变更：外部调用 dsh 时自动补全 DSH 自己的模型凭据
+模块：chaco-worker
+改动：新增 chaco_worker/dsh_credentials.py：读取 $DSH_HOME/.credentials.yaml 的 refs 段（env 名 → 值，不引入 PyYAML 依赖，手写块解析），只在环境变量缺失时注入；local_cli._base_env 对 deepseek_harness 调用 dsh_credentials.apply_to，terminal_session._spawn_pty 增加 env 参数，dsh 终端同样注入并默认 DSH_PERMISSION_MODE=workspace-write。
+验证：主系统向 Worker 发任务 {"goal":"只回复两个字母：OK","cli_id":"deepseek_harness"} → run.status=succeeded，result_text=OK（修复前报 MISSING_CREDENTIAL: OPENCODE_GO_API_KEY）。
+后续：凭据来自用户本机 DSH 存储，不写日志、不覆盖已存在的环境变量；主系统侧适配器本来就自行解析密钥，无需改动。
+```
+
+```text
+日期：2026-12-10
+变更：修复远程连接 Worker 超时（15s）
+模块：chaco-worker-desktop, server, chat
+改动：① 面板启动本地 Worker 时，监听地址由「跟设置里的并对端一致」改为固定 0.0.0.0（面板自己仍用 127.0.0.1 连），原因是默认设置 http://127.0.0.1:7100 会把服务绑在回环口，远程必然超时；② upsertChild 前端超时 15s → 60s；③ 服务端登记探测超时 15s → 40s，并把 requests 超时与拒绝区分（worker_timeout / worker_unreachable）。
+验证：本地 /v1/node-info 实测 1.0s（不是慢导致的超时）；Worker 安装包重打成功（NSIS 91MB，含 bind_host 改动）；chat 前端重建。
+后续：已装旧版 Worker 的用户需重装新包，否则服务仍只听 127.0.0.1。
+```
+
+```text
+日期：2026-12-10（续）
+变更：修复 Worker 打开终端报 No module named 'winpty'
+模块：chaco-worker-desktop, packaging
+改动：① 打包环境的 python-env 缺少 pywinpty（bootstrap 里列了但导出环境没有），从本机 conda 复制 winpty 2.0.10（cp311 ABI 兼容）与 winpty.dll 进 site-packages/winpty/，验证 import 通过；② prepare-python-env.js 把 winpty 从 OPTIONAL 移到 REQUIRED，打包时会校验，缺失即失败，避免再次发出没有 PTY 的包；③ 重打 Worker 安装包（NSIS 91.7MB）。
+验证：用该环境启动 Worker，POST /v1/panel/terminal/session（opencode、claude）均返回 success=true 与 terminal_id；dsh 仍报缺少交互式 profile（另一问题，需 dsh --from-default-profile tui）。
+后续：安装包更新在 installers/；dsh 终端需要用户在 Worker 机器上补一个 TUI profile。
+```
+
+```text
+日期：2026-12-10（续2）
+变更：CLI 探测与唤醒下拉一致性
+模块：chaco-worker, chat-ui
+改动：① cli_detect._extra_binary_dirs 增加 nvm（%APPDATA%\\nvm 下各 v* 目录）、NVM_HOME/NVM_SYMLINK、Program Files\\nodejs、LocalAppData\\Programs\\nodejs —— 面板从资源管理器启动时 PATH 很薄，原先找不到 nvm 装的 CLI；② 主系统设备面板的「执行器」下拉默认选该设备上报的第一个可用 CLI（此前默认空值，浏览器把第一项 opencode 显示出来却没有实际选中）；设备未上报 CLI 时显示提示并隐藏下拉。
+验证：thin PATH 启动 Worker，node-info 仍报告 codex/claude/opencode/deepseek_harness；Worker 安装包重打（NSIS 91.7MB）；chat 前端重建。
+后续：主系统展示的 caps 是注册/探测时的缓存，面板显示的是实时探测，两者不一致时点一次「探测」即可对齐。
+```
+
+```text
+日期：2026-12-10（续3）
+变更：Worker 会话独立目录 + 主系统文件管理器面板
+模块：chaco-worker, chat-ui, master-api
+改动：① terminal_session.open() 的 cwd 改为 <workspace>/sessions/<cli>/<会话id或时间戳>，每个会话一个独立目录；AGENTS.md/CLAUDE.md 规则改为「只可改自己目录，其他 CLI 的 sessions 目录只读可用」；② list_history 改为按 sessions/<cli>/* 列出；③ Worker 新增通用工作区文件接口 /v1/panel/workspace/files|download|delete（限定 workspace 内路径），支持按路径浏览/上传/下载/删除；④ 主系统新增 /api/agent/children/<id>/workspace/browse(+ /download、/delete) 代理；⑤ HelperWorkbenchView 右侧面板改为文件管理器：面包屑 + 上一级、点目录进入、点文件下载、上传到当前目录、删除（文件与空/非空目录）。
+验证：主系统端到端实测——browse 根目录/子目录、上传到 sessions/claude/20261210-194124/inbox、下载内容正确、删除成功；open claude 返回 folder=sessions/claude/20261210-194124；history 返回新目录结构。Worker 安装包重打（91.7MB），chat dist 重建。
+后续：旧的 temp/cli/* 目录仍在，history 会一并列出，可清理；删除目录为递归删除，前端已二次确认。
+```
+
+```text
+日期：2026-12-10（续4）
+变更：安装包改为 0.1.1，明确覆盖升级（不卸载）
+模块：packaging
+改动：① chat/package.json、chaco_worker/desktop/package.json、tauri.conf.json、Cargo.toml 版本统一升到 0.1.1，产物文件名带版本号（Chaco Setup 0.1.1.exe / Chaco Worker_0.1.1_x64-setup.exe）；② installers/INSTALL.txt 重写，加「升级：不需要卸载，直接装到原目录」、版本记录与数据保留说明；③ 主系统打包新增 vendor/pywinpty（3MB，含 winpty 2.0.10 与 winpty.dll），prepare-python-env.js 在重建环境后自动合并，解决打包机离线时因缺 pywinpty 导致 prepare 失败。
+验证：主系统 dist 成功（227MB，0.1.1），Worker bundle 成功（91.7MB，0.1.1），旧 0.1.0 安装包已从 installers/ 移除。
+后续：更新仍为整包下载安装，不做差分；如需增量再做 electron-updater / Tauri updater。
+```
+
+```text
+日期：2026-12-10（续5）
+变更：Worker 面板加 CLI 探测诊断
+模块：chaco-worker, panel
+改动：① 新增 GET /v1/panel/executors/diagnose，返回 python 解释器、关键环境变量（APPDATA/LOCALAPPDATA/USERPROFILE/PATH/PATHEXT/NVM_HOME）、实际搜索目录列表、四个候选项的 which 结果与最终 detected 列表；② 面板「本机执行器」标题旁增加「诊断」按钮，点击后把探测摘要写入提示条，未探测到时弹窗列出 python 路径与搜索目录。
+验证：面板前端构建通过，Worker 安装包重打（91.7MB，22:15 覆盖 installers/）。
+后续：等用户升级 0.1.1 后点「诊断」贴回结果，再定位面板拿不到 agents 的原因（可能是服务端检测为空或面板读取字段不匹配）。
+```
+
+```text
+日期：2026-12-10（续6）
+变更：修复面板复制令牌时弹出 BT/下载对话框
+模块：chaco-worker-desktop
+改动：复制不再走 WebView 剪贴板（`navigator.clipboard` 与 `execCommand` 兜底在打包 WebView 里行为异常，用户反馈点 ⧉ 每次都弹外部下载器窗口）。新增 Tauri 命令 copy_to_clipboard：以无窗口方式启动 clip.exe，把文本写入其 stdin；前端 writeClipboard 改为先调用该命令，失败再退回 navigator.clipboard，彻底移除 textarea+execCommand 分支。
+验证：前端构建通过，Tauri bundle 成功（NSIS 91.7MB），installers/ 已更新。
+后续：需要用户覆盖安装 0.1.1 后验证 ⧉ 不再弹窗；「诊断」按钮同版本可用。
+```

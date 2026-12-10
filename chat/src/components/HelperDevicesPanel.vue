@@ -72,7 +72,10 @@
           <div class="command-row">
             <label class="command-field">
               <span>执行器</span>
-              <select v-model="commandDraft[child.child_id].cli" :disabled="commandBusy[child.child_id]">
+              <p v-if="!executorIds(child).length" class="command-warn">
+                该设备没有上报可用 CLI，点「探测」刷新后再试。
+              </p>
+              <select v-else v-model="commandDraft[child.child_id].cli" :disabled="commandBusy[child.child_id]">
                 <option value="">节点默认</option>
                 <option v-for="opt in executorIds(child)" :key="opt" :value="opt">{{ cliLabel(opt) }}</option>
               </select>
@@ -278,7 +281,8 @@ const handleDryRun = async (child) => {
 const toggleCommand = (child) => {
   const id = child.child_id
   if (!commandDraft[id]) {
-    commandDraft[id] = { cli: '', goal: '', dryRun: false }
+    const available = executorIds(child)
+    commandDraft[id] = { cli: available[0] || '', goal: '', dryRun: false }
   }
   commandOpen[id] = !commandOpen[id]
 }

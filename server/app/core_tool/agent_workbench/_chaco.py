@@ -72,6 +72,8 @@ def persona_markdown(profile: Dict[str, Any]) -> str:
     core_goal = str(profile.get("core_goal") or profile.get("task_template") or "").strip()
     persona = str(profile.get("persona") or "").strip()
     duties = str(profile.get("duties") or "").strip()
+    if profile.get("role_design_version") == 3 and persona:
+        return f"{persona}\n\n## 固定职责\n{duties}" if duties else persona
     lines = [f"# {name}"]
     if core_goal and core_goal not in duties:
         lines.extend(["", "## 核心目标", core_goal])

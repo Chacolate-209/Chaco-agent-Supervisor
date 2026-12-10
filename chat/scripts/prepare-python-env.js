@@ -37,6 +37,7 @@ const REQUIRED_RUNTIME_MODULES = [
   'numpy',
   'requests',
   'tinydb',
+  'winpty',
   'dotenv',
   'yaml',
   'tzdata'
@@ -48,7 +49,6 @@ const REQUIRED_RUNTIME_MODULES = [
 const OPTIONAL_RUNTIME_MODULES = [
   'apscheduler',
   'sqlite_vec',
-  'winpty',
   'bilibili_api',
   'qrcode',
   'yt_dlp',
@@ -522,6 +522,29 @@ function writeRuntimeValidationArtifact({
   )
 }
 
+const VENDOR_DIR = path.join(CHAT_ROOT, 'vendor')
+
+/**
+ * pywinpty is required by the Worker PTY but the desktop lock file does not
+ * always carry it, and packaging machines may be offline.  A vendored copy is
+ * merged into the prepared runtime when pip cannot provide it.
+ */
+function installVendoredWinpty(targetPython) {
+  if (process.platform !== 'win32') return false
+  const sitePackages = path.join(DESKTOP_ROOT, 'python-env', 'Lib', 'site-packages')
+  const vendorPkg = path.join(VENDOR_DIR, 'pywinpty', 'winpty')
+  const vendorInfo = path.join(VENDOR_DIR, 'pywinpty', 'pywinpty-2.0.10.dist-info')
+  const targetPkg = path.join(sitePackages, 'winpty')
+  if (!exists(vendorPkg) || exists(targetPkg)) return false
+  fs.mkdirSync(sitePackages, { recursive: true })
+  fs.cpSync(vendorPkg, targetPkg, { recursive: true })
+  if (exists(vendorInfo)) {
+    fs.cpSync(vendorInfo, path.join(sitePackages, 'pywinpty-2.0.10.dist-info'), { recursive: true })
+  }
+  console.log('  vendored pywinpty merged into the prepared runtime')
+  return true
+}
+
 function main() {
   ensureDir(DESKTOP_ROOT)
 
@@ -585,6 +608,7 @@ function main() {
     throw new Error(`prepared desktop runtime not found: ${TARGET_PYTHON}`)
   }
 
+  installVendoredWinpty(TARGET_PYTHON)
   const validation = validateTargetRuntime(TARGET_PYTHON)
   const exportArtifacts = exportDesktopEnvironmentArtifacts({
     sourcePython: buildSourcePython,

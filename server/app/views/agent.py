@@ -65,19 +65,6 @@ async def list_agents():
         return jsonify({"error": str(exc)}), 500
 
 
-@agent_bp.route("", methods=["POST"])
-@agent_bp.route("/", methods=["POST"])
-async def create_agent():
-    try:
-        profile = agent_workbench_service.create_profile(await request.get_json() or {})
-        return jsonify({"message": f"智能体 {profile['name']} 创建成功", "agent": profile}), 201
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
-    except Exception as exc:
-        logger.error(f"创建智能体失败: {exc}")
-        return jsonify({"error": str(exc)}), 500
-
-
 @agent_bp.route("/<agent_id>", methods=["PUT"])
 async def update_agent(agent_id):
     try:
@@ -429,6 +416,7 @@ async def save_remote_device_config_view():
             config["providers"] = next_providers
         if isinstance(policy_payload, dict):
             from server.app.core_tool.delegate_agent.config import normalize_schedulable_providers
+            from server.app.core_tool.delegate_agent.providers import LOCAL_CLI_PROVIDERS, normalize_provider_id
 
             current_policy = config.get("policy") if isinstance(config.get("policy"), dict) else {}
             next_policy = dict(current_policy)
@@ -438,6 +426,11 @@ async def save_remote_device_config_view():
                     fallback=current_policy.get("schedulableProviders") or ("codex",),
                 )
             next_policy.pop("consultantProvider", None)
+            if "roleAuthorProvider" in policy_payload:
+                provider = normalize_provider_id(policy_payload["roleAuthorProvider"])
+                if provider not in LOCAL_CLI_PROVIDERS:
+                    return jsonify({"error": "请选择有效的角色档案起草 CLI。"}), 400
+                next_policy["roleAuthorProvider"] = provider
             config["policy"] = next_policy
         saved = store.save(config)
         response = _build_remote_device_config_response(saved)

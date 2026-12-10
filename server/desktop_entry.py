@@ -18,7 +18,9 @@ from server import create_server_app
 
 async def main() -> None:
     app = create_server_app()
-    host = os.getenv("CHACO_SERVER_HOST", "127.0.0.1")
+    # Listening on all interfaces is what makes a Worker on another machine
+    # able to reach this instance; Tailscale keeps the surface private.
+    host = os.getenv("CHACO_SERVER_HOST", "0.0.0.0")
     port = int(os.getenv("CHACO_SERVER_PORT", "7000"))
 
     config = Config()

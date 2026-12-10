@@ -16,6 +16,7 @@
 /.tmpbuild/
 /_tasks/
 /deliverables/
+/installers/*.exe
 server/data/
 server/output/
 server/scripts/generated/
@@ -54,6 +55,8 @@ env/
 .eggs/
 dist/
 build/
+!chat/build/
+!chat/build/icon.ico
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/

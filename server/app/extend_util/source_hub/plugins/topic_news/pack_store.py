@@ -7,13 +7,13 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from server.app.extend_util.source_hub.paths import project_root
+from server.app.extend_util.source_hub.paths import data_root
 
 from .text_utils import normalize_space, stable_id
 
 
 def source_packs_library_dir() -> Path:
-    path = project_root() / "data" / "topic_news" / "source_packs"
+    path = data_root() / "topic_news" / "source_packs"
     path.mkdir(parents=True, exist_ok=True)
     return path
 

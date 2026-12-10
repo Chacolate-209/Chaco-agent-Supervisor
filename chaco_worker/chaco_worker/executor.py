@@ -25,8 +25,8 @@ def _utc_now() -> str:
 
 
 _WORKSPACE_HINT = (
-    "工作目录根下有 temp/（临时区，草稿与可清理产物）和 storage/（存储区，长期资料，"
-    "主机会看到并可互传）。整理/草稿写 temp/；需要长期保留的放到 storage/。"
+    "这是 Worker 本机任务。共享工作区中的其他目录只读；只可写当前 CLI 的专属工作目录"
+    "以及明确给出的 output_dir。需要引用其他资料时可以读取，但不要原地修改。"
 )
 
 
@@ -190,6 +190,10 @@ def execute_run(
         cli_id = str(selection.get("cli_id") or "")
         if not cli_id:
             raise RuntimeError("没有可用的本机 CLI；请安装 dsh / codex / claude 之一，或在面板选择执行器")
+        if not sandboxed:
+            work_dir = Path(ws["root"]) / "temp" / "cli" / cli_id
+            work_dir.mkdir(parents=True, exist_ok=True)
+            (work_dir / "inbox").mkdir(exist_ok=True)
 
         task_input = payload.get("task_input")
         if not isinstance(task_input, dict):
@@ -200,13 +204,13 @@ def execute_run(
             }
         else:
             task_input = dict(task_input)
-        task_input.setdefault("workspace_root", str(work_dir))
+        task_input.setdefault("workspace_root", str(Path(ws["root"])))
         if sandboxed:
             task_input.setdefault("input_dir", str(run_root / "input"))
             task_input.setdefault("work_dir", str(run_root / "work"))
         else:
-            task_input.setdefault("temp_dir", str(work_dir / "temp"))
-            task_input.setdefault("storage_dir", str(work_dir / "storage"))
+            task_input.setdefault("work_dir", str(work_dir))
+            task_input.setdefault("shared_storage_readonly", str(Path(ws["root"]) / "storage"))
         task_input.setdefault("output_dir", str(out_dir))
 
         goal_text = record.goal or str(payload.get("goal") or "worker task")
@@ -217,7 +221,12 @@ def execute_run(
                 f"最终需要交付的文件只能写入 {out_dir}。\n\n{goal_text}"
             )
         elif _WORKSPACE_HINT not in goal_text:
-            goal_text = f"{_WORKSPACE_HINT}\n\n{goal_text}"
+            goal_text = (
+                f"{_WORKSPACE_HINT}\n"
+                f"当前 CLI 专属工作目录：{work_dir}\n"
+                f"共享只读根目录：{Path(ws['root'])}\n"
+                f"最终交付目录：{out_dir}\n\n{goal_text}"
+            )
 
         result = local_cli.run_task(
             run_id=run_id,

@@ -276,3 +276,45 @@ nav button.active { color: #f6fff9; border-color: #e7a947; background: linear-gr
   .call-screen, .persona-rig { transition: none; }
   .ring-two, .worker-persona, .call-screen, .scan-sweep, .call-indicator, .screen-pulse, .data-stream, .signal-wave i { animation-duration: .001ms !important; animation-iteration-count: 1 !important; }
 }
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 2px;
+  min-width: 0;
+}
+.settings-label {
+  flex: 0 0 auto;
+  min-width: 60px;
+  color: rgba(143, 215, 232, .85);
+  font-size: 11px;
+  letter-spacing: .04em;
+}
+.settings-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: #d6f4ff;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-value.connected {
+  color: #7ee0a8;
+}
+.settings-token {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  padding: 2px 6px;
+  border: 1px solid rgba(66, 172, 168, .35);
+  border-radius: 3px;
+  color: #ffe6a6;
+  background: rgba(0, 0, 0, .24);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: all;
+}

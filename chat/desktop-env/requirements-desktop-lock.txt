@@ -76,6 +76,7 @@ python-dotenv==1.2.1
 pytweening==1.2.0
 pytz==2024.2
 pywin32==311
+pywinpty==2.0.10
 PyYAML==6.0.2
 Quart==0.20.0
 quart-cors==0.8.0

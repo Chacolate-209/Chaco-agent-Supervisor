@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from server.app.extend_util.source_hub.paths import (
+    data_root,
     materials_archive_channel_dir,
     materials_root,
     project_root,
@@ -73,7 +74,7 @@ def consolidate_materials(*, force: bool = False) -> Dict[str, Any]:
 
 
 def _migrate_topic_news_exports() -> Dict[str, Any]:
-    legacy_root = project_root() / "data" / "topic_news" / "exports"
+    legacy_root = data_root() / "topic_news" / "exports"
     target_root = materials_archive_channel_dir("topic_news")
     target_root.mkdir(parents=True, exist_ok=True)
 

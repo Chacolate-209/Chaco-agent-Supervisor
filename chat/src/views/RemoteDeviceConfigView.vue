@@ -180,6 +180,14 @@
               <span class="badge active">{{ schedulableProviderCount }} 个</span>
             </div>
             <p class="muted-hint">当前调度：{{ schedulerPolicy.schedulableProviders.join('、') || '无（请在 CLI 页启用）' }}</p>
+            <label class="role-author-setting">
+              <span>角色档案起草 CLI</span>
+              <select v-model="schedulerPolicy.roleAuthorProvider">
+                <option v-for="provider in providerEntries" :key="provider.key" :value="provider.key">
+                  {{ provider.label }}{{ provider.enabled ? '' : '（已停用）' }}
+                </option>
+              </select>
+            </label>
           </article>
 
           <div v-if="!providerEntries.length" class="empty-state">
@@ -653,7 +661,7 @@ const deviceForm = reactive({
 })
 const providerEntries = ref([])
 const providerInstalls = ref({})
-const schedulerPolicy = reactive({ schedulableProviders: ['codex'] })
+const schedulerPolicy = reactive({ schedulableProviders: ['codex'], roleAuthorProvider: 'codex' })
 const chatExpressionJsonText = ref('')
 const chatExpressionDefaultConfig = ref(null)
 const chatExpressionEditor = ref(null)
@@ -897,6 +905,7 @@ const applyDeviceConfig = (payload) => {
     .filter(([, value]) => value && typeof value === 'object' && value.enabled !== false)
     .map(([key]) => key)
   schedulerPolicy.schedulableProviders = enabledProviders
+  schedulerPolicy.roleAuthorProvider = String(policy.roleAuthorProvider || 'codex')
 
   providerInstalls.value = payload?.provider_installs && typeof payload.provider_installs === 'object'
     ? payload.provider_installs
@@ -946,7 +955,8 @@ const buildDeviceConfigPayload = () => ({
     tags: normalizeTagsText(deviceForm.tagsText)
   },
   policy: {
-    schedulableProviders: providerEntries.value.filter((item) => item.enabled).map((item) => item.key)
+    schedulableProviders: providerEntries.value.filter((item) => item.enabled).map((item) => item.key),
+    roleAuthorProvider: schedulerPolicy.roleAuthorProvider
   },
   providers: providerEntries.value.reduce((acc, item) => {
     acc[item.key] = {
@@ -1156,7 +1166,7 @@ const handleSaveDeviceConfig = async () => {
     await loadWorkbench()
   } catch (error) {
     console.error('save remote device config failed', error)
-    deviceNotice.value = '保存本机配置失败'
+    deviceNotice.value = error?.response?.data?.error || '保存本机配置失败'
   } finally {
     deviceSaving.value = false
   }
@@ -1194,6 +1204,14 @@ onMounted(() => {
 </script>
 
 <style lang="less" scoped>
+.role-author-setting {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-top: 12px;
+}
+
 .muted-hint { margin: 8px 0 0; color: #8a8f98; font-size: 12px; }
 
 .remote-device-config-page {

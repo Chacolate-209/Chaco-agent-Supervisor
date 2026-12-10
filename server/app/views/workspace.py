@@ -2208,30 +2208,6 @@ async def organize_workspace_files():
     )
 
 
-@workspace_bp.route("/floatmd/launch", methods=["POST"])
-async def launch_floatmd_notes():
-    """Launch FloatMD bound to data/chaco/notes + system LLM env."""
-    payload = await request.get_json(silent=True) or {}
-    open_path = str(payload.get("path") or payload.get("open_path") or "").strip()
-    try:
-        from server.app.core_tool.file.floatmd_launcher import launch_floatmd
-
-        result = launch_floatmd(open_path=open_path)
-        if open_path:
-            try:
-                abs_path, rel_path = _resolve_path_in_chaco(open_path, must_exist=True)
-                _ensure_workspace_summary_entry(abs_path, rel_path)
-                file_summary_manager.record_usage(rel_path, "open")
-            except Exception:
-                pass
-    except Exception as exc:
-        return jsonify({"success": False, "ok": False, "error": str(exc), "message": str(exc)}), 400
-    status = 200 if result.get("ok") else 500
-    body = dict(result)
-    body["success"] = bool(result.get("ok"))
-    return jsonify(body), status
-
-
 def _desktop_panel_authorized():
     from server.app.core_tool.file.desktop_panel_launcher import authorize
 
@@ -2731,28 +2707,6 @@ async def desktop_panel_open_workspace_file():
         return jsonify({"success": False, "error": str(exc)}), 400
     except Exception as exc:
         return jsonify({"success": False, "error": str(exc)}), 500
-
-
-@workspace_bp.route("/desktop-panel/floatmd/open", methods=["POST"])
-async def desktop_panel_open_floatmd():
-    if not _desktop_panel_authorized():
-        return jsonify({"success": False, "error": "unauthorized"}), 401
-    payload = await request.get_json(silent=True) or {}
-    open_path = str(payload.get("path") or payload.get("open_path") or "").strip()
-    try:
-        from server.app.core_tool.file.floatmd_launcher import launch_floatmd
-
-        result = launch_floatmd(open_path=open_path)
-        if open_path:
-            try:
-                abs_path, rel_path = _resolve_path_in_chaco(open_path, must_exist=True)
-                _ensure_workspace_summary_entry(abs_path, rel_path)
-                file_summary_manager.record_usage(rel_path, "open")
-            except Exception:
-                pass
-        return jsonify({"success": bool(result.get("ok")), **result}), (200 if result.get("ok") else 400)
-    except Exception as exc:
-        return jsonify({"success": False, "error": str(exc)}), 400
 
 
 async def _desktop_panel_capture_bytes() -> bytes:

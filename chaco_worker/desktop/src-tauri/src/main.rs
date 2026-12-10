@@ -1242,8 +1242,12 @@ fn resolve_service_candidates(
     port: u16,
     token: &str,
 ) -> Vec<ServiceCandidate> {
+    // The panel connects to 127.0.0.1, but the service itself has to accept the
+    // main system from another machine, so a loopback endpoint still binds all
+    // interfaces.
+    let bind_host = if worker_loopback(host) { "0.0.0.0" } else { host };
     let mut envs: Vec<(String, String)> = vec![
-        ("CHACO_WORKER_HOST".to_string(), host.to_string()),
+        ("CHACO_WORKER_HOST".to_string(), bind_host.to_string()),
         ("CHACO_WORKER_PORT".to_string(), port.to_string()),
     ];
     if !token.trim().is_empty() {
@@ -1256,6 +1260,7 @@ fn resolve_service_candidates(
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|path| path.parent().map(|dir| dir.to_path_buf()));
+    let resource_dir = app.path().resource_dir().ok();
     let mut candidates: Vec<ServiceCandidate> = Vec::new();
 
     // 1) A packaged Worker beside the panel executable.
@@ -1266,7 +1271,7 @@ fn resolve_service_candidates(
                 candidates.push(ServiceCandidate {
                     argv: service_argv(
                         vec![binary.to_string_lossy().to_string()],
-                        host,
+                        bind_host,
                         port,
                         token,
                     ),
@@ -1283,6 +1288,9 @@ fn resolve_service_candidates(
         if !value.trim().is_empty() {
             roots.push(PathBuf::from(value));
         }
+    }
+    if let Some(dir) = resource_dir.as_ref() {
+        roots.push(dir.join("worker-runtime"));
     }
     roots.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join(".."));
     if let Some(dir) = exe_dir.as_ref() {
@@ -1304,13 +1312,21 @@ fn resolve_service_candidates(
                 interpreters.push(vec![value.trim().to_string()]);
             }
         }
+        if let Some(dir) = resource_dir.as_ref() {
+            let bundled_python = dir
+                .join("python-env")
+                .join(if cfg!(target_os = "windows") { "python.exe" } else { "bin/python3" });
+            if bundled_python.is_file() {
+                interpreters.push(vec![bundled_python.to_string_lossy().to_string()]);
+            }
+        }
         interpreters.push(vec!["python".to_string()]);
         interpreters.push(vec!["py".to_string(), "-3".to_string()]);
         for interpreter in interpreters {
             let mut prefix = interpreter;
             prefix.extend(["-m".to_string(), "chaco_worker".to_string()]);
             candidates.push(ServiceCandidate {
-                argv: service_argv(prefix, host, port, token),
+                argv: service_argv(prefix, bind_host, port, token),
                 envs: python_envs.clone(),
                 workdir: Some(root.clone()),
             });
@@ -1512,6 +1528,74 @@ fn ensure_worker_service(app: AppHandle, worker_url: String, token: String, auto
     Ok(serde_json::json!({"status": "no_launcher", "errors": errors}))
 }
 
+/// Register or remove this panel in the current user's login startup list.
+///
+/// It writes HKCU\...\Run directly so the panel does not need an extra
+/// autostart plugin; the value is the current executable path.
+/// Copy text with the Windows clipboard directly.
+///
+/// The WebView clipboard API behaves inconsistently in the packaged shell
+/// (security-origin dependent), so the panel writes through `clip` instead.
+#[tauri::command]
+fn copy_to_clipboard(text: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::io::Write;
+        use std::os::windows::process::CommandExt;
+        let mut child = std::process::Command::new("clip.exe")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+        }
+        let output = child.wait_with_output().map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).to_string());
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = text;
+        Err("clipboard helper is Windows-only".to_string())
+    }
+}
+
+#[tauri::command]
+fn set_panel_autostart(enabled: bool) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe_path = exe.to_string_lossy().to_string();
+    let key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+    let name = "ChacoWorkerPanel";
+
+    #[cfg(windows)]
+    {
+        let mut cmd = std::process::Command::new("reg");
+        if enabled {
+            cmd.args([
+                "add", key, "/v", name, "/t", "REG_SZ", "/d", &format!("\"{}\"", exe_path), "/f",
+            ]);
+        } else {
+            cmd.args(["delete", key, "/v", name, "/f"]);
+        }
+        let output = cmd.output().map_err(|e| e.to_string())?;
+        if enabled && !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).to_string());
+        }
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = (key, name, exe_path);
+        Err("autostart is only implemented on Windows".to_string())
+    }
+}
+
 #[tauri::command]
 fn set_worker_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
     let state = app.state::<WorkerService>();
@@ -1536,7 +1620,8 @@ fn main() {
             open_shortcut_target, open_web_url, choose_shortcut_paths,
             capture_desktop_png, begin_region_capture, capture_selected_region_png,
             finish_region_capture, panel_bootstrap, load_panel_settings, save_panel_settings,
-            save_panel_announcer_settings, ensure_worker_service, set_worker_autostart
+            save_panel_announcer_settings, ensure_worker_service, set_worker_autostart,
+            set_panel_autostart, copy_to_clipboard
         ])
         .setup(|app| {
             monitor_integrated_host(app.handle().clone());

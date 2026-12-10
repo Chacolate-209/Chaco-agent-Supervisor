@@ -62,7 +62,7 @@
             @click="applyFileScope('notes')"
           >
             <div class="lane-title">人工笔记</div>
-            <div class="lane-meta">FloatMD / Markdown 笔记，可检索并加入主管知识库。</div>
+            <div class="lane-meta">Markdown 笔记，可检索并加入主管知识库。</div>
           </article>
           <article
             class="lane-card"

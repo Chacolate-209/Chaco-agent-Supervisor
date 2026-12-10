@@ -292,6 +292,7 @@
 
 import PageBackLink from '@/components/PageBackLink.vue'
 import { computed, reactive, ref, nextTick, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import {
   SendOutlined,
   BulbOutlined,
@@ -319,6 +320,8 @@ import {
 import { isHiddenInternalModuleEvent } from '@/utils/chatEventVisibility'
 import { takeHomePrompt } from '@/utils/homePrompt'
 
+const route = useRoute()
+const router = useRouter()
 const SemanticMemoryWindow = defineAsyncComponent(() => import('@/components/SemanticMemoryWindow.vue'))
 const semanticMemoryWindowRef = ref(null)
 
@@ -1871,6 +1874,7 @@ const handleVisibilityChange = () => {
 
 onMounted(async () => {
   viewActive = true
+  const creatingRole = route.query.createRole === '1'
   await loadConversationList()
   const homePrompt = takeHomePrompt()
   state.clientId = `web-${Date.now()}-${Math.random().toString(36).substring(2, 10)}`
@@ -1882,7 +1886,7 @@ onMounted(async () => {
     if (homeConversation) {
       await switchConversation(homeConversation)
     } else {
-      await createNewConversation({ projectCapture: false, pickWorkspace: !homePrompt })
+      await createNewConversation({ projectCapture: false, pickWorkspace: !homePrompt && !creatingRole })
     }
   }
   if (!viewActive) return
@@ -1901,7 +1905,13 @@ onMounted(async () => {
   connectSSE()
   startPeriodicRefresh()
   document.addEventListener('visibilitychange', handleVisibilityChange)
-  if (homePrompt) {
+  if (creatingRole) {
+    const query = { ...route.query }
+    delete query.createRole
+    await router.replace({ query })
+    state.inputText = '我想创建一个 Workbench 角色，请和我一起设计。'
+    state.learn = 1
+  } else if (homePrompt) {
     state.inputText = homePrompt
     if (restored !== null && !state.isWaitingResponse) void sendMessage({ restoreDraftOnError: true })
   }

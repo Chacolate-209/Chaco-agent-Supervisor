@@ -4,7 +4,7 @@ from __future__ import annotations
 
 Physical zones (not by file extension):
   - library/     formal archived materials (eligible for warehouse location search)
-  - notes/       human / FloatMD notes (eligible for warehouse location search)
+  - notes/       human notes (eligible for warehouse location search)
   - source_hub/  Source Hub publish copies (eligible for warehouse location search)
   - weekly_reports/ reviewed weekly reports (eligible for warehouse location search)
   - temp/        staging / 临时区 (not library-searchable; phone + desktop visible)

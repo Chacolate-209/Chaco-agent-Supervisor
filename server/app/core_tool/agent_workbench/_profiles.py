@@ -38,6 +38,11 @@ class ProfileMixin:
             raise ValueError("智能体名称不能为空")
         with self._lock:
             agents = self._read_agents()
+            package_id = str(payload.get("role_design_package_id") or "").strip()
+            if package_id:
+                for item in agents:
+                    if isinstance(item, dict) and item.get("role_design_package_id") == package_id:
+                        return self._format_profile(item)
             if any(str(item.get("name") or "").strip() == name for item in agents if isinstance(item, dict)):
                 raise ValueError("智能体名称已存在")
             profile = self._normalize_profile_payload(
@@ -304,6 +309,8 @@ class ProfileMixin:
                 current["role_design_version"] = max(1, int(payload.get("role_design_version") or 1))
             except (TypeError, ValueError):
                 current["role_design_version"] = 1
+        if require_name and payload.get("role_design_package_id"):
+            current["role_design_package_id"] = str(payload["role_design_package_id"])
         if "tool_bindings" in payload:
             current["tool_bindings"] = payload.get("tool_bindings") if isinstance(payload.get("tool_bindings"), list) else []
         if "task_goals" in payload:

@@ -18,23 +18,37 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from chaco_worker import local_cli
+from chaco_worker import dsh_credentials, local_cli
 
 TICKET_TTL_SECONDS = 120
 MAX_BACKLOG_CHARS = 400_000
 IDLE_TTL_SECONDS = 6 * 60 * 60
+SESSION_CAPTURE_TIMEOUT_SECONDS = 10 * 60
+_CLI_WORKSPACE_RULES = """# Worker CLI workspace rules
+
+- This directory belongs to one CLI session; it is the only place you may create,
+  edit, rename, move, or delete files.
+- Sibling directories under `<workspace>/sessions/<other-cli>/` belong to other
+  CLI sessions. You may read them, copy from them, and use their content, but
+  never modify, rename, or delete anything inside them.
+- `<workspace>/inbox/` is shared transfer space: read is always fine, writes
+  should stay in your own session directory.
+- Put files the user may pull back to the main system inside this directory.
+"""
 
 
-def _spawn_pty(argv: list[str], *, cwd: str, rows: int, cols: int):
+def _spawn_pty(argv: list[str], *, cwd: str, rows: int, cols: int, env: dict[str, str] | None = None):
     if os.name == "nt":
         from winpty import PtyProcess  # type: ignore
 
-        return PtyProcess.spawn(argv, dimensions=(rows, cols), cwd=cwd)
+        return PtyProcess.spawn(argv, dimensions=(rows, cols), cwd=cwd, env=env)
     import pty
 
     pid, fd = pty.fork()
     if pid == 0:  # child
         os.chdir(cwd)
+        if env:
+            os.execvpe(argv[0], argv, env)
         os.execvp(argv[0], argv)
     return _PosixPty(pid, fd)
 
@@ -86,6 +100,9 @@ class TerminalSession:
     attached: bool = False
     alive: bool = True
     backlog: str = ""
+    registry_root: str = ""
+    native_session_id: str = ""
+    capture_active: bool = False
     created_at: float = field(default_factory=time.time)
     last_used_at: float = field(default_factory=time.time)
     queue: "asyncio.Queue[Dict[str, Any]]" = field(default_factory=asyncio.Queue)
@@ -98,6 +115,20 @@ def _chaco_dir(workspace: Path) -> Path:
     path = workspace / ".chaco"
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def _cli_workspace(workspace_root: Path, cli_id: str) -> Path:
+    """Give every CLI its own writable cwd inside the shared Worker tree."""
+    canonical = local_cli.canonical(cli_id) or "unknown-cli"
+    return Path(workspace_root).expanduser().resolve() / "temp" / "cli" / canonical
+
+
+def _ensure_cli_workspace_rules(workspace: Path) -> None:
+    """Install the policy filenames understood by the supported TUI CLIs."""
+    for name in ("AGENTS.md", "CLAUDE.md"):
+        target = workspace / name
+        if not target.exists():
+            target.write_text(_CLI_WORKSPACE_RULES, encoding="utf-8")
 
 
 def _load_cli_sessions(workspace: Path) -> dict:
@@ -129,6 +160,10 @@ def _save_cli_session(workspace: Path, cli_id: str, session_id: str) -> None:
 def _resume_argv(cli_id: str, binary: str, session_id: str) -> list[str]:
     """Build the launch argv, resuming the CLI's own session when we have one."""
     if not session_id:
+        # `dsh` without a subcommand only prints the launcher help; the panel
+        # button is meant to open the interactive TUI.
+        if cli_id == "deepseek_harness":
+            return [binary, "tui"]
         return [binary]
     if cli_id == "claude":
         return [binary, "--resume", session_id]
@@ -281,18 +316,50 @@ class TerminalManager:
         base = Path(cwd).expanduser().resolve()
         base.mkdir(parents=True, exist_ok=True)
         (base / "inbox").mkdir(exist_ok=True)
-        # One shared workspace for every CLI; each CLI keeps its own session id
-        # in .chaco/cli_sessions.json so the next open can resume it.
-        workspace = base
-        sessions = _load_cli_sessions(workspace)
+        # CLIs share the workspace root, but each session works inside its own
+        # folder so two tools never fight over the same working directory.
+        sessions = _load_cli_sessions(base)
         resume_id = str((sessions.get(canonical) or {}).get("session_id") or "")
-        argv = _resume_argv(canonical, binary, resume_id)
+        session_tag = resume_id or time.strftime("%Y%m%d-%H%M%S")
+        workspace = base / "sessions" / (canonical or "cli") / session_tag
+        workspace.mkdir(parents=True, exist_ok=True)
+        (workspace / "inbox").mkdir(exist_ok=True)
+        _ensure_cli_workspace_rules(workspace)
+        if canonical == "deepseek_harness":
+            # `dsh <name>` is the launcher's profile selector, so a hardcoded
+            # "tui" only works when that profile exists.
+            profile = local_cli.dsh_interactive_profile()
+            installed = local_cli.dsh_profiles()
+            if not profile:
+                return {
+                    "success": False,
+                    "error": (
+                        "DeepSeek Harness 没有交互式 profile（已安装："
+                        + (", ".join(installed) or "无")
+                        + "）。要开终端需先装一个 TUI profile，或设置环境变量 CHACO_DSH_PROFILE。"
+                    ),
+                }
+            if profile not in installed:
+                return {
+                    "success": False,
+                    "error": f"DeepSeek Harness profile {profile!r} 未安装（已安装：{', '.join(installed) or '无'}）",
+                }
+        if canonical == "deepseek_harness":
+            argv = [binary, profile] + (["--resume", resume_id] if resume_id else [])
+        else:
+            argv = _resume_argv(canonical, binary, resume_id)
         try:
+            child_env = None
+            if canonical == "deepseek_harness":
+                child_env = dict(os.environ)
+                child_env.setdefault("DSH_PERMISSION_MODE", "workspace-write")
+                dsh_credentials.apply_to(child_env)
             process = _spawn_pty(
                 argv,
                 cwd=str(workspace),
                 rows=max(8, min(int(rows), 120)),
                 cols=max(30, min(int(cols), 240)),
+                env=child_env,
             )
         except Exception as exc:
             return {"success": False, "error": f"启动终端失败：{exc}"}
@@ -309,9 +376,23 @@ class TerminalManager:
             binary=binary,
             process=process,
             cwd=str(workspace),
+            registry_root=str(base),
+            native_session_id=resume_id,
         )
         session.ticket = secrets.token_urlsafe(24)
         session.ticket_expires_at = time.time() + TICKET_TTL_SECONDS
+        # A CLI that cannot run (missing profile, bad flags) exits within a
+        # second; surface that instead of handing the panel a dead terminal.
+        time.sleep(1.2)
+        is_alive = getattr(process, "isalive", None)
+        still_running = bool(is_alive()) if callable(is_alive) else True
+        if not still_running:
+            output = str(session.backlog or "").strip()
+            return {
+                "success": False,
+                "error": output.splitlines()[-1][:300] if output else f"{canonical} 启动后立即退出",
+                "output": output[-1200:],
+            }
         with self._lock:
             self._sessions[session.terminal_id] = session
         threading.Thread(
@@ -320,12 +401,7 @@ class TerminalManager:
             name=f"worker-pty-{session.terminal_id}",
             daemon=True,
         ).start()
-        threading.Thread(
-            target=self._capture_session_id,
-            args=(canonical, workspace, resume_id),
-            name=f"worker-session-id-{canonical}",
-            daemon=True,
-        ).start()
+        self._start_session_capture(session)
         return {
             "success": True,
             "terminal_id": session.terminal_id,
@@ -359,6 +435,10 @@ class TerminalManager:
         if session.alive and data:
             try:
                 session.process.write(str(data))
+                # Some CLIs create their native session only after the first
+                # prompt.  If the initial discovery window elapsed while the
+                # TUI sat idle, user input starts a fresh bounded probe.
+                self._start_session_capture(session)
             except Exception:
                 session.alive = False
 
@@ -375,11 +455,16 @@ class TerminalManager:
             return self._sessions.get(str(terminal_id or ""))
 
     def resolve(self, key: str, cwd: str) -> Optional[TerminalSession]:
-        """Live session, or the shared workspace folder for file operations."""
+        """Resolve a live terminal id or a remembered CLI workspace."""
         live = self.get(key)
         if live is not None:
             return live
-        workspace = Path(cwd).expanduser().resolve()
+        base = Path(cwd).expanduser().resolve()
+        canonical = local_cli.canonical(key)
+        known = _load_cli_sessions(base)
+        workspace = _cli_workspace(base, canonical)
+        if canonical not in known and not workspace.is_dir():
+            return None
         if not workspace.is_dir():
             return None
         return TerminalSession(
@@ -392,29 +477,85 @@ class TerminalManager:
             alive=False,
         )
 
-    def _capture_session_id(self, cli_id: str, workspace: Path, previous: str) -> None:
-        time.sleep(6)
-        detected = _detect_cli_session(cli_id, workspace)
-        if detected and detected != previous:
-            try:
-                _save_cli_session(workspace, cli_id, detected)
-            except Exception:
-                pass
+    def _start_session_capture(self, session: TerminalSession) -> None:
+        if session.native_session_id or session.capture_active or not session.alive:
+            return
+        session.capture_active = True
+        threading.Thread(
+            target=self._capture_session_id,
+            args=(session,),
+            name=f"worker-session-id-{session.cli_id}",
+            daemon=True,
+        ).start()
+
+    def _capture_session_id(
+        self,
+        session: TerminalSession,
+    ) -> None:
+        """Poll for a native session id instead of relying on one early probe."""
+        cli_id = session.cli_id
+        registry_root = Path(session.registry_root)
+        workspace = Path(session.folder)
+        previous = session.native_session_id
+        deadline = time.monotonic() + SESSION_CAPTURE_TIMEOUT_SECONDS
+        delay = 2.0
+        try:
+            while time.monotonic() < deadline:
+                time.sleep(delay)
+                detected = _detect_cli_session(cli_id, workspace)
+                if detected:
+                    session.native_session_id = detected
+                    if detected != previous:
+                        try:
+                            _save_cli_session(registry_root, cli_id, detected)
+                        except Exception:
+                            pass
+                    return
+                if not session.alive:
+                    return
+                delay = min(delay * 1.7, 30.0)
+        finally:
+            session.capture_active = False
 
     def list_history(self, cwd: str, limit: int = 100) -> list[dict]:
-        """CLI sessions remembered in the shared workspace, newest first."""
-        workspace = Path(cwd).expanduser().resolve()
-        data = _load_cli_sessions(workspace)
-        items = [
-            {
+        """CLI sessions remembered in this Worker workspace, newest first."""
+        workspace_root = Path(cwd).expanduser().resolve()
+        data = _load_cli_sessions(workspace_root)
+        items = []
+        for cli_id, info in data.items():
+            if not isinstance(info, dict):
+                continue
+            items.append({
                 "cli_id": cli_id,
                 "session_id": str(info.get("session_id") or ""),
                 "updated_at": str(info.get("updated_at") or ""),
-                "folder": str(workspace),
-            }
-            for cli_id, info in data.items()
-            if isinstance(info, dict)
-        ]
+                "folder": str(_cli_workspace(workspace_root, cli_id)),
+            })
+        known = {str(item.get("cli_id") or "") for item in items}
+        sessions_root = workspace_root / "sessions"
+        if sessions_root.is_dir():
+            # Every CLI keeps one folder per session; surface the ones the
+            # registry has not seen yet (created by a different entry point).
+            for cli_dir in sorted(sessions_root.iterdir()):
+                if not cli_dir.is_dir():
+                    continue
+                cli_id = cli_dir.name
+                if cli_id in known:
+                    continue
+                folders = sorted(cli_dir.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True) if cli_dir.is_dir() else []
+                if not folders:
+                    continue
+                latest = folders[0]
+                try:
+                    updated = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(latest.stat().st_mtime))
+                except OSError:
+                    updated = ""
+                items.append({
+                    "cli_id": cli_id,
+                    "session_id": "",
+                    "updated_at": updated,
+                    "folder": str(latest.resolve()),
+                })
         items.sort(key=lambda item: item["updated_at"], reverse=True)
         return items[:limit]
 

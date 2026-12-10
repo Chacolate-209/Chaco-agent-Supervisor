@@ -105,6 +105,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "executionProfile": "unattended_safe",
         "schedulableProviders": ["codex"],
         "auditProvider": "codex",
+        "roleAuthorProvider": "codex",
     },
     "providers": {
         "codex": {
@@ -427,6 +428,8 @@ class DelegateAgentConfigStore:
             if "schedulableProviders" not in policy_value and policy_value.get("consultantProvider"):
                 merged["policy"]["schedulableProviders"] = [policy_value.get("consultantProvider")]
         merged["policy"].pop("consultantProvider", None)
+        role_author = normalize_provider_id(merged["policy"].get("roleAuthorProvider"))
+        merged["policy"]["roleAuthorProvider"] = role_author if role_author in LOCAL_CLI_PROVIDERS else "codex"
         merged["policy"]["schedulableProviders"] = normalize_schedulable_providers(
             merged["policy"].get("schedulableProviders"),
             fallback=("codex",),

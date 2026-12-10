@@ -84,20 +84,6 @@ async def list_profiles():
         return jsonify({"success": False, "message": str(exc)}), 500
 
 
-@agent_workbench_bp.route("/profiles", methods=["POST"])
-@agent_workbench_bp.route("/profiles/", methods=["POST"])
-async def create_profile():
-    try:
-        payload = await request.get_json() or {}
-        profile = agent_workbench_service.create_profile(payload)
-        return jsonify({"success": True, "profile": profile}), 201
-    except ValueError as exc:
-        return jsonify({"success": False, "message": str(exc)}), 400
-    except Exception as exc:
-        logger.error(f"创建智能体工作台配置失败: {exc}")
-        return jsonify({"success": False, "message": str(exc)}), 500
-
-
 @agent_workbench_bp.route("/profiles/<agent_id>", methods=["PUT"])
 @agent_workbench_bp.route("/profiles/<agent_id>/", methods=["PUT"])
 async def update_profile(agent_id: str):

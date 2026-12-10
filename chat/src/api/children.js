@@ -6,7 +6,7 @@ const LONG_TIMEOUT = 120000
 export const listChildren = (config) => api.get('/agent/children', config)
 
 /** Upsert a helper worker (Tailscale host/IP). */
-export const upsertChild = (payload = {}) => api.post('/agent/children', payload)
+export const upsertChild = (payload = {}) => api.post('/agent/children', payload, { timeout: 60000 })
 
 export const deleteChild = (childId) => api.delete(`/agent/children/${encodeURIComponent(childId)}`)
 
@@ -90,3 +90,36 @@ export const pushChildTerminalFile = (childId, terminalId, file) => {
 
 export const listChildTerminalHistory = (childId) =>
   api.get(`/agent/children/${encodeURIComponent(childId)}/terminal/history`)
+
+/** Browse one directory of the Worker workspace (file-manager view). */
+export const listChildWorkspaceBrowser = (childId, path = '') =>
+  api.get(`/agent/children/${encodeURIComponent(childId)}/workspace/browse`, {
+    params: { path },
+    timeout: 30000
+  })
+
+/** Upload one file into a directory of the Worker workspace. */
+export const uploadChildWorkspaceBrowser = (childId, path, file) => {
+  const form = new FormData()
+  form.append('path', path || '')
+  form.append('file', file)
+  return api.post(
+    `/agent/children/${encodeURIComponent(childId)}/workspace/browse`,
+    form,
+    { timeout: 120000 }
+  )
+}
+
+/** Delete one file or directory from the Worker workspace. */
+export const deleteChildWorkspaceEntry = (childId, path) =>
+  api.post(
+    `/agent/children/${encodeURIComponent(childId)}/workspace/browse/delete`,
+    { path },
+    { timeout: 30000 }
+  )
+
+/** Direct download URL for one Worker workspace file. */
+export const childWorkspaceDownloadUrl = (childId, path) =>
+  `${
+    (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
+  }/agent/children/${encodeURIComponent(childId)}/workspace/browse/download?path=${encodeURIComponent(path)}`

@@ -1,27 +1,151 @@
 {
   "version": 1,
   "cues": {
-    "panel.open": { "lines": ["Command console online.", "Systems awake.", "Ready for orders."], "cooldownMs": 1000 },
-    "panel.close": { "lines": ["Console standing by.", "Returning to watch."], "cooldownMs": 1000 },
-    "sync.start": { "lines": ["Synchronizing with command.", "Polling the uplink."], "cooldownMs": 1600 },
-    "sync.success": { "lines": ["Data link stable.", "Command data updated."], "cooldownMs": 1600 },
-    "sync.failure": { "lines": ["Uplink unavailable.", "Command link interrupted."], "cooldownMs": 2500 },
-    "pairing.start": { "lines": ["Requesting command authorization.", "Establishing secure link."], "cooldownMs": 2000 },
-    "pairing.success": { "lines": ["Command link established.", "Pairing confirmed."], "cooldownMs": 2000 },
-    "floatmd.open": { "lines": ["Notebook module deployed.", "Writing station ready."], "cooldownMs": 1500 },
-    "capture.start": { "lines": ["Mark the target area.", "Select visual coordinates."], "cooldownMs": 1500 },
-    "capture.ask": { "lines": ["Visual analysis underway.", "Scanning the target."], "cooldownMs": 1600 },
-    "capture.translate": { "lines": ["Translation unit engaged.", "Reading foreign signal."], "cooldownMs": 1600 },
-    "capture.success": { "lines": ["Analysis complete.", "Results acquired."], "cooldownMs": 1500 },
-    "file.open": { "lines": ["Opening archive item.", "Retrieving selected file."], "cooldownMs": 1000 },
-    "transfer.upload.start": { "lines": ["Uplink transfer initiated.", "Sending package to command."], "cooldownMs": 1500 },
-    "transfer.upload.success": { "lines": ["Package delivered.", "Uplink transfer complete."], "cooldownMs": 1500 },
-    "transfer.download.start": { "lines": ["Receiving package.", "Download channel engaged."], "cooldownMs": 1500 },
-    "transfer.download.success": { "lines": ["Package received.", "Transfer complete."], "cooldownMs": 1500 },
-    "agent.terminal": { "lines": ["Local console deployed.", "Operator terminal ready."], "cooldownMs": 1500 },
-    "shortcut.add": { "lines": ["Shortcut registered."], "cooldownMs": 900 },
-    "shortcut.open": { "lines": ["Launching shortcut.", "Access point engaged."], "cooldownMs": 900 },
-    "shortcut.remove": { "lines": ["Shortcut removed."], "cooldownMs": 900 },
-    "operation.failed": { "lines": ["Command failed. Awaiting retry.", "Operation incomplete."], "cooldownMs": 2500 }
+    "panel.open": {
+      "lines": [
+        "Command console online.",
+        "Systems awake.",
+        "Ready for orders."
+      ],
+      "cooldownMs": 1000
+    },
+    "panel.close": {
+      "lines": [
+        "Console standing by.",
+        "Returning to watch."
+      ],
+      "cooldownMs": 1000
+    },
+    "sync.start": {
+      "lines": [
+        "Synchronizing with command.",
+        "Polling the uplink."
+      ],
+      "cooldownMs": 1600
+    },
+    "sync.success": {
+      "lines": [
+        "Data link stable.",
+        "Command data updated."
+      ],
+      "cooldownMs": 1600
+    },
+    "sync.failure": {
+      "lines": [
+        "Uplink unavailable.",
+        "Command link interrupted."
+      ],
+      "cooldownMs": 2500
+    },
+    "pairing.start": {
+      "lines": [
+        "Requesting command authorization.",
+        "Establishing secure link."
+      ],
+      "cooldownMs": 2000
+    },
+    "pairing.success": {
+      "lines": [
+        "Command link established.",
+        "Pairing confirmed."
+      ],
+      "cooldownMs": 2000
+    },
+    "capture.start": {
+      "lines": [
+        "Mark the target area.",
+        "Select visual coordinates."
+      ],
+      "cooldownMs": 1500
+    },
+    "capture.ask": {
+      "lines": [
+        "Visual analysis underway.",
+        "Scanning the target."
+      ],
+      "cooldownMs": 1600
+    },
+    "capture.translate": {
+      "lines": [
+        "Translation unit engaged.",
+        "Reading foreign signal."
+      ],
+      "cooldownMs": 1600
+    },
+    "capture.success": {
+      "lines": [
+        "Analysis complete.",
+        "Results acquired."
+      ],
+      "cooldownMs": 1500
+    },
+    "file.open": {
+      "lines": [
+        "Opening archive item.",
+        "Retrieving selected file."
+      ],
+      "cooldownMs": 1000
+    },
+    "transfer.upload.start": {
+      "lines": [
+        "Uplink transfer initiated.",
+        "Sending package to command."
+      ],
+      "cooldownMs": 1500
+    },
+    "transfer.upload.success": {
+      "lines": [
+        "Package delivered.",
+        "Uplink transfer complete."
+      ],
+      "cooldownMs": 1500
+    },
+    "transfer.download.start": {
+      "lines": [
+        "Receiving package.",
+        "Download channel engaged."
+      ],
+      "cooldownMs": 1500
+    },
+    "transfer.download.success": {
+      "lines": [
+        "Package received.",
+        "Transfer complete."
+      ],
+      "cooldownMs": 1500
+    },
+    "agent.terminal": {
+      "lines": [
+        "Local console deployed.",
+        "Operator terminal ready."
+      ],
+      "cooldownMs": 1500
+    },
+    "shortcut.add": {
+      "lines": [
+        "Shortcut registered."
+      ],
+      "cooldownMs": 900
+    },
+    "shortcut.open": {
+      "lines": [
+        "Launching shortcut.",
+        "Access point engaged."
+      ],
+      "cooldownMs": 900
+    },
+    "shortcut.remove": {
+      "lines": [
+        "Shortcut removed."
+      ],
+      "cooldownMs": 900
+    },
+    "operation.failed": {
+      "lines": [
+        "Command failed. Awaiting retry.",
+        "Operation incomplete."
+      ],
+      "cooldownMs": 2500
+    }
   }
 }

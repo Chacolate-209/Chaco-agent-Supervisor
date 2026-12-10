@@ -4,13 +4,32 @@ from pathlib import Path
 
 
 def project_root() -> Path:
-    """Resolve the monorepo root that contains `data/` and `server/`."""
-    here = Path(__file__).resolve()
-    for parent in here.parents:
-        if (parent / "data").is_dir() and (parent / "server" / "app").is_dir():
-            return parent
-    # Fallback: source_hub -> extend_util -> app -> server -> <root>
-    return here.parents[4]
+    """Resolve the project root, honouring the packaged runtime layout.
+
+    In a packaged install the code lives under ``resources/server`` and that
+    directory is read-only (Program Files), so the data location must come from
+    the runtime configuration instead of being inferred from the code path.
+    """
+    try:
+        from server.app.runtime import get_project_root
+
+        return Path(get_project_root())
+    except Exception:
+        here = Path(__file__).resolve()
+        for parent in here.parents:
+            if (parent / "data").is_dir() and (parent / "server" / "app").is_dir():
+                return parent
+        return here.parents[4]
+
+
+def data_root() -> Path:
+    """Writable data root (``CHACO_DATA_PATH`` in a packaged install)."""
+    try:
+        from server.app.runtime import get_data_path
+
+        return Path(get_data_path())
+    except Exception:
+        return project_root() / "data"
 
 
 def server_root() -> Path:
@@ -26,7 +45,7 @@ def builtin_plugins_dir() -> Path:
 
 
 def source_hub_data_dir() -> Path:
-    path = project_root() / "data" / "source_hub"
+    path = data_root() / "source_hub"
     path.mkdir(parents=True, exist_ok=True)
     return path
 

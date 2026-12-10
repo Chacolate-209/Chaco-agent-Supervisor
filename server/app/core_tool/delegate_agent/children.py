@@ -394,10 +394,19 @@ def register_child_from_pairing_target(*, address: str, token: str) -> Dict[str,
     try:
         response = requests.get(
             f"{base_url}/v1/node-info",
-            headers={"Authorization": f"Bearer {pairing_token}"},
-            timeout=15,
+            headers={
+                "Authorization": f"Bearer {pairing_token}",
+                "X-Chaco-Master": "1",
+            },
+            timeout=40,
         )
         node_info = response.json() if response.content else {}
+    except requests.exceptions.Timeout:
+        # TCP handshake or response never arrived: normally a firewall/ACL drop,
+        # not a wrong address.
+        return {"success": False, "error": "worker_timeout"}
+    except requests.exceptions.ConnectionError:
+        return {"success": False, "error": "worker_unreachable"}
     except Exception:
         return {"success": False, "error": "worker_unreachable"}
     if not isinstance(node_info, dict):
@@ -1232,6 +1241,7 @@ def probe_child(child_id: str) -> Dict[str, Any]:
         return {"success": False, "error": "missing_base_url"}
     token = _resolve_token(child)
     headers = {"Authorization": f"Bearer {token}"} if token else {}
+    headers["X-Chaco-Master"] = "1"
     timeout = int((child.get("transport") or {}).get("timeout_sec") or 120)
     url = f"{base}/v1/node-info"
     try:
@@ -2150,3 +2160,88 @@ def download_child_job_output(child_id: str, job_id: str, rel_path: str) -> Dict
     }
 
 
+
+
+# ---------------------------------------------------------------------------
+# Worker workspace file manager
+# ---------------------------------------------------------------------------
+
+def _child_request_headers(child: Dict[str, Any]) -> Dict[str, str]:
+    token = _resolve_token(child)
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    return headers
+
+
+def list_child_workspace_files(child_id: str, path: str = "") -> Dict[str, Any]:
+    """List one directory inside the Worker workspace."""
+    child = get_child(child_id)
+    if not child:
+        return {"success": False, "error": "child_not_found"}
+    url = f"{child_base_url(child)}/v1/panel/workspace/files"
+    try:
+        resp = requests.get(url, headers=_child_request_headers(child), params={"path": path}, timeout=30)
+        data = resp.json() if resp.content else {}
+    except Exception as exc:
+        return {"success": False, "error": str(exc)}
+    if not isinstance(data, dict):
+        return {"success": False, "error": "invalid_response"}
+    if resp.status_code >= 400:
+        data.setdefault("status_code", resp.status_code)
+        return data
+    return data
+
+
+def download_child_workspace_file(child_id: str, path: str) -> Dict[str, Any]:
+    """Fetch one file from the Worker workspace into host temp storage."""
+    child = get_child(child_id)
+    if not child:
+        return {"success": False, "error": "child_not_found"}
+    rel = str(path or "").replace("\\", "/").strip("/")
+    if not rel:
+        return {"success": False, "error": "path is required"}
+    url = f"{child_base_url(child)}/v1/panel/workspace/files/download"
+    try:
+        resp = requests.get(url, headers=_child_request_headers(child), params={"path": rel}, timeout=120)
+    except Exception as exc:
+        return {"success": False, "error": str(exc)}
+    if resp.status_code >= 400:
+        return {"success": False, "error": f"worker_http_{resp.status_code}"}
+    return {"success": True, "filename": Path(rel).name, "content": resp.content, "rel_path": rel}
+
+
+def upload_child_workspace_file(child_id: str, path: str, filename: str, content: bytes) -> Dict[str, Any]:
+    """Push one file into a directory of the Worker workspace."""
+    child = get_child(child_id)
+    if not child:
+        return {"success": False, "error": "child_not_found"}
+    url = f"{child_base_url(child)}/v1/panel/workspace/files"
+    files = {"file": (str(filename or "upload.bin"), content, "application/octet-stream")}
+    try:
+        resp = requests.post(url, headers=_child_request_headers(child), data={"path": path}, files=files, timeout=120)
+        data = resp.json() if resp.content else {}
+    except Exception as exc:
+        return {"success": False, "error": str(exc)}
+    if not isinstance(data, dict):
+        return {"success": False, "error": "invalid_response"}
+    if resp.status_code >= 400:
+        data.setdefault("status_code", resp.status_code)
+        return data
+    return data
+
+
+def delete_child_workspace_entry(child_id: str, path: str) -> Dict[str, Any]:
+    child = get_child(child_id)
+    if not child:
+        return {"success": False, "error": "child_not_found"}
+    url = f"{child_base_url(child)}/v1/panel/workspace/files/delete"
+    try:
+        resp = requests.post(url, headers=_child_request_headers(child), json={"path": path}, timeout=30)
+        data = resp.json() if resp.content else {}
+    except Exception as exc:
+        return {"success": False, "error": str(exc)}
+    if not isinstance(data, dict):
+        return {"success": False, "error": "invalid_response"}
+    if resp.status_code >= 400:
+        data.setdefault("status_code", resp.status_code)
+        return data
+    return data

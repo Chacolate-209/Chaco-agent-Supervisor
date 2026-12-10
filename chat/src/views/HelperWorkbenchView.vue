@@ -44,13 +44,13 @@
             </div>
             <div class="meta-actions">
               <select v-model="remoteCli" class="ghost remote-cli-select" @change="switchCli">
-                <option v-for="cli in remoteCliOptions" :key="cli" :value="cli">{{ cli }}</option>
+                <option v-for="cli in remoteCliOptions" :key="cli" :value="cli">{{ cliLabel(cli) }}</option>
               </select>
             </div>
           </div>
 
           <RemoteWorkerTerminal
-            v-if="remoteTui"
+            v-if="remoteTui && remoteCliIsTerminal"
             :key="`${selected.target_id}-${remoteTuiKey}`"
             :child-id="childIdOf(selected)"
             :cli-id="remoteCli"
@@ -58,14 +58,108 @@
             @closed="remoteTui = false"
           />
 
+          <RemoteWorkerAsk
+            v-else-if="selected && !remoteCliIsTerminal"
+            :key="`${selected.target_id}-${remoteCli}-ask`"
+            :child-id="childIdOf(selected)"
+            :cli-id="remoteCli"
+            :cli-label="remoteCli"
+          />
+
           <div v-if="notice" class="notice">{{ notice }}</div>
         </template>
       </main>
 
-      <aside v-if="selected" class="wb-files">
+      <aside
+        v-if="selected"
+        class="wb-files"
+        :class="{ dragging: fmDragging }"
+        @dragover.prevent="fmDragging = true"
+        @dragleave="fmDragging = false"
+        @drop.prevent="fmDrop"
+      >
         <div class="files-head">
-          <div class="side-title">会话文件</div>
-          <button class="ghost" type="button" :disabled="filesBusy || !fileSessionId" @click="refreshSessionFiles">刷新</button>
+          <div class="side-title">Worker 工作区</div>
+          <div class="files-head-actions">
+            <label class="ghost fm-upload-inline" :class="{ disabled: fmBusy }">
+              上传
+              <input type="file" multiple :disabled="fmBusy" @change="fmUpload" />
+            </label>
+            <button class="ghost" type="button" :disabled="fmBusy" @click="fmRefresh">刷新</button>
+          </div>
+        </div>
+        <nav class="fm-breadcrumb">
+          <button type="button" class="fm-up" :disabled="fmBusy || !fmPath" @click="fmUp">↑ 上一级</button>
+          <span class="fm-path">{{ fmPath || 'workspace' }}</span>
+        </nav>
+        <p v-if="fmNotice" class="fm-notice">{{ fmNotice }}</p>
+        <div v-if="!fmEntries.length" class="empty">{{ fmBusy ? '加载中…' : '这个目录是空的。' }}</div>
+        <ul v-else class="fm-list">
+          <li v-for="item in fmEntries" :key="item.path">
+            <button class="fm-entry" type="button" @click="item.is_dir ? fmEnter(item) : fmDownload(item)">
+              <span class="fm-icon">{{ item.is_dir ? '▸' : '·' }}</span>
+              <span class="fm-name" :title="item.name">{{ item.name }}</span>
+              <span class="fm-size">{{ item.is_dir ? '' : formatSize(item.size) }}</span>
+            </button>
+            <button class="fm-pull" type="button" :disabled="fmBusy" @click.stop="item.is_dir ? fmConfirmDelete(item) : fmDownload(item)">
+              {{ item.is_dir ? '删除' : '拉取' }}
+            </button>
+            <button v-if="!item.is_dir" class="fm-del" type="button" :disabled="fmBusy" @click.stop="fmConfirmDelete(item)">删</button>
+          </li>
+        </ul>
+        <p class="fm-hint">点目录进入；拉取落到主系统 Worker 收件箱。</p>
+      </aside>
+
+      <main class="wb-main">
+        <div v-if="!selected" class="empty main-empty">请选择左侧目标开始交互。</div>
+        <template v-else>
+          <div class="main-meta">
+            <div>
+              <h2>{{ selected.name || selected.target_id }}</h2>
+              <p>{{ kindLabel(selected.target_kind) }} · {{ selected.summary || selected.site_name || '-' }}</p>
+            </div>
+            <div class="meta-actions">
+              <select v-model="remoteCli" class="ghost remote-cli-select" @change="switchCli">
+                <option v-for="cli in remoteCliOptions" :key="cli" :value="cli">{{ cliLabel(cli) }}</option>
+              </select>
+            </div>
+          </div>
+
+          <RemoteWorkerTerminal
+            v-if="remoteTui && remoteCliIsTerminal"
+            :key="`${selected.target_id}-${remoteTuiKey}`"
+            :child-id="childIdOf(selected)"
+            :cli-id="remoteCli"
+            @session="onRemoteSession"
+            @closed="remoteTui = false"
+          />
+
+          <RemoteWorkerAsk
+            v-else-if="selected && !remoteCliIsTerminal"
+            :key="`${selected.target_id}-${remoteCli}-ask`"
+            :child-id="childIdOf(selected)"
+            :cli-id="remoteCli"
+            :cli-label="remoteCli"
+          />
+
+          <div v-if="notice" class="notice">{{ notice }}</div>
+        </template>
+      </main>
+
+      <aside
+        v-if="selected"
+        class="wb-files"
+        :class="{ dragging: sessionDragging }"
+        @dragover.prevent="sessionDragging = true"
+        @dragleave="sessionDragging = false"
+        @drop.prevent="dropToSession"
+      >
+        <div class="files-head">
+          <div class="side-title">CLI 工作区</div>
+          <div class="files-head-actions">
+            <button class="ghost" type="button" :disabled="filesBusy || !fileSessionId" @click="openWarehouseSourcePicker">从仓库发送</button>
+            <button class="ghost" type="button" :disabled="filesBusy || !fileSessionId" @click="refreshSessionFiles">刷新</button>
+          </div>
         </div>
         <select v-model="fileSessionId" class="fm-select" @change="refreshSessionFiles">
           <option value="">选择会话文件夹</option>
@@ -74,18 +168,21 @@
           </option>
         </select>
         <label class="fm-upload">
-          上传文件
-          <input type="file" :disabled="filesBusy || !fileSessionId" @change="pushToSession" />
+          从本机发送
+          <input type="file" multiple :disabled="filesBusy || !fileSessionId" @change="pushToSession" />
         </label>
+        <div v-if="fileSessionId" class="fm-drop-hint">拖文件到这里，发送给当前 CLI</div>
+        <p v-if="filesNotice" class="fm-notice">{{ filesNotice }}</p>
         <div v-if="!fileSessionId" class="empty">打开会话后，这里会显示它的工作文件夹。</div>
-        <div v-else-if="!fileItems.length" class="empty">{{ filesBusy ? '加载中…' : '空文件夹，双击下载，上传即推给 CLI。' }}</div>
+        <div v-else-if="!fileItems.length" class="empty">{{ filesBusy ? '加载中…' : '当前 CLI 工作区为空，可从本机或仓库发送文件。' }}</div>
         <ul v-else class="fm-list">
-          <li v-for="item in fileItems" :key="item.path" @dblclick="downloadSessionFile(item)">
+          <li v-for="item in fileItems" :key="item.path" @dblclick="pullSessionFile(item)">
             <span class="fm-name">{{ item.path }}</span>
             <span class="fm-size">{{ formatSize(item.size) }}</span>
+            <button class="fm-pull" type="button" :disabled="filesBusy" @click.stop="pullSessionFile(item)">拉取</button>
           </li>
         </ul>
-        <p v-if="fileSessionId" class="fm-hint">双击文件下载到本机。</p>
+        <p v-if="fileSessionId" class="fm-hint">拉取后进入主系统 Worker 收件箱，等待仓库审核。</p>
       </aside>
 
     </section>
@@ -95,7 +192,7 @@
         <header class="source-modal-head">
           <div>
             <h3>从文件仓库发送</h3>
-            <p>只显示允许发送给该 Worker 的临时区、资料库、笔记和信源文件。</p>
+            <p>只显示允许发送的仓库文件；选择后会进入当前 CLI 的工作区。</p>
           </div>
           <button class="ghost" type="button" @click="closeWarehouseSourcePicker">关闭</button>
         </header>
@@ -122,21 +219,24 @@
 <script setup>
 import PageBackLink from '@/components/PageBackLink.vue'
 import RemoteWorkerTerminal from '@/components/RemoteWorkerTerminal.vue'
+import RemoteWorkerAsk from '@/components/RemoteWorkerAsk.vue'
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
 import { getWorkbench, workbenchSend, workbenchStatus } from '@/api/workbench'
 import { openLocalProviderSession, getLocalProviderSessionHistory } from '@/api/remoteDevices'
 import {
+  childWorkspaceDownloadUrl,
+  deleteChildWorkspaceEntry,
   importChildArtifact,
   importChildWorkspaceFile,
   listChildTerminalFiles,
   listChildTerminalHistory,
-  listChildWorkspace,
+  listChildWorkspaceBrowser,
   listChildWorkspaceSources,
   probeChild,
-  pushChildTerminalFile,
-  sendChildWorkspaceFile
+  sendChildWorkspaceFile,
+  uploadChildWorkspaceBrowser
 } from '@/api/children'
 
 const router = useRouter()
@@ -149,10 +249,10 @@ const dryRun = ref(false)
 const notice = ref('')
 const logs = ref([])
 const localConversationId = ref('')
-const fileZone = ref('storage')
 const fileItems = ref([])
 const filesBusy = ref(false)
 const filesNotice = ref('')
+const sessionDragging = ref(false)
 const pendingArtifacts = ref([])
 const sourcePickerVisible = ref(false)
 const sourcePickerBusy = ref(false)
@@ -162,15 +262,32 @@ const warehouseSources = ref([])
 const remoteTargets = computed(() => targets.value.filter((t) => t.target_kind === 'remote_worker'))
 const selected = computed(() => remoteTargets.value.find((t) => t.target_id === selectedId.value) || null)
 const remoteCli = ref('opencode')
-const remoteCliOptions = ['opencode', 'codex', 'claude', 'deepseek_harness']
+const remoteCliOptions = computed(() => {
+  const discovered = Array.isArray(selected.value?.caps?.cli) ? selected.value.caps.cli.filter(Boolean) : []
+  return discovered.length ? discovered : ['opencode', 'codex', 'claude', 'deepseek_harness']
+})
 const remoteTui = ref(false)
 const remoteSession = ref(null)
 const sessionList = ref([])
 const fileSessionId = ref('')
+const activeFileSession = computed(() => sessionList.value.find((item) => item.terminalId === fileSessionId.value) || null)
+const activeFileCli = computed(() => String(activeFileSession.value?.cli || remoteCli.value || '').trim())
 const remoteTuiKey = ref(0)
+const cliDetails = computed(() => {
+  const rows = selected.value?.caps?.cli_details
+  return Array.isArray(rows) ? rows : []
+})
+const remoteCliIsTerminal = computed(() => {
+  const row = cliDetails.value.find((item) => String(item?.id || '') === remoteCli.value)
+  return row ? row.terminal !== false : true
+})
+const cliLabel = (cli) => {
+  const row = cliDetails.value.find((item) => String(item?.id || '') === cli)
+  return row && row.terminal === false ? `${cli} · 问答` : cli
+}
 const switchCli = () => {
   remoteTuiKey.value += 1
-  remoteTui.value = true
+  remoteTui.value = remoteCliIsTerminal.value
 }
 const onRemoteSession = (session) => {
   remoteSession.value = session || null
@@ -210,10 +327,98 @@ const loadSessionHistory = async () => {
     }
   } catch (error) { /* history is best-effort */ }
 }
-const downloadSessionFile = (item) => {
-  if (!selected.value || !fileSessionId.value || !item?.path) return
-  const url = `/api/agent/children/${encodeURIComponent(childIdOf(selected.value))}/terminal/${encodeURIComponent(fileSessionId.value)}/files/download?path=${encodeURIComponent(item.path)}`
-  window.open(url, '_blank')
+const fmEntries = ref([])
+const fmPath = ref('')
+const fmParent = ref('')
+const fmBusy = ref(false)
+const fmNotice = ref('')
+const fmDragging = ref(false)
+const fmChildId = computed(() => (selected.value ? childIdOf(selected.value) : ''))
+const fmLoad = async (path = '') => {
+  if (!fmChildId.value) return
+  fmBusy.value = true
+  try {
+    const data = await listChildWorkspaceBrowser(fmChildId.value, path)
+    if (!data?.success) throw new Error(data?.error || '读取失败')
+    fmEntries.value = Array.isArray(data.entries) ? data.entries : []
+    fmPath.value = String(data.path || '')
+    fmParent.value = String(data.parent ?? '')
+    fmNotice.value = ''
+  } catch (error) {
+    fmEntries.value = []
+    fmNotice.value = error?.response?.data?.error || error?.message || '读取失败'
+  } finally {
+    fmBusy.value = false
+  }
+}
+const fmEnter = (item) => { if (item?.is_dir) void fmLoad(item.path) }
+const fmUp = () => { void fmLoad(fmParent.value) }
+const fmRefresh = () => { void fmLoad(fmPath.value) }
+const fmDownload = (item) => {
+  if (!fmChildId.value || !item?.path) return
+  window.open(childWorkspaceDownloadUrl(fmChildId.value, item.path), '_blank')
+}
+const fmUpload = async (event) => {
+  const files = Array.from(event?.target?.files || [])
+  if (!files.length || !fmChildId.value) return
+  fmBusy.value = true
+  try {
+    for (const file of files) {
+      const data = await uploadChildWorkspaceBrowser(fmChildId.value, fmPath.value, file)
+      if (!data?.success) throw new Error(data?.error || `上传 ${file.name} 失败`)
+    }
+    fmNotice.value = `已上传 ${files.length} 个文件到 ${fmPath.value || 'workspace'}`
+    message.success(fmNotice.value)
+    await fmLoad(fmPath.value)
+  } catch (error) {
+    fmNotice.value = error?.response?.data?.error || error?.message || '上传失败'
+    message.error(fmNotice.value)
+  } finally {
+    fmBusy.value = false
+    if (event?.target) event.target.value = ''
+  }
+}
+const fmDrop = (event) => {
+  fmDragging.value = false
+  const files = event?.dataTransfer?.files
+  if (files && files.length) void fmUpload({ target: { files, value: '' } })
+}
+const fmConfirmDelete = async (item) => {
+  if (!fmChildId.value || !item?.path) return
+  const verb = item.is_dir ? '目录（含其中全部文件）' : '文件'
+  if (!window.confirm(`删除${verb} ${item.path}？此操作不可恢复。`)) return
+  fmBusy.value = true
+  try {
+    const data = await deleteChildWorkspaceEntry(fmChildId.value, item.path)
+    if (!data?.success) throw new Error(data?.error || '删除失败')
+    fmNotice.value = `已删除 ${item.path}`
+    await fmLoad(fmPath.value)
+  } catch (error) {
+    fmNotice.value = error?.response?.data?.error || error?.message || '删除失败'
+    message.error(fmNotice.value)
+  } finally {
+    fmBusy.value = false
+  }
+}
+
+const pullSessionFile = async (item) => {
+  if (!selected.value || !fileSessionId.value || !activeFileCli.value || !item?.path) return
+  filesBusy.value = true
+  try {
+    const data = await importChildWorkspaceFile(childIdOf(selected.value), {
+      zone: 'temp',
+      path: `cli/${activeFileCli.value}/${item.path}`.replace(/\/+/g, '/')
+    })
+    if (!data?.success) throw new Error(data?.error || '拉取失败')
+    filesNotice.value = `已进入主系统 Worker 收件箱：${data.host_temp_rel || data.saved_path || item.path}`
+    notice.value = filesNotice.value
+    message.success('已拉取到仓库待审核区')
+  } catch (error) {
+    filesNotice.value = error?.response?.data?.error || error?.message || '拉取失败'
+    message.error(filesNotice.value)
+  } finally {
+    filesBusy.value = false
+  }
 }
 const refreshSessionFiles = async () => {
   if (!selected.value || !fileSessionId.value) return
@@ -227,21 +432,36 @@ const refreshSessionFiles = async () => {
     filesBusy.value = false
   }
 }
-const pushToSession = async (event) => {
-  const file = event?.target?.files?.[0]
-  if (!file || !selected.value || !fileSessionId.value) return
+const sendFilesToSession = async (files) => {
+  const rows = Array.from(files || []).filter(Boolean)
+  if (!rows.length || !selected.value || !fileSessionId.value || !activeFileCli.value) return
   filesBusy.value = true
   try {
-    const data = await pushChildTerminalFile(childIdOf(selected.value), fileSessionId.value, file)
-    if (!data?.success) throw new Error(data?.error || '推送失败')
-    filesNotice.value = `已推送 ${data.path}`
+    for (const file of rows) {
+      const form = new FormData()
+      form.append('zone', 'temp')
+      form.append('path', `cli/${activeFileCli.value}/${file.name}`)
+      form.append('file', file)
+      const data = await sendChildWorkspaceFile(childIdOf(selected.value), form)
+      if (!data?.success) throw new Error(data?.error || `发送 ${file.name} 失败`)
+    }
+    filesNotice.value = `已发送 ${rows.length} 个文件到 ${activeFileCli.value} 工作区`
+    message.success(filesNotice.value)
     await refreshSessionFiles()
   } catch (error) {
     filesNotice.value = error?.response?.data?.error || error?.message || '推送失败'
+    message.error(filesNotice.value)
   } finally {
     filesBusy.value = false
-    if (event?.target) event.target.value = ''
   }
+}
+const pushToSession = async (event) => {
+  await sendFilesToSession(event?.target?.files)
+  if (event?.target) event.target.value = ''
+}
+const dropToSession = async (event) => {
+  sessionDragging.value = false
+  await sendFilesToSession(event?.dataTransfer?.files)
 }
 const filteredWarehouseSources = computed(() => {
   const keyword = String(sourceSearch.value || '').trim().toLowerCase()
@@ -306,64 +526,16 @@ const selectTarget = (t) => {
   localConversationId.value = ''
   logs.value = []
   pendingArtifacts.value = []
-  pushLog('system', `已选择：${t.name || t.target_id}（${kindLabel(t.target_kind)}）`)
-  if (t.target_kind === 'remote_worker') {
-    switchCli()
-    loadSessionHistory()
-  }
-  // The file panel is bound to the live TUI session, not to a shared zone.
   remoteSession.value = null
+  sessionList.value = []
+  fileSessionId.value = ''
   fileItems.value = []
   filesNotice.value = ''
-}
-
-const switchZone = (zone) => {
-  fileZone.value = zone
-  refreshFiles()
-}
-
-const refreshFiles = async () => {
-  if (!selected.value || selected.value.target_kind !== 'remote_worker') return
-  filesBusy.value = true
-  try {
-    const data = await listChildWorkspace(childIdOf(selected.value), {
-      zone: fileZone.value,
-      recursive: 1
-    })
-    fileItems.value = Array.isArray(data?.items) ? data.items.filter((item) => !item.is_dir) : []
-    filesNotice.value = data?.success
-      ? `${fileZone.value === 'temp' ? '临时区' : '存储区'} ${fileItems.value.length} 个文件`
-      : data?.error || '读取失败'
-  } catch (error) {
-    fileItems.value = []
-    filesNotice.value = error?.response?.data?.error || error?.message || '读取存储失败'
-  } finally {
-    filesBusy.value = false
-  }
-}
-
-const uploadLocalFile = async (event) => {
-  const input = event?.target
-  const file = input?.files?.[0]
-  if (!file || !selected.value || selected.value.target_kind !== 'remote_worker') return
-  filesBusy.value = true
-  try {
-    const form = new FormData()
-    form.append('zone', fileZone.value)
-    form.append('path', file.name)
-    form.append('file', file)
-    const data = await sendChildWorkspaceFile(childIdOf(selected.value), form)
-    if (data?.success) {
-      message.success(`已传到 Worker ${fileZone.value === 'temp' ? '临时区' : '存储区'}`)
-      await refreshFiles()
-    } else {
-      message.warning(data?.error || '上传失败')
-    }
-  } catch (error) {
-    message.error(error?.response?.data?.error || error?.message || '上传失败')
-  } finally {
-    filesBusy.value = false
-    if (input) input.value = ''
+  pushLog('system', `已选择：${t.name || t.target_id}（${kindLabel(t.target_kind)}）`)
+  if (t.target_kind === 'remote_worker') {
+    if (!remoteCliOptions.value.includes(remoteCli.value)) remoteCli.value = remoteCliOptions.value[0] || 'codex'
+    switchCli()
+    loadSessionHistory()
   }
 }
 
@@ -389,48 +561,25 @@ const closeWarehouseSourcePicker = () => {
 }
 
 const sendWarehouseSource = async (source) => {
-  if (!selected.value || selected.value.target_kind !== 'remote_worker' || !source?.source_id) return
+  if (!selected.value || selected.value.target_kind !== 'remote_worker' || !source?.source_id || !activeFileCli.value) return
   sourcePickerBusy.value = true
   filesBusy.value = true
   try {
     const data = await sendChildWorkspaceFile(childIdOf(selected.value), {
-      zone: fileZone.value,
-      path: source.name,
+      zone: 'temp',
+      path: `cli/${activeFileCli.value}/${source.name}`,
       source_id: source.source_id,
       overwrite: true
     })
     if (!data?.success) throw new Error(data?.error || '发送失败')
-    filesNotice.value = `已从文件仓库发送 ${source.name} 到 Worker ${fileZone.value === 'temp' ? '临时区' : '存储区'}`
-    message.success('已发送到 Worker')
+    filesNotice.value = `已从文件仓库发送 ${source.name} 到 ${activeFileCli.value} 工作区`
+    message.success('已发送到当前 CLI 工作区')
     sourcePickerVisible.value = false
-    await refreshFiles()
+    await refreshSessionFiles()
   } catch (error) {
     message.error(error?.response?.data?.error || error?.message || '发送失败')
   } finally {
     sourcePickerBusy.value = false
-    filesBusy.value = false
-  }
-}
-
-const importWorkspaceFile = async (item) => {
-  if (!selected.value || selected.value.target_kind !== 'remote_worker') return
-  filesBusy.value = true
-  try {
-    const data = await importChildWorkspaceFile(childIdOf(selected.value), {
-      zone: fileZone.value,
-      path: item.path
-    })
-    if (data?.success) {
-      const dest = data.host_temp_rel || data.saved_path
-      filesNotice.value = `已进入主系统 Worker 收件箱：${dest}`
-      pushLog('system', `已从 Worker 拉回 ${item.path} → 收件箱 ${dest}`)
-      message.success('已接收到主系统收件箱')
-    } else {
-      message.warning(data?.error || '下载失败')
-    }
-  } catch (error) {
-    message.error(error?.response?.data?.error || error?.message || '下载失败')
-  } finally {
     filesBusy.value = false
   }
 }
@@ -462,7 +611,7 @@ const importArtifact = async (item) => {
     message.error(error?.response?.data?.error || error?.message || '拉回失败')
   } finally {
     busy.value = false
-    await refreshFiles()
+    if (fileSessionId.value) await refreshSessionFiles()
   }
 }
 
@@ -560,7 +709,7 @@ const send = async () => {
           pushLog('system', `产物：${artifacts.map((a) => a.path || a.name).join(', ')}（可点下方接收到主系统收件箱）`)
         }
         message.success('Worker 执行完成')
-        await refreshFiles()
+        if (fileSessionId.value) await refreshSessionFiles()
       } else {
         pushLog('system', `失败：${result?.final_text || result?.message || result?.raw?.error || 'unknown'}`)
         message.warning('Worker 执行失败')
@@ -814,6 +963,10 @@ onMounted(async () => {
   flex-direction: column;
   gap: 10px;
 }
+.wb-files.dragging {
+  border-color: rgba(var(--command-gold-rgb), .9);
+  box-shadow: inset 0 0 0 2px rgba(var(--command-gold-rgb), .18), 0 0 24px rgba(var(--command-gold-rgb), .12);
+}
 .files-head {
   display: flex;
   justify-content: space-between;
@@ -1020,6 +1173,14 @@ onMounted(async () => {
 }
 
 .fm-upload input { display: none; }
+.fm-drop-hint {
+  padding: 8px;
+  border: 1px dashed rgba(var(--command-gold-rgb), .34);
+  border-radius: 8px;
+  color: var(--command-ink-faint);
+  font-size: 12px;
+  text-align: center;
+}
 
 .fm-list {
   flex: 1;
@@ -1044,8 +1205,66 @@ onMounted(async () => {
 }
 
 .fm-list li:hover { background: rgba(var(--command-blue-rgb), .08); }
+.fm-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .fm-size { color: var(--command-ink-soft); font-size: 12px; }
+.fm-pull {
+  flex: 0 0 auto;
+  border: 1px solid rgba(var(--command-gold-rgb), .35);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, .72);
+  color: var(--command-ink);
+  padding: 2px 7px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.fm-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--command-ink-soft);
+}
+.fm-breadcrumb .fm-up {
+  border: 1px solid rgba(var(--command-gold-rgb), .35);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, .72);
+  color: var(--command-ink);
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.fm-breadcrumb .fm-up:disabled { opacity: .45; cursor: default; }
+.fm-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fm-entry {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: none;
+  background: transparent;
+  color: var(--command-ink);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  padding: 0;
+}
+.fm-icon { flex: 0 0 auto; color: var(--command-gold); }
+.fm-del {
+  flex: 0 0 auto;
+  border: 1px solid rgba(190, 60, 60, .35);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, .72);
+  color: rgb(170, 45, 45);
+  padding: 2px 7px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.fm-upload-inline { position: relative; overflow: hidden; }
+.fm-upload-inline input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.fm-upload-inline.disabled { opacity: .5; pointer-events: none; }
 .fm-hint { margin: 0; font-size: 12px; color: var(--command-ink-faint); }
+.fm-notice { margin: 0; font-size: 12px; color: var(--command-ink-soft); overflow-wrap: anywhere; }
 
 
 .wb-files {

@@ -155,6 +155,27 @@ async def child_panel_files_route(child_id: str):
     return jsonify(result), (200 if result.get("success") else 400)
 
 
+@children_bp.route("/<child_id>/panel/upload", methods=["POST"])
+async def child_panel_upload_route(child_id: str):
+    """Receive one owner-selected Worker file into the warehouse review queue."""
+    denied = _panel_authorized(child_id)
+    if denied is not None:
+        return denied
+    upload = (await request.files).get("file")
+    if upload is None:
+        return jsonify({"success": False, "error": "file is required"}), 400
+    result = await asyncio.to_thread(
+        children_api.receive_worker_panel_upload_stream,
+        child_id,
+        filename=str(upload.filename or "upload.bin"),
+        source=upload.stream,
+    )
+    if result.get("success"):
+        return jsonify(result)
+    status = 413 if str(result.get("error") or "") == "file too large" else 400
+    return jsonify(result), status
+
+
 @children_bp.route("/<child_id>/panel/exchange/copy", methods=["POST"])
 async def child_panel_exchange_copy_route(child_id: str):
     denied = _panel_authorized(child_id)
@@ -177,15 +198,28 @@ async def child_panel_exchange_copy_route(child_id: str):
     return jsonify(result), (200 if result.get("success") else 400)
 
 
-@children_bp.route("/<child_id>/panel/exchange/download", methods=["GET"])
+@children_bp.route("/<child_id>/panel/exchange/download", methods=["POST"])
 async def child_panel_exchange_download_route(child_id: str):
     denied = _panel_authorized(child_id)
     if denied is not None:
         return denied
+    payload = await request.get_json(silent=True) or {}
+    from server.app.security.download_auth import verify_login_password_attempt
+
+    valid, retry_after = verify_login_password_attempt(
+        str(payload.get("password") or ""),
+        f"worker:{child_id}:exchange_download:{request.remote_addr or 'unknown'}",
+    )
+    if retry_after:
+        response = jsonify({"success": False, "error": "尝试次数过多，请稍后再试", "retry_after": retry_after})
+        response.headers["Retry-After"] = str(retry_after)
+        return response, 429
+    if not valid:
+        return jsonify({"success": False, "error": "主系统登录密码错误"}), 401
     try:
         target = children_api.resolve_child_exchange_file(
             child_id,
-            str(request.args.get("path") or ""),
+            str(payload.get("path") or ""),
         )
     except ValueError as exc:
         return jsonify({"success": False, "error": str(exc)}), 404
@@ -302,6 +336,55 @@ async def list_child_terminal_files_route(child_id: str, terminal_id: str):
     result = children_api.list_child_terminal_files(child_id, terminal_id)
     status = 200 if result.get("success") else int(result.get("status_code") or 400)
     return jsonify(result), status
+
+
+@children_bp.route("/<child_id>/workspace/browse", methods=["GET"])
+async def list_child_workspace_files_route(child_id: str):
+    path = str(request.args.get("path") or "")
+    result = await asyncio.to_thread(children_api.list_child_workspace_files, child_id, path)
+    return jsonify(result), (200 if result.get("success") else int(result.get("status_code") or 400))
+
+
+@children_bp.route("/<child_id>/workspace/browse/download", methods=["GET"])
+async def download_child_workspace_file_route(child_id: str):
+    from quart import Response
+
+    path = str(request.args.get("path") or "")
+    result = await asyncio.to_thread(children_api.download_child_workspace_file, child_id, path)
+    if not result.get("success"):
+        return jsonify(result), 404
+    response = Response(result["content"], mimetype="application/octet-stream")
+    response.headers["Content-Disposition"] = f'attachment; filename="{result["filename"]}"'
+    return response
+
+
+@children_bp.route("/<child_id>/workspace/browse", methods=["POST"])
+async def upload_child_workspace_file_route(child_id: str):
+    files = await request.files
+    upload = files.get("file")
+    if upload is None:
+        return jsonify({"success": False, "error": "file is required"}), 400
+    form = await request.form
+    payload = upload.read()
+    if hasattr(payload, "__await__"):
+        payload = await payload
+    result = await asyncio.to_thread(
+        children_api.upload_child_workspace_file,
+        child_id,
+        str(form.get("path") or ""),
+        str(upload.filename or "upload.bin"),
+        payload,
+    )
+    return jsonify(result), (200 if result.get("success") else int(result.get("status_code") or 400))
+
+
+@children_bp.route("/<child_id>/workspace/browse/delete", methods=["POST"])
+async def delete_child_workspace_entry_route(child_id: str):
+    body = await request.get_json(silent=True) or {}
+    result = await asyncio.to_thread(
+        children_api.delete_child_workspace_entry, child_id, str((body or {}).get("path") or "")
+    )
+    return jsonify(result), (200 if result.get("success") else int(result.get("status_code") or 400))
 
 
 @children_bp.route("/<child_id>/terminal/history", methods=["GET"])

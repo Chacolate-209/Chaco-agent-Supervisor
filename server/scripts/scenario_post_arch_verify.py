@@ -656,7 +656,13 @@ def install_mocks(processor: Any, state: RunState) -> None:
             bool(str(spec.get("identity") or spec.get("working_style") or "").strip()),
             bool(str(spec.get("cli_provider") or "").strip()),
         )
-        if operation == "create" and all(required):
+        if operation == "begin":
+            message = "ROLE_SKILL_LOADED：已完整加载并置顶角色设计 Skill。"
+            result = {"operation": "begin"}
+        elif operation == "author":
+            message = "ROLE_AUTHORED：CLI 已交付完整档案。"
+            result = {"operation": "author"}
+        elif operation == "create":
             message = "ROLE_CREATED：Mock Workbench 角色已创建。"
             result = {"operation": "create", "created": True, "profile": {"name": spec.get("name") or "Mock 角色"}}
         elif all(required):

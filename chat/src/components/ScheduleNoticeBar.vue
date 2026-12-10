@@ -190,7 +190,9 @@ const openNotice = (notice) => {
   padding: 0;
   border: 0;
   background: transparent;
-  color: inherit;
+  /* The card keeps its dark metal surface in both themes; inheriting the
+     page text colour made the reminder body unreadable. */
+  color: #edf6fb;
   font: inherit;
   font-size: 13px;
   line-height: 1.5;

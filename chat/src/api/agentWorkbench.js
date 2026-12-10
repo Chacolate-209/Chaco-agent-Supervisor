@@ -27,8 +27,6 @@ export const getWorkbenchCliThread = (agentId, params = {}) =>
 
 export const listAgentWorkbenchAvatars = () => api.get('/agent-workbench/avatars')
 
-export const createAgentWorkbenchProfile = (payload) => api.post('/agent-workbench/profiles', payload)
-
 export const updateAgentWorkbenchProfile = (agentId, payload) =>
   api.put(`/agent-workbench/profiles/${encodeURIComponent(agentId)}`, payload)
 

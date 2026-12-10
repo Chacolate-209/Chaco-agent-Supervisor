@@ -1,26 +1,22 @@
-"""Guided Workbench role creation for the supervisor.
-
-The supervisor uses this module in two phases:
-
-1. ``refine`` stores the facts already learned from the conversation and
-   returns every still-blocking question in one response.
-2. ``create`` validates the accumulated draft and creates a Workbench profile.
-
-Drafts are keyed by conversation/session so a multi-turn interview does not
-depend on the LLM keeping every earlier answer inside its short history window.
-"""
+"""Supervisor role-design drafts and import of CLI-authored role documents."""
 
 from __future__ import annotations
 
 import json
 import re
 import threading
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from server.app.core_tool.core.global_params import DATA_PATH
 
+ROLE_DESIGN_SKILL_PATH = Path(__file__).resolve().parents[2] / "prompt" / "skills" / "workbench-role-design" / "SKILL.md"
+ROLE_DESIGN_SOURCE = "skill.workbench-role-design"
+ROLE_DESIGN_PACKAGE_ORIGIN = "workbench_role_design"
+ROLE_DOCUMENTS = ("persona.md", "rules.md")
+MAX_ROLE_DOCUMENT_BYTES = 16 * 1024
 
 _LIST_FIELDS = (
     "responsibilities",
@@ -110,6 +106,8 @@ def normalize_role_spec(value: Any) -> Dict[str, Any]:
         default_cli = legacy_allowed[0] if legacy_allowed else ""
     if default_cli:
         spec["cli_provider"] = default_cli
+    else:
+        spec.pop("cli_provider", None)
     return spec
 
 
@@ -184,12 +182,13 @@ class RoleDraftStore:
         return text or "default"
 
     def get(self, key: Any) -> Dict[str, Any]:
+        return normalize_role_spec(self.get_record(key).get("spec"))
+
+    def get_record(self, key: Any) -> Dict[str, Any]:
         draft_key = self.normalize_key(key)
         with self._lock:
             item = self._read().get(draft_key)
-        if not isinstance(item, dict):
-            return {}
-        return normalize_role_spec(item.get("spec"))
+        return item if isinstance(item, dict) else {}
 
     def update(self, key: Any, spec: Any) -> Dict[str, Any]:
         draft_key = self.normalize_key(key)
@@ -198,9 +197,27 @@ class RoleDraftStore:
             current = all_drafts.get(draft_key)
             current_spec = current.get("spec") if isinstance(current, dict) else {}
             merged = merge_role_spec(current_spec, spec)
-            all_drafts[draft_key] = {"spec": merged, "updated_at": _utc_now()}
+            record = dict(current) if isinstance(current, dict) else {}
+            if merged != normalize_role_spec(current_spec):
+                record.pop("package_id", None)
+                job = record.get("author_job")
+                if isinstance(job, dict):
+                    record["author_job"] = {**job, "ready": False}
+            all_drafts[draft_key] = {**record, "spec": merged, "updated_at": _utc_now()}
             self._write(all_drafts)
         return merged
+
+    def save_author_job(self, key: Any, expected: Dict[str, Any], job: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        draft_key = self.normalize_key(key)
+        with self._lock:
+            all_drafts = self._read()
+            if all_drafts.get(draft_key) != expected:
+                return None
+            record = {**expected, "author_job": dict(job)}
+            record.pop("package_id", None)
+            all_drafts[draft_key] = record
+            self._write(all_drafts)
+        return record
 
     def clear(self, key: Any) -> None:
         draft_key = self.normalize_key(key)
@@ -231,88 +248,9 @@ def _derive_name(spec: Dict[str, Any], existing_names: List[str]) -> str:
     return f"{base}-{index}"
 
 
-def _bullets(items: Any, fallback: str = "") -> str:
-    values = _text_list(items)
-    if not values and fallback:
-        values = [fallback]
-    return "\n".join(f"- {item}" for item in values)
-
-
-def _build_persona(spec: Dict[str, Any]) -> str:
-    identity = str(spec.get("identity") or "面向用户的专业工作角色").strip()
-    working_style = str(spec.get("working_style") or "先确认目标与材料，再给出可执行结果并自行校验").strip()
-    communication = str(spec.get("communication_style") or "表达直接、自然，先讲结论，再说明必要依据").strip()
-    return "\n".join(
-        (
-            f"身份：{identity}",
-            f"工作表现：{working_style}",
-            f"沟通方式：{communication}",
-        )
-    )
-
-
-def _build_duties(spec: Dict[str, Any]) -> str:
-    lines = [f"核心目标：{str(spec.get('core_goal') or '').strip()}", "", "固定职责："]
-    lines.extend(f"- {item}" for item in spec.get("responsibilities", []))
-    if spec.get("deliverables"):
-        lines.extend(["", "常见交付：", *(f"- {item}" for item in spec.get("deliverables", []))])
-    return "\n".join(lines).strip()
-
-
-def _build_rules(spec: Dict[str, Any]) -> str:
-    workflow = _bullets(
-        spec.get("workflow"),
-        "先确认目标、材料和验收口径；不影响结果的细节采用合理默认值并说明假设",
-    )
-    criteria = _bullets(spec.get("success_criteria"), "交付结果完整、可核验、可继续使用")
-    boundaries = _bullets(spec.get("boundaries"), "不越过当前任务明确授权的范围")
-    task_examples = _bullets(spec.get("task_examples"))
-    dialogue_examples = _bullets(spec.get("dialogue_examples"))
-    sections = [
-        "# 工作规则",
-        "",
-        "## 执行流程",
-        workflow,
-        "",
-        "## 交付检查",
-        criteria,
-        "",
-        "## 边界",
-        boundaries,
-    ]
-    if task_examples:
-        sections.extend(["", "## 典型任务", task_examples])
-    if dialogue_examples:
-        sections.extend(["", "## 协作样例", dialogue_examples])
-    sections.extend(
-        [
-            "",
-            "## 避免失真",
-            "- 用具体行动体现角色，不堆叠“专业、严谨、友好”等空泛形容词。",
-            "- 不替用户编造业务事实；低风险空缺可作温和假设，高影响缺口一次问齐。",
-            "- 不复述整份角色设定，直接按它工作。",
-        ]
-    )
-    return "\n".join(part for part in sections if part is not None).strip()
-
-
-def _build_system_prompt(name: str, spec: Dict[str, Any]) -> str:
-    identity = str(spec.get("identity") or "专业工作角色").strip()
-    working_style = str(spec.get("working_style") or "先理解目标，再执行并校验").strip()
-    style = str(spec.get("communication_style") or "先讲结论，再补必要说明").strip()
-    return (
-        f"你是 Workbench 固定角色「{name}」。\n\n"
-        f"身份定位：{identity}\n"
-        f"核心目标：{spec.get('core_goal', '')}\n"
-        f"行为准则：{working_style}\n"
-        f"表达方式：{style}\n\n"
-        "用具体行动体现角色，不复述或表演设定。开始工作前读取 .chaco/persona.md、"
-        ".chaco/rules.md 及 files/ 中与本轮有关的材料；遇到会改变目标、交付物、"
-        "权限或验收的信息缺口时一次问齐，其余细节采用合理默认并说明。"
-    )
-
-
-def build_profile_payload(spec: Any, existing_names: Optional[List[str]] = None) -> Dict[str, Any]:
+def build_profile_payload(
+    spec: Any, documents: Dict[str, str], existing_names: Optional[List[str]] = None
+) -> Dict[str, Any]:
     value = normalize_role_spec(spec)
     missing = missing_role_fields(value)
     if missing:
@@ -322,10 +260,8 @@ def build_profile_payload(spec: Any, existing_names: Optional[List[str]] = None)
     return {
         "name": name,
         "core_goal": str(value.get("core_goal") or "").strip(),
-        "persona": _build_persona(value),
-        "duties": _build_duties(value),
-        "rules": _build_rules(value),
-        "system_prompt": _build_system_prompt(name, value),
+        "persona": documents["persona.md"],
+        "rules": documents["rules.md"],
         "cli_provider": default_cli,
         "allowed_cli_providers": [default_cli],
         "workspace_skills": value.get("workspace_skills", []),
@@ -333,7 +269,7 @@ def build_profile_payload(spec: Any, existing_names: Optional[List[str]] = None)
         # Responsibilities belong to the role contract, not legacy task modules.
         "task_goals": [],
         "role_spec": value,
-        "role_design_version": 2,
+        "role_design_version": 3,
         "is_fixed_agent": True,
         "personality_trait": "active",
     }
@@ -365,9 +301,12 @@ def render_role_preview(spec: Any) -> str:
 
 
 def render_draft_context(key: Any, store: Optional[RoleDraftStore] = None) -> str:
-    draft = (store or role_draft_store).get(key)
-    if not draft:
+    record = (store or role_draft_store).get_record(key)
+    if not record:
         return ""
+    draft = normalize_role_spec(record.get("spec"))
+    if not draft:
+        return "角色设计 Skill 已加载，等待用户提供角色需求。"
     missing = missing_role_fields(draft)
     lines = ["Active Workbench role draft:"]
     for field in _TEXT_FIELDS:
@@ -377,8 +316,214 @@ def render_draft_context(key: Any, store: Optional[RoleDraftStore] = None) -> st
         if draft.get(field):
             lines.append(f"- {field}: {'；'.join(draft[field])}")
     lines.append(f"- missing: {', '.join(missing) if missing else 'none'}")
+    if record.get("package_id"):
+        lines.append(f"- 档案任务包：{record['package_id']}。CLI 起草完成后可调用 role_builder.create。")
+    job = record.get("author_job")
+    if isinstance(job, dict) and job.get("ready"):
+        lines.append("- 专用 CLI 已交付档案，可调用 role_builder.create 注册。")
     lines.append("Continue this role interview; do not start an unrelated new role unless the user explicitly asks.")
     return "\n".join(lines)
+
+
+def _author_workspace(store: RoleDraftStore, job_id: str) -> Path:
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
+        raise ValueError("角色草稿目录标识无效。")
+    root = store.path.parent / "author-workspaces"
+    folder = root / job_id
+    if folder.resolve() != folder:
+        raise ValueError("角色草稿目录的位置不符合系统配置。")
+    return folder
+
+
+def _author_output(store: RoleDraftStore, job: Dict[str, Any]) -> Path:
+    attempt = str(job.get("attempt") or "")
+    if not re.fullmatch(r"[0-9a-f]{32}", attempt):
+        raise ValueError("角色档案批次无效。")
+    folder = _author_workspace(store, str(job.get("id") or "")) / attempt
+    if folder.resolve() != folder:
+        raise ValueError("角色档案目录的位置不符合系统配置。")
+    return folder
+
+
+def _read_documents(folder: Path) -> Dict[str, str]:
+    documents: Dict[str, str] = {}
+    for name in ROLE_DOCUMENTS:
+        path = folder / name
+        if path.resolve() != path or not path.is_file():
+            raise ValueError(f"CLI 没有在指定目录交付 {name}。")
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_ROLE_DOCUMENT_BYTES + 1)
+        if len(raw) > MAX_ROLE_DOCUMENT_BYTES:
+            raise ValueError(f"{name} 超过 16 KiB，请缩短档案。")
+        text = raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n").strip()
+        if not text or "\x00" in text:
+            raise ValueError(f"{name} 没有有效的 Markdown 正文。")
+        documents[name] = text
+    return documents
+
+
+def _read_legacy_role_documents(workspace: str, conversation_id: str, package_id: str) -> Dict[str, str]:
+    from server.app.core_tool.delegate_agent.task_packages import stable_task_package_store
+
+    if not workspace or not re.fullmatch(r"[A-Za-z0-9_-]+", package_id):
+        raise ValueError("没有可导入的角色档案。请先让 CLI 起草。")
+    package = stable_task_package_store.load_package(workspace, package_id)
+    if (
+        package.get("conversation_id") != conversation_id
+        or package.get("origin") != ROLE_DESIGN_PACKAGE_ORIGIN
+        or package.get("lifecycle_status") != "active"
+    ):
+        raise ValueError("角色档案任务包不存在或不属于当前对话。")
+    last_turn = package.get("last_turn_result") or {}
+    turn_id = str(last_turn.get("turn_id") or "")
+    if (
+        package.get("runtime_status") != "idle"
+        or last_turn.get("status") != "completed"
+        or not re.fullmatch(r"[A-Za-z0-9_-]+", turn_id)
+    ):
+        raise ValueError("CLI 尚未成功完成本次起草。")
+    root = Path(workspace).resolve()
+    return _read_documents(root / "_tasks" / package_id / "turns" / turn_id)
+
+
+def author_role(draft_key: str, *, store: Optional[RoleDraftStore] = None) -> Dict[str, Any]:
+    from server.app.core_tool.delegate_agent.config import DEFAULT_CONFIG, DelegateAgentConfigStore
+    from server.app.core_tool.delegate_agent.consultation import _invalid_session_reason
+    from server.app.core_tool.delegate_agent.external import run_local_external
+    from server.app.core_tool.delegate_agent.local_provider_session import resolve_provider_session_strategy
+    from server.app.core_tool.delegate_agent.native_session import provider_session_creation_guard
+    from server.app.core_tool.delegate_agent.token_usage import token_usage_manager
+
+    draft_store = store or role_draft_store
+    record = draft_store.get_record(draft_key)
+    spec = normalize_role_spec(record.get("spec"))
+    if missing_role_fields(spec):
+        return run("refine", {}, draft_key=draft_key, store=draft_store)
+
+    job = record.get("author_job")
+    job = dict(job) if isinstance(job, dict) else {}
+    job_id = str(job.get("id") or uuid.uuid4().hex)
+    folder = _author_workspace(draft_store, job_id)
+    if job.get("ready"):
+        try:
+            _read_documents(_author_output(draft_store, job))
+        except (OSError, ValueError):
+            pass
+        else:
+            return {"success": True, "message": "ROLE_AUTHORED：已完成起草，请调用 role_builder.create。"}
+
+    config = DelegateAgentConfigStore().load()
+    provider = str(config["policy"]["roleAuthorProvider"])
+    configured = config["providers"].get(provider)
+    if not isinstance(configured, dict) or configured.get("enabled") is False:
+        return {"success": False, "message": f"角色档案起草 CLI「{provider}」已停用，请在本机外部智能体配置中调整。"}
+
+    folder.mkdir(parents=True, exist_ok=True)
+    cwd = str(folder)
+    provider_config = {**configured}
+    if provider == "codex":
+        # Run in a regular folder with Codex's workspace-write sandbox.
+        provider_config["commandTemplate"] = (
+            "{ROLE_AUTHOR_BIN} -a never exec --skip-git-repo-check --json "
+            "--sandbox workspace-write {PROMPT_STDIN}"
+        )
+        provider_config["resumeCommandTemplate"] = (
+            "{ROLE_AUTHOR_BIN} -a never exec --skip-git-repo-check --json resume {SESSION_ID} -"
+            " {PROMPT_STDIN}"
+        )
+    else:
+        defaults = DEFAULT_CONFIG["providers"][provider]
+        provider_config["commandTemplate"] = defaults["commandTemplate"]
+        provider_config["resumeCommandTemplate"] = defaults["resumeCommandTemplate"]
+        if configured.get("binaryPath"):
+            for key in ("commandTemplate", "resumeCommandTemplate"):
+                provider_config[key] = "{ROLE_AUTHOR_BIN} " + provider_config[key].split(maxsplit=1)[1]
+    if provider == "claude":
+        provider_config["unattendedAllowedTools"] = ["Read", "Glob", "Grep", "Edit", "Write"]
+    env = provider_config.get("env")
+    try:
+        timeout = int(provider_config.get("timeoutSec") or 300)
+    except (TypeError, ValueError):
+        timeout = 300
+    provider_config.update(
+        workdir=cwd,
+        timeoutSec=max(30, min(timeout, 300)),
+        unattendedMode="safe",
+        consultationMode=False,
+        permissionMode="workspace-write",
+        approvalPolicy="never",
+        env={**(env if isinstance(env, dict) else {}), "PWD": cwd, "INIT_CWD": cwd},
+        templateVars={
+            "WORKSPACE_DIR": cwd,
+            "THREAD_DIR": cwd,
+            "TASK_DIR": cwd,
+            "ROLE_AUTHOR_BIN": str(configured.get("binaryPath") or "codex"),
+        },
+    )
+    native_id = ""
+    if job.get("provider") == provider and resolve_provider_session_strategy(provider, provider_config) == "native_resume":
+        native_id = str(job.get("session_id") or "")
+
+    job = {"id": job_id, "attempt": uuid.uuid4().hex, "provider": provider, "session_id": native_id, "ready": False}
+    saved_record = draft_store.save_author_job(draft_key, record, job)
+    if saved_record is None:
+        return {"success": False, "message": "角色草稿已变更，请按最新简报重新起草。"}
+
+    output = _author_output(draft_store, job)
+    output.mkdir()
+    prompt = (
+        f"你负责撰写一份 Workbench 角色档案。请在当前工作目录的 {output.name}/ 子目录中"
+        "创建 persona.md 和 rules.md。每次都要交付两份完整文件。"
+        "请按下方最新简报核对并交付两份完整 UTF-8 Markdown 文件，每份不超过 16 KiB。"
+        "仅处理角色档案。遇到真实权限或资料阻塞时，在结果里说明。\n\n"
+        + ROLE_DESIGN_SKILL_PATH.read_text(encoding="utf-8")
+        + "\n\n## 当前已确认简报\n\n"
+        + json.dumps(spec, ensure_ascii=False, indent=2)
+    )
+    try:
+        with provider_session_creation_guard(provider, native_session_id=native_id):
+            _, result = run_local_external(
+                target=provider,
+                prompt=prompt,
+                providers={provider: provider_config},
+                session_state={
+                    "workspace_dir": cwd, "thread_dir": cwd, "provider_workdir": cwd,
+                    "conversation_id": f"role-author-{job_id}", "native_session_id": native_id,
+                },
+            )
+    except (OSError, ValueError) as exc:
+        result = {"success": False, "message": str(exc)}
+    token_usage_manager.record_result(
+        result=result, run_id=f"role-author-{uuid.uuid4().hex}",
+        source="intact", provider=provider, conversation_id=draft_key,
+        model=str(provider_config.get("model") or ""),
+    )
+    payload = result.get("result")
+    if native_id and not result.get("success") and _invalid_session_reason(result):
+        job["session_id"] = ""
+    elif isinstance(payload, dict):
+        job["session_id"] = str(payload.get("session_id") or payload.get("native_session_id") or native_id)
+
+    error = ""
+    if result.get("success"):
+        try:
+            _read_documents(_author_output(draft_store, job))
+            job["ready"] = True
+        except (OSError, ValueError) as exc:
+            error = str(exc)
+    elif isinstance(payload, dict) and payload.get("returncode") == -1:
+        error = f"CLI 未能在 {provider_config['timeoutSec']} 秒内完成，或进程启动失败。"
+        reported = str(result.get("message") or "").strip()
+        if reported:
+            error += f" 最后回执：{reported[:250]}"
+    else:
+        error = str(result.get("message") or "CLI 未返回成功结果。")[:400]
+    if draft_store.save_author_job(draft_key, saved_record, job) is None:
+        return {"success": False, "message": "起草期间角色草稿已变更，请按最新简报重新起草。"}
+    return {
+        "success": job["ready"],
+        "message": f"角色档案起草失败：{error}" if error else "ROLE_AUTHORED：专用 CLI 已交付档案，请调用 role_builder.create 注册。",
+    }
 
 
 def run(
@@ -386,6 +531,8 @@ def run(
     role_spec: Any,
     *,
     draft_key: Any,
+    workspace: str = "",
+    conversation_id: str = "",
     service: Any = None,
     store: Optional[RoleDraftStore] = None,
 ) -> Dict[str, Any]:
@@ -405,7 +552,7 @@ def run(
         draft_store.clear(draft_key)
         action = "refine"
 
-    merged = draft_store.update(draft_key, role_spec)
+    merged = draft_store.get(draft_key) if action == "create" else draft_store.update(draft_key, role_spec)
     missing = missing_role_fields(merged)
     questions = build_guidance_questions(missing)
 
@@ -416,8 +563,8 @@ def run(
             )
         else:
             message = (
-                "ROLE_READY_TO_CONFIRM：必要信息已齐全。请把下面的短草稿复述给用户确认；"
-                "用户明确确认后再调用 role_builder.create。\n" + render_role_preview(merged)
+                "ROLE_READY_TO_CONFIRM：角色简报已齐。对齐方向后用 role_builder.author 交给一个 CLI 写档案。\n"
+                + render_role_preview(merged)
             )
         return {
             "success": True,
@@ -447,6 +594,24 @@ def run(
             },
         }
 
+    record = draft_store.get_record(draft_key)
+    package_id = str(record.get("package_id") or "")
+    try:
+        job = record.get("author_job")
+        if isinstance(job, dict):
+            if not job.get("ready"):
+                raise ValueError("请先让专用 CLI 为当前简报写好档案。")
+            package_id = str(job.get("id") or "")
+            documents = _read_documents(_author_output(draft_store, job))
+        else:
+            documents = _read_legacy_role_documents(workspace, conversation_id, package_id)
+    except (OSError, ValueError) as exc:
+        return {
+            "success": False,
+            "message": f"ROLE_CREATE_FAILED：{exc}",
+            "result": {"operation": "create", "created": False, "package_id": package_id},
+        }
+
     if service is None:
         from server.app.core_tool.agent_workbench.service import agent_workbench_service
 
@@ -457,7 +622,8 @@ def run(
         for item in existing_profiles
         if isinstance(item, dict) and str(item.get("name") or "").strip()
     ]
-    payload = build_profile_payload(merged, existing_names)
+    payload = build_profile_payload(merged, documents, existing_names)
+    payload["role_design_package_id"] = package_id
     try:
         profile = service.create_profile(payload)
     except Exception as exc:
@@ -478,7 +644,7 @@ def run(
             "operation": "create",
             "created": True,
             "profile": profile,
-            "workbench_route": "/workbench",
+            "workbench_route": "/multi-agent",
         },
     }
 

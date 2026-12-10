@@ -1,6 +1,6 @@
 {
   "name": "chat-vue",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "main": "electron.js",
   "homepage": "./",
@@ -110,7 +110,7 @@
     ],
     "win": {
       "target": "nsis",
-      "icon": "src/assets/favicon.png",
+      "icon": "build/icon.ico",
       "requestedExecutionLevel": "asInvoker",
       "signAndEditExecutable": false,
       "verifyUpdateCodeSignature": false
@@ -129,8 +129,12 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
-    }
+      "createStartMenuShortcut": true,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico"
+    },
+    "afterPack": "./scripts/after-pack.js"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",

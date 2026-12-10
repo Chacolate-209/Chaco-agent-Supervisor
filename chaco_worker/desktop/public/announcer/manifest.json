@@ -36,10 +36,6 @@
       "/announcer/pairing-success-01.mp3",
       "/announcer/pairing-success-02.mp3"
     ],
-    "floatmd.open": [
-      "/announcer/floatmd-open-01.mp3",
-      "/announcer/floatmd-open-02.mp3"
-    ],
     "capture.start": [
       "/announcer/capture-start-01.mp3",
       "/announcer/capture-start-02.mp3"

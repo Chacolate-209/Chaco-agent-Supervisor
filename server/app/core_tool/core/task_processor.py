@@ -289,6 +289,40 @@ class TaskProcessor(RouteGuardrailMixin):
     def _get_context_block_ids(self) -> List[int]:
         return list(self._context_block_ids)
 
+    def _pin_role_design_skill(self) -> int:
+        from server.app.core_tool.core.role_builder_tool import ROLE_DESIGN_SKILL_PATH, ROLE_DESIGN_SOURCE
+
+        block_id = next(
+            (
+                block.id for block in self.data_manager.get_all_blocks()
+                if block.source == ROLE_DESIGN_SOURCE and block.parent_id is None
+            ),
+            0,
+        )
+        if not block_id:
+            block_id = self.data_manager.add_data(
+                ROLE_DESIGN_SKILL_PATH.read_text(encoding="utf-8"),
+                data_type="skill",
+                source=ROLE_DESIGN_SOURCE,
+                metadata={"skip_llm_summary": True, "summary_override": "Workbench 角色设计 Skill"},
+            )
+        self._set_context_block_ids([block_id], append=True)
+        checked = getattr(self, "_checked_context_block_ids", [])
+        self._checked_context_block_ids = [block_id, *(bid for bid in checked if bid != block_id)]
+        self._touch_context_blocks([block_id], pin=True)
+        return block_id
+
+    def _role_design_key(self) -> str:
+        return str(self.current_conversation_id or self.current_session_id or "default")
+
+    def _unpin_role_design_skill(self) -> None:
+        from server.app.core_tool.core.role_builder_tool import ROLE_DESIGN_SOURCE
+
+        skill_ids = {block.id for block in self.data_manager.get_all_blocks() if block.source == ROLE_DESIGN_SOURCE}
+        self._set_context_block_ids([bid for bid in self._get_context_block_ids() if bid not in skill_ids])
+        self._checked_context_block_ids = [bid for bid in self._checked_context_block_ids if bid not in skill_ids]
+        self._turn_pinned_block_ids.difference_update(skill_ids)
+
     def _restore_conversation_blocks(self) -> int:
         # Background runs may read a source conversation's block snapshot
         # while executing in their own hidden conversation; the read side is
@@ -759,13 +793,18 @@ class TaskProcessor(RouteGuardrailMixin):
         }:
             return current_ids
         if tool_name == "delegate_agent":
+            from server.app.core_tool.core.role_builder_tool import ROLE_DESIGN_SOURCE
+
             supplement_limit = 4 if not current_ids else 2
             supplemental_ids = self._select_relevant_block_ids(
                 query_text,
                 exclude_ids=current_ids,
                 limit=supplement_limit,
             )
-            return self._merge_block_ids(current_ids, supplemental_ids, limit=10)
+            return [
+                bid for bid in self._merge_block_ids(current_ids, supplemental_ids, limit=10)
+                if self.data_manager.get_block(bid).source != ROLE_DESIGN_SOURCE
+            ]
         return current_ids
 
     @staticmethod
@@ -926,7 +965,7 @@ class TaskProcessor(RouteGuardrailMixin):
                 role_spec = {}
             operation = str(
                 task_plan.get("operation")
-                or "refine"
+                or "begin"
             ).strip().lower()
             return {
                 "operation": operation,
@@ -2175,6 +2214,8 @@ class TaskProcessor(RouteGuardrailMixin):
             "schedule": "日程",
             "wake": "计划唤醒",
             "refine": "补全设定",
+            "begin": "加载角色设计 Skill",
+            "author": "撰写角色档案",
             "create": "创建角色",
             "cancel": "取消创建",
             "restart": "新建角色草稿",
@@ -2387,6 +2428,8 @@ class TaskProcessor(RouteGuardrailMixin):
         b_tokens: int | None = None,
     ) -> tuple[str, str]:
         """Apply A/B hysteresis and fold least-recently-touched Blocks first."""
+        from server.app.core_tool.core.role_builder_tool import ROLE_DESIGN_SOURCE
+
         ids = self._get_context_block_ids()
         position = {block_id: index for index, block_id in enumerate(ids)}
         checked = []
@@ -2409,13 +2452,20 @@ class TaskProcessor(RouteGuardrailMixin):
 
         def _build():
             self._checked_context_block_ids = list(checked)
-            summary = self._render_context_block_summaries(ids) or "（无）"
+            skill_ids = [
+                bid for bid in checked
+                if bid in self._turn_pinned_block_ids and self.data_manager.get_block(bid).source == ROLE_DESIGN_SOURCE
+            ]
+            skill = self.data_manager.render_blocks(skill_ids, max_chars=max(0, budget - 128))
+            summary = self._render_context_block_summaries(
+                ids, max_chars=min(14000, max(0, budget - len(skill) - 2))
+            ) or "（无）"
+            other_ids = [bid for bid in checked if bid not in skill_ids]
             full = (
-                self.data_manager.render_blocks(checked, include_data=True, max_chars=max(0, budget))
-                if checked
-                else "None"
+                self.data_manager.render_blocks(other_ids, max_chars=max(0, budget - len(skill) - 2))
+                if other_ids else ""
             )
-            return summary, full
+            return summary, "\n\n".join(part for part in (skill, full) if part) or "None"
 
         summary, full = _build()
         estimated_tokens = TaskContextBudgetHelper.estimate_text_tokens(summary + "\n" + full)
@@ -2446,6 +2496,13 @@ class TaskProcessor(RouteGuardrailMixin):
         rules are stated once in the static prompt instead of being re-issued as
         per-step English patches.
         """
+        from server.app.core_tool.core.role_builder_tool import role_draft_store
+
+        if (
+            getattr(self, "_persist_blocks_allowed", True)
+            and role_draft_store.get_record(self._role_design_key())
+        ):
+            self._pin_role_design_skill()
         self._refresh_memory_block_corrections()
         think_history = render_executed_steps(self.think_pool)
         loop_hint = render_loop_hint(self.think_pool)
@@ -2511,7 +2568,7 @@ class TaskProcessor(RouteGuardrailMixin):
             from server.app.core_tool.core.role_builder_tool import render_draft_context
 
             role_draft_context = render_draft_context(
-                self.current_conversation_id or self.current_session_id or "default"
+                self._role_design_key()
             )
         except Exception:
             role_draft_context = ""
@@ -3344,27 +3401,57 @@ class TaskProcessor(RouteGuardrailMixin):
 
     def _role_builder(self, task_plan: Dict[str, Any], user_input: str) -> Dict[str, Any]:
         """Guide a multi-turn role interview and create a Workbench profile."""
-        from server.app.core_tool.core.role_builder_tool import run as run_role_builder
+        from server.app.core_tool.core.role_builder_tool import author_role, role_draft_store, run as run_role_builder
+        from server.app.core_tool.delegate_agent.agent_threads import conversation_agent_store
 
+        if not getattr(self, "_persist_blocks_allowed", True):
+            return self._build_agent_response(
+                success=False, message="请在主管对话中发起角色设计。", source="role_builder"
+            )
         params = dict(task_plan.get("params", {}) or {})
         operation = str(
             params.get("operation")
             or task_plan.get("operation")
-            or "refine"
+            or "begin"
         ).strip().lower()
         role_spec = params.get("role_spec")
         if not isinstance(role_spec, dict):
             role_spec = task_plan.get("role_spec")
         if not isinstance(role_spec, dict):
             role_spec = {}
-        draft_key = self.current_conversation_id or self.current_session_id or "default"
-        result = run_role_builder(
-            operation,
-            role_spec,
-            draft_key=draft_key,
-        )
+        draft_key = self._role_design_key()
+        active = bool(role_draft_store.get_record(draft_key))
+        if operation in {"begin", "restart"} or (operation != "cancel" and not active):
+            if operation == "restart":
+                role_draft_store.clear(draft_key)
+            block_id = self._pin_role_design_skill()
+            role_draft_store.update(draft_key, {})
+            return self._build_agent_response(
+                success=True,
+                message=f"ROLE_SKILL_LOADED：已完整加载并置顶角色设计 Skill，资料块 [{block_id}]。",
+                source="role_builder",
+                result={"operation": "begin", "skill_block_id": block_id},
+            )
+        if operation not in {"refine", "author", "create", "cancel"}:
+            return self._build_agent_response(success=False, message="不支持的角色创建操作。", source="role_builder")
+        conversation_id = str(self.current_conversation_id or "")
+        if operation == "author":
+            result = author_role(draft_key)
+        else:
+            legacy_workspace = ""
+            if operation == "create" and role_draft_store.get_record(draft_key).get("package_id"):
+                legacy_workspace = conversation_agent_store.get_conversation_workspace(conversation_id)
+            result = run_role_builder(
+                operation,
+                role_spec,
+                draft_key=draft_key,
+                workspace=legacy_workspace,
+                conversation_id=conversation_id,
+            )
         success_flag = bool(result.get("success", False)) if isinstance(result, dict) else False
         message = str(result.get("message") or "") if isinstance(result, dict) else ""
+        if operation == "cancel" or (success_flag and result.get("result", {}).get("created")):
+            self._unpin_role_design_skill()
         return self._build_agent_response(
             success=success_flag,
             message=message or ("角色设置已处理。" if success_flag else "角色设置失败。"),

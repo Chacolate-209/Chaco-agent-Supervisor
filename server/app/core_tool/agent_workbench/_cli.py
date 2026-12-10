@@ -778,6 +778,7 @@ class CliMixin:
         duties = str(profile.get("duties") or "").strip()
         rules = str(profile.get("rules") or "").strip()
         extra = str(profile.get("system_prompt") or "").strip()
+        authored = profile.get("role_design_version") == 3
         mode = str(run.get("contract_mode") or "bootstrap").strip().lower()
         if mode not in {"bootstrap", "refresh", "continuation"}:
             mode = "bootstrap"
@@ -824,8 +825,12 @@ class CliMixin:
                 [
                     "",
                     "## 首次启动",
-                    "这是该角色的第一次运行。开始工作前，先完整读取 persona.md、rules.md，并查看 files/ 里与本轮相关的资料；",
-                    "之后严格按其中的规约执行。后续轮次会沿用同一个 CLI 会话，不再重复要求你读取这些文件。",
+                    (
+                        "先遵循下方角色核心。按本轮任务查阅 rules.md 里的对应流程、验收和边界，并查看 files/ 中相关资料。"
+                        if authored
+                        else "这是该角色的第一次运行。先完整读取 persona.md、rules.md，并查看 files/ 里与本轮相关的资料。"
+                    ),
+                    "后续轮次会沿用同一个 CLI 会话。",
                 ]
             )
         else:
@@ -842,11 +847,11 @@ class CliMixin:
                 "## 人设",
                 persona or "未填写。",
                 "",
-                "## 负责的功能",
-                duties or "未填写。",
             ]
         )
-        if rules:
+        if duties or not authored:
+            lines.extend(["", "## 负责的功能", duties or "未填写。"])
+        if rules and not authored:
             lines.extend(["", "## 工作规则", rules])
         if extra:
             lines.extend(["", "## 补充说明", extra])
