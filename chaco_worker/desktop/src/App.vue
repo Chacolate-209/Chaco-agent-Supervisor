@@ -267,7 +267,9 @@ async function workerApi(path: string, init: RequestInit = {}) {
   };
   const [pathName, query = ""] = path.split("?", 2);
   const route = hostMode.value ? (hostRoutes[pathName] ? `${hostRoutes[pathName]}${query ? `?${query}` : ""}` : "") : path;
-  const base = hostMode.value ? String(bootstrap.value.api_url || "").replace(/\/$/, "") : settings.value.workerUrl.replace(/\/$/, "");
+  const base = hostMode.value
+    ? String(bootstrap.value.api_url || "").replace(/\/$/, "")
+    : (settings.value.workerUrl || DEFAULT_WORKER_URL).replace(/\/$/, "");
   if (!route || !base) throw new Error(hostMode.value ? "主系统桌面面板连接未配置" : "Worker 地址未配置");
   const response = await fetch(`${base}${route}`, { ...init, headers });
   const body = await response.json().catch(() => ({}));
@@ -442,6 +444,11 @@ async function loadSettings() {
       settings.value.masterToken = settings.value.workerToken;
       return;
     }
+    // A saved empty endpoint would leave the panel unable to reach its own
+    // service (and the master system unable to probe it), so fall back to the
+    // standard local endpoint instead of trusting the blank value.
+    settings.value.workerUrl = String(settings.value.workerUrl || "").trim() || DEFAULT_WORKER_URL;
+
     // One-time migration from versions that stored tokens in WebView storage.
     const legacy = JSON.parse(localStorage.getItem("chaco-worker-panel-settings-v1") || "{}");
     if (legacy && typeof legacy === "object" && Object.keys(legacy).length) {

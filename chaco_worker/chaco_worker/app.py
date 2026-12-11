@@ -48,6 +48,20 @@ from chaco_worker.workspace import (
 )
 
 
+
+def _worker_http_session() -> "requests.Session":
+    """Direct HTTP for master links: never route private addresses via a proxy."""
+    import requests as _requests
+
+    session = _requests.Session()
+    session.trust_env = False
+    session.proxies = {"http": None, "https": None}
+    session.headers["Connection"] = "close"
+    return session
+
+
+_WORKER_HTTP = _worker_http_session()
+
 def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
     cfg = config or WorkerConfig.from_env()
     cfg.runs_dir.mkdir(parents=True, exist_ok=True)
@@ -199,7 +213,7 @@ def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
             status["next_retry_in_sec"] = remaining
             return {"success": False, "error": "master_backoff", "link": status}
         try:
-            response = requests.get(url, headers=_master_headers(), timeout=12)
+            response = _WORKER_HTTP.get(url, headers=_master_headers(), timeout=12)
             body = response.json() if response.content else {}
             if response.status_code >= 400:
                 error = str(body.get("error") or f"master_http_{response.status_code}") if isinstance(body, dict) else f"master_http_{response.status_code}"
@@ -264,7 +278,7 @@ def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
         if not url:
             return
         try:
-            requests.post(url, headers=_master_headers(), json={"reason": reason}, timeout=20)
+            _WORKER_HTTP.post(url, headers=_master_headers(), json={"reason": reason}, timeout=20)
         except Exception:
             pass
 
@@ -287,7 +301,7 @@ def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
                 handle = source.open("rb")
                 handles.append(handle)
                 files[f"artifact_{index}"] = (source.name, handle, "application/octet-stream")
-            response = requests.post(
+            response = _WORKER_HTTP.post(
                 url,
                 headers=_master_headers(),
                 data={"manifest": json.dumps(result, ensure_ascii=False), "signature": signature},
@@ -306,7 +320,7 @@ def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
         terminal = {"succeeded", "failed", "cancelled"}
         for _ in range(3600):
             try:
-                response = requests.get(local_url, headers=_worker_auth_headers(), timeout=30)
+                response = _WORKER_HTTP.get(local_url, headers=_worker_auth_headers(), timeout=30)
                 body = response.json() if response.content else {}
             except Exception:
                 time.sleep(2)
@@ -348,7 +362,7 @@ def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
                 if not field:
                     continue
                 url = _master_worker_url(f"/{job_id}/inputs/{field}")
-                response = requests.get(url, headers=_master_headers(), timeout=300)
+                response = _WORKER_HTTP.get(url, headers=_master_headers(), timeout=300)
                 if response.status_code != 200:
                     _release_pulled_job(job_id, "input_download_failed")
                     return
@@ -364,7 +378,7 @@ def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
                 handles.append(handle)
                 files[field] = (str(item.get("path") or field), handle, "application/octet-stream")
             local_url = f"http://127.0.0.1:{cfg.port}/v2/jobs"
-            response = requests.post(
+            response = _WORKER_HTTP.post(
                 local_url,
                 headers=_worker_auth_headers(),
                 data={
@@ -403,7 +417,7 @@ def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
                     if not url:
                         time.sleep(10)
                         continue
-                    response = requests.post(
+                    response = _WORKER_HTTP.post(
                         url,
                         headers=_master_headers(),
                         json={"lease_seconds": 120},
@@ -431,7 +445,7 @@ def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
         if not url:
             return {"success": False, "error": "master_not_configured"}
         try:
-            response = requests.get(url, headers=_master_headers(), timeout=12)
+            response = _WORKER_HTTP.get(url, headers=_master_headers(), timeout=12)
             body = response.json() if response.content else {}
             if response.status_code >= 400:
                 return {"success": False, "error": str(body.get("error") or f"master_http_{response.status_code}")}
@@ -450,7 +464,7 @@ def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
         if not token:
             return {"success": False, "error": "pairing token is required"}
         try:
-            response = requests.post(
+            response = _WORKER_HTTP.post(
                 f"{base}/api/agent/children/pairing/resolve",
                 headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
                 json={"worker_id": cfg.worker_id},
@@ -1281,7 +1295,7 @@ def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
         url = _master_panel_url(suffix)
         if url:
             def _post_master_ocr():
-                return requests.post(
+                return _WORKER_HTTP.post(
                     url,
                     headers=_master_headers(),
                     data={"target_language": target_language},
@@ -1352,7 +1366,7 @@ def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
         filename = Path(str(upload.filename or "upload.bin")).name or "upload.bin"
 
         def _post():
-            return requests.post(
+            return _WORKER_HTTP.post(
                 url,
                 headers=_master_headers(),
                 files={"file": (filename, upload.stream, "application/octet-stream")},
@@ -1411,7 +1425,7 @@ def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
             return jsonify({"success": False, "error": "path and password are required"}), 400
 
         def _download():
-            response = requests.post(
+            response = _WORKER_HTTP.post(
                 url,
                 headers=_master_headers(),
                 json={"path": path, "password": password},
@@ -1463,7 +1477,7 @@ def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
             return jsonify({"success": False, "error": "source_id is required"}), 400
 
         def _post():
-            return requests.post(url, headers=_master_headers(), json={
+            return _WORKER_HTTP.post(url, headers=_master_headers(), json={
                 "source_id": str(payload.get("source_id") or "").strip(),
                 "zone": str(payload.get("zone") or "temp").strip(),
                 # Ephemeral confirmation only; never persist the main-system password.

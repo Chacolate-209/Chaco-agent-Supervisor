@@ -46,6 +46,24 @@ except ImportError:
     CHACO_TEMP_DIR = str(Path(DATA_PATH) / "chaco" / "temp")
 # Keep in sync with chaco_worker.WORKER_PROTOCOL (helper package lives at repo root).
 WORKER_PROTOCOL = "chaco-worker/v1"
+
+# Windows proxy auto-detection (WinINET registry / env vars) routes LAN and
+# Tailscale traffic through a local HTTP proxy, which answers 502 for private
+# addresses.  Worker links are direct socket connections, so the session must
+# ignore every ambient proxy setting.
+def _new_worker_session() -> requests.Session:
+    session = requests.Session()
+    session.trust_env = False
+    session.proxies = {"http": None, "https": None}
+    # Hypercorn closes idle keep-alive sockets; reusing a pooled connection then
+    # fails with RemoteDisconnected.  Worker links are low-frequency, so a fresh
+    # socket per request is cheaper than these spurious failures.
+    session.headers["Connection"] = "close"
+    return session
+
+
+_WORKER_HTTP = _new_worker_session()
+
 WORKER_FILE_PROTOCOL = "worker-file/v2"
 # Shared files are deliberately capped at 2 GiB.  Every panel/workspace path
 # streams in chunks; callers must not turn this into an in-memory bytes limit.
@@ -392,7 +410,7 @@ def register_child_from_pairing_target(*, address: str, token: str) -> Dict[str,
         return {"success": False, "error": "invalid worker port"}
     base_url = f"{scheme}://{host}:{port}"
     try:
-        response = requests.get(
+        response = _WORKER_HTTP.get(
             f"{base_url}/v1/node-info",
             headers={
                 "Authorization": f"Bearer {pairing_token}",
@@ -417,6 +435,9 @@ def register_child_from_pairing_target(*, address: str, token: str) -> Dict[str,
         return {
             "success": False,
             "error": "worker_probe_rejected",
+            "status_code": response.status_code,
+            "detail": str(response.text or "")[:300],
+            "url": f"{base_url}/v1/node-info",
         }
     if str(node_info.get("protocol") or "") != WORKER_PROTOCOL:
         return {"success": False, "error": "worker_incompatible"}
@@ -1245,7 +1266,7 @@ def probe_child(child_id: str) -> Dict[str, Any]:
     timeout = int((child.get("transport") or {}).get("timeout_sec") or 120)
     url = f"{base}/v1/node-info"
     try:
-        resp = requests.get(url, headers=headers, timeout=timeout)
+        resp = _WORKER_HTTP.get(url, headers=headers, timeout=timeout)
         body = resp.json() if resp.content else {}
     except Exception as exc:
         probe = {
@@ -1314,7 +1335,7 @@ def run_on_child(
 
     url = f"{base}/v1/runs"
     try:
-        resp = requests.post(url, headers=headers, json=body, timeout=timeout if sync else min(timeout, 30))
+        resp = _WORKER_HTTP.post(url, headers=headers, json=body, timeout=timeout if sync else min(timeout, 30))
         data = resp.json() if resp.content else {}
     except Exception as exc:
         return {"success": False, "error": str(exc), "url": url}
@@ -1348,7 +1369,7 @@ def open_child_terminal(
     url = f"{base}/v1/panel/terminal/session"
     body = {"cli_id": str(cli_id or "").strip(), "rows": int(rows), "cols": int(cols)}
     try:
-        resp = requests.post(url, headers=headers, json=body, timeout=30)
+        resp = _WORKER_HTTP.post(url, headers=headers, json=body, timeout=30)
         data = resp.json() if resp.content else {}
     except Exception as exc:
         return {"success": False, "error": str(exc), "url": url}
@@ -1368,7 +1389,7 @@ def list_child_terminal_history(child_id: str) -> Dict[str, Any]:
     token = _resolve_token(child)
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     try:
-        resp = requests.get(f"{base}/v1/panel/terminal/history", headers=headers, timeout=30)
+        resp = _WORKER_HTTP.get(f"{base}/v1/panel/terminal/history", headers=headers, timeout=30)
         data = resp.json() if resp.content else {}
     except Exception as exc:
         return {"success": False, "error": str(exc)}
@@ -1387,7 +1408,7 @@ def list_child_terminal_files(child_id: str, terminal_id: str) -> Dict[str, Any]
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     url = f"{base}/v1/panel/terminal/{terminal_id}/files"
     try:
-        resp = requests.get(url, headers=headers, timeout=30)
+        resp = _WORKER_HTTP.get(url, headers=headers, timeout=30)
         data = resp.json() if resp.content else {}
     except Exception as exc:
         return {"success": False, "error": str(exc)}
@@ -1406,7 +1427,7 @@ def download_child_terminal_file(child_id: str, terminal_id: str, path: str) -> 
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     url = f"{base}/v1/panel/terminal/{terminal_id}/files/download"
     try:
-        resp = requests.get(url, headers=headers, params={"path": path}, timeout=300)
+        resp = _WORKER_HTTP.get(url, headers=headers, params={"path": path}, timeout=300)
     except Exception as exc:
         return {"success": False, "error": str(exc)}
     if resp.status_code >= 400:
@@ -1434,7 +1455,7 @@ def push_child_terminal_file(
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     url = f"{base}/v1/panel/terminal/{terminal_id}/files"
     try:
-        resp = requests.post(
+        resp = _WORKER_HTTP.post(
             url,
             headers=headers,
             files={"file": (filename, data, "application/octet-stream")},
@@ -1473,7 +1494,7 @@ def get_child_run(child_id: str, run_id: str) -> Dict[str, Any]:
     timeout = int((child.get("transport") or {}).get("timeout_sec") or 120)
     url = f"{base}/v1/runs/{run_id}"
     try:
-        resp = requests.get(url, headers=headers, timeout=timeout)
+        resp = _WORKER_HTTP.get(url, headers=headers, timeout=timeout)
         data = resp.json() if resp.content else {}
     except Exception as exc:
         return {"success": False, "error": str(exc), "url": url}
@@ -1499,7 +1520,7 @@ def download_child_artifact(child_id: str, run_id: str, rel_path: str) -> Dict[s
     timeout = int((child.get("transport") or {}).get("timeout_sec") or 120)
     url = f"{base}/v1/runs/{run_id}/artifacts/{safe_rel}"
     try:
-        resp = requests.get(url, headers=headers, timeout=max(timeout, 300), stream=True)
+        resp = _WORKER_HTTP.get(url, headers=headers, timeout=max(timeout, 300), stream=True)
     except Exception as exc:
         return {"success": False, "error": str(exc), "url": url}
     if resp.status_code != 200:
@@ -1562,7 +1583,7 @@ def list_child_workspace(child_id: str, *, zone: str = "storage", path: str = ""
     params = {"zone": sanitize_zone(zone), "path": path or "", "recursive": "1" if recursive else "0"}
     url = f"{base}/v1/workspace/files"
     try:
-        resp = requests.get(
+        resp = _WORKER_HTTP.get(
             url,
             headers=_child_headers(child),
             params=params,
@@ -1613,7 +1634,7 @@ def upload_to_child_workspace(
     try:
         if source is not None:
             files = {"file": (name, source, "application/octet-stream")}
-        resp = requests.post(
+        resp = _WORKER_HTTP.post(
             url,
             headers=_child_headers(child),
             data=form,
@@ -1680,7 +1701,7 @@ def import_child_workspace_file(
         return {"success": False, "error": "missing_base_url"}
     url = f"{base}/v1/workspace/file"
     try:
-        resp = requests.get(
+        resp = _WORKER_HTTP.get(
             url,
             headers=_child_headers(child),
             params={"zone": sanitize_zone(zone), "path": rel},
@@ -2179,7 +2200,7 @@ def list_child_workspace_files(child_id: str, path: str = "") -> Dict[str, Any]:
         return {"success": False, "error": "child_not_found"}
     url = f"{child_base_url(child)}/v1/panel/workspace/files"
     try:
-        resp = requests.get(url, headers=_child_request_headers(child), params={"path": path}, timeout=30)
+        resp = _WORKER_HTTP.get(url, headers=_child_request_headers(child), params={"path": path}, timeout=30)
         data = resp.json() if resp.content else {}
     except Exception as exc:
         return {"success": False, "error": str(exc)}
@@ -2201,7 +2222,7 @@ def download_child_workspace_file(child_id: str, path: str) -> Dict[str, Any]:
         return {"success": False, "error": "path is required"}
     url = f"{child_base_url(child)}/v1/panel/workspace/files/download"
     try:
-        resp = requests.get(url, headers=_child_request_headers(child), params={"path": rel}, timeout=120)
+        resp = _WORKER_HTTP.get(url, headers=_child_request_headers(child), params={"path": rel}, timeout=120)
     except Exception as exc:
         return {"success": False, "error": str(exc)}
     if resp.status_code >= 400:
@@ -2217,7 +2238,7 @@ def upload_child_workspace_file(child_id: str, path: str, filename: str, content
     url = f"{child_base_url(child)}/v1/panel/workspace/files"
     files = {"file": (str(filename or "upload.bin"), content, "application/octet-stream")}
     try:
-        resp = requests.post(url, headers=_child_request_headers(child), data={"path": path}, files=files, timeout=120)
+        resp = _WORKER_HTTP.post(url, headers=_child_request_headers(child), data={"path": path}, files=files, timeout=120)
         data = resp.json() if resp.content else {}
     except Exception as exc:
         return {"success": False, "error": str(exc)}
@@ -2235,7 +2256,7 @@ def delete_child_workspace_entry(child_id: str, path: str) -> Dict[str, Any]:
         return {"success": False, "error": "child_not_found"}
     url = f"{child_base_url(child)}/v1/panel/workspace/files/delete"
     try:
-        resp = requests.post(url, headers=_child_request_headers(child), json={"path": path}, timeout=30)
+        resp = _WORKER_HTTP.post(url, headers=_child_request_headers(child), json={"path": path}, timeout=30)
         data = resp.json() if resp.content else {}
     except Exception as exc:
         return {"success": False, "error": str(exc)}

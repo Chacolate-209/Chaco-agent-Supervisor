@@ -2895,3 +2895,30 @@
 验证：前端构建通过，Tauri bundle 成功（NSIS 91.7MB），installers/ 已更新。
 后续：需要用户覆盖安装 0.1.1 后验证 ⧉ 不再弹窗；「诊断」按钮同版本可用。
 ```
+
+```text
+日期：2026-12-10（续7）
+变更：修复面板「Worker 地址未配置」导致诊断与主系统探测全失败
+模块：chaco-worker-desktop
+改动：① workerApi 的 base 在本地模式下改为「settings.workerUrl 或 DEFAULT_WORKER_URL」，不再因空串直接抛错；② loadSettings 合并已保存配置后，强制把 workerUrl 回落为 127.0.0.1:7100（保存值可能为空，此前会覆盖默认值，导致面板连不上自己的服务、主系统探测也拿不到 200）。
+验证：面板前端构建通过；Worker 安装包重打（91.7MB），installers/ 已更新。
+后续：用户覆盖安装后应先确认设置里地址非空，再把令牌重新复制到主系统（令牌若重新生成过，主系统存的是旧的，会报 worker_auth_failed）。
+```
+
+```text
+日期：2026-12-11
+变更：修复主系统→Worker 探测 502（Windows 系统代理）
+模块：master-api, chaco-worker
+改动：requests 在 Windows 上会通过 urllib.request.getproxies() 读取注册表里的系统代理（本机是 Clash 127.0.0.1:7897），主系统访问 Tailscale 内网地址时被代理返回 502；curl 不读注册表所以正常，造成「curl 通、系统报 worker_probe_rejected (HTTP 502)」。两侧都改为 trust_env=False + proxies=None 的 Session：server/.../children.py 全部 17 处 Worker 调用、chaco_worker/app.py 全部 13 处 master/本地调用。
+验证：禁用代理的 Session 请求 Worker 返回 401（未带令牌）而非 502；重启主系统后登记错误从 worker_probe_rejected(502) 变为 worker_auth_failed（令牌不对才会这样）；Worker 安装包重打 91.7MB。
+后续：Worker 机器需装新包，心跳/配对同样不走代理。
+```
+
+```text
+日期：2026-12-11（续）
+变更：修复远程 TUI 连不上（WebSocket 走系统代理）
+模块：master-api
+改动：master 的 WS 中继使用 websockets.connect 连 Worker，而 websockets ≥14 默认 proxy=True 会读取系统代理（Clash 127.0.0.1:7897），到 Tailscale 内网地址被代理断开，表现为 InvalidMessage / RemoteDisconnected / 握手 500；改为 proxy=None。另将 master/worker 的 requests 会话统一 Connection: close，避免 Hypercorn 关闭空闲 keep-alive 后复用连接报 RemoteDisconnected。
+验证：经 master 中继的 WS 收到 {"type":"ready"}；浏览器里 opencode 远程 TUI 正常渲染，工作目录为 Worker 的 sessions/opencode/20261211-212928。
+后续：若在另一台机器用浏览器打开主系统，浏览器自身的代理也可能挡住 ws://，需把 Tailscale 网段加进代理排除列表。
+```

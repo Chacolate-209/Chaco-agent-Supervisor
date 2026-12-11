@@ -437,7 +437,9 @@ async def child_terminal_socket(child_id: str, terminal_id: str):
     if not upstream_url:
         return
     try:
-        upstream = await websockets.connect(upstream_url, open_timeout=15, max_size=None)
+        # proxy=None: the WebSocket client must not read the Windows system
+        # proxy (Clash and friends) — Tailscale peers are reached directly.
+        upstream = await websockets.connect(upstream_url, open_timeout=15, max_size=None, proxy=None)
     except Exception:
         return
     try:

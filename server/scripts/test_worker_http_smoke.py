@@ -269,7 +269,7 @@ async def _async_main() -> int:
         _ = paired_app
         fake_response = Mock(status_code=200, content=b"profile")
         fake_response.json.return_value = profile_result
-        with patch("chaco_worker.app.requests.get", return_value=fake_response) as get_profile:
+        with patch("chaco_worker.app._WORKER_HTTP.get", return_value=fake_response) as get_profile:
             fetched = paired_cfg.master_runtime_profile_fetcher() if paired_cfg.master_runtime_profile_fetcher else {}
         assert fetched.get("profile") == profile, fetched
         assert get_profile.call_args.args[0].endswith("/api/agent/children/child-http-smoke/panel/runtime-profile")
@@ -285,7 +285,7 @@ async def _async_main() -> int:
             "host_temp_rel": "temp/worker_uploads/child-http-smoke/manual.txt",
             "review_status": "pending_review",
         }
-        with patch("chaco_worker.app.requests.post", return_value=upload_response) as post_upload:
+        with patch("chaco_worker.app._WORKER_HTTP.post", return_value=upload_response) as post_upload:
             uploaded = await paired_client.post(
                 "/v1/panel/upload",
                 headers={"Authorization": "Bearer smoke-token-http"},
@@ -301,7 +301,7 @@ async def _async_main() -> int:
         exchange_response.raw = Mock()
         exchange_response.raw.read.side_effect = [b"exchange-download", b""]
         exchange_response.close = Mock()
-        with patch("chaco_worker.app.requests.post", return_value=exchange_response) as post_download:
+        with patch("chaco_worker.app._WORKER_HTTP.post", return_value=exchange_response) as post_download:
             downloaded = await paired_client.post(
                 "/v1/panel/exchange/download",
                 headers={"Authorization": "Bearer smoke-token-http"},

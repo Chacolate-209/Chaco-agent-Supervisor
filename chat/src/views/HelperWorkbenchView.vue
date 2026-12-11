@@ -110,81 +110,6 @@
         <p class="fm-hint">点目录进入；拉取落到主系统 Worker 收件箱。</p>
       </aside>
 
-      <main class="wb-main">
-        <div v-if="!selected" class="empty main-empty">请选择左侧目标开始交互。</div>
-        <template v-else>
-          <div class="main-meta">
-            <div>
-              <h2>{{ selected.name || selected.target_id }}</h2>
-              <p>{{ kindLabel(selected.target_kind) }} · {{ selected.summary || selected.site_name || '-' }}</p>
-            </div>
-            <div class="meta-actions">
-              <select v-model="remoteCli" class="ghost remote-cli-select" @change="switchCli">
-                <option v-for="cli in remoteCliOptions" :key="cli" :value="cli">{{ cliLabel(cli) }}</option>
-              </select>
-            </div>
-          </div>
-
-          <RemoteWorkerTerminal
-            v-if="remoteTui && remoteCliIsTerminal"
-            :key="`${selected.target_id}-${remoteTuiKey}`"
-            :child-id="childIdOf(selected)"
-            :cli-id="remoteCli"
-            @session="onRemoteSession"
-            @closed="remoteTui = false"
-          />
-
-          <RemoteWorkerAsk
-            v-else-if="selected && !remoteCliIsTerminal"
-            :key="`${selected.target_id}-${remoteCli}-ask`"
-            :child-id="childIdOf(selected)"
-            :cli-id="remoteCli"
-            :cli-label="remoteCli"
-          />
-
-          <div v-if="notice" class="notice">{{ notice }}</div>
-        </template>
-      </main>
-
-      <aside
-        v-if="selected"
-        class="wb-files"
-        :class="{ dragging: sessionDragging }"
-        @dragover.prevent="sessionDragging = true"
-        @dragleave="sessionDragging = false"
-        @drop.prevent="dropToSession"
-      >
-        <div class="files-head">
-          <div class="side-title">CLI 工作区</div>
-          <div class="files-head-actions">
-            <button class="ghost" type="button" :disabled="filesBusy || !fileSessionId" @click="openWarehouseSourcePicker">从仓库发送</button>
-            <button class="ghost" type="button" :disabled="filesBusy || !fileSessionId" @click="refreshSessionFiles">刷新</button>
-          </div>
-        </div>
-        <select v-model="fileSessionId" class="fm-select" @change="refreshSessionFiles">
-          <option value="">选择会话文件夹</option>
-          <option v-for="item in sessionList" :key="item.terminalId" :value="item.terminalId">
-            {{ item.label || (item.cli + ' · ' + shortFolder(item.folder)) }}
-          </option>
-        </select>
-        <label class="fm-upload">
-          从本机发送
-          <input type="file" multiple :disabled="filesBusy || !fileSessionId" @change="pushToSession" />
-        </label>
-        <div v-if="fileSessionId" class="fm-drop-hint">拖文件到这里，发送给当前 CLI</div>
-        <p v-if="filesNotice" class="fm-notice">{{ filesNotice }}</p>
-        <div v-if="!fileSessionId" class="empty">打开会话后，这里会显示它的工作文件夹。</div>
-        <div v-else-if="!fileItems.length" class="empty">{{ filesBusy ? '加载中…' : '当前 CLI 工作区为空，可从本机或仓库发送文件。' }}</div>
-        <ul v-else class="fm-list">
-          <li v-for="item in fileItems" :key="item.path" @dblclick="pullSessionFile(item)">
-            <span class="fm-name">{{ item.path }}</span>
-            <span class="fm-size">{{ formatSize(item.size) }}</span>
-            <button class="fm-pull" type="button" :disabled="filesBusy" @click.stop="pullSessionFile(item)">拉取</button>
-          </li>
-        </ul>
-        <p v-if="fileSessionId" class="fm-hint">拉取后进入主系统 Worker 收件箱，等待仓库审核。</p>
-      </aside>
-
     </section>
 
     <div v-if="sourcePickerVisible" class="source-modal-backdrop" @click.self="closeWarehouseSourcePicker">
@@ -259,7 +184,17 @@ const sourcePickerBusy = ref(false)
 const sourceSearch = ref('')
 const warehouseSources = ref([])
 
-const remoteTargets = computed(() => targets.value.filter((t) => t.target_kind === 'remote_worker'))
+const isLoopbackWorker = (target) => {
+  const base = String(target?.transport?.base_url || target?.base_url || '')
+  const host = base.replace(/^https?:\/\//, '').split('/')[0].split(':')[0].toLowerCase()
+  if (!host) return false
+  return host === '127.0.0.1' || host === 'localhost' || host === '::1'
+}
+// The machine that runs the main system does not need a "remote" entry for
+// the Worker living on the same box.
+const remoteTargets = computed(() =>
+  targets.value.filter((t) => t.target_kind === 'remote_worker' && !isLoopbackWorker(t))
+)
 const selected = computed(() => remoteTargets.value.find((t) => t.target_id === selectedId.value) || null)
 const remoteCli = ref('opencode')
 const remoteCliOptions = computed(() => {

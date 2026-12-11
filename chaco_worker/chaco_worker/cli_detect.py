@@ -97,10 +97,38 @@ def _extra_binary_dirs() -> List[Path]:
     return dirs
 
 
+def _shim_target_ok(path: str) -> bool:
+    """Reject npm shims that point at a missing or non-PE target.
+
+    ``opencode-ai`` (the retired package name) shipped a JavaScript file named
+    ``opencode.exe``; Windows reports that as "unsupported 16-bit application".
+    Detecting it up front keeps a broken CLI out of the panel list.
+    """
+    if os.name != "nt" or not str(path).lower().endswith((".cmd", ".bat")):
+        return True
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return True
+    import re
+
+    for match in re.finditer(r'"([^"]+\.exe)"', text, re.IGNORECASE):
+        target = match.group(1).replace("%dp0%", str(Path(path).parent))
+        try:
+            with open(target, "rb") as handle:
+                head = handle.read(2)
+        except OSError:
+            # A missing target may still resolve through PATH (e.g. a shim that
+            # falls back to `node`), so let the shell try it at launch time.
+            continue
+        return head == b"MZ"
+    return True
+
+
 def _which(name: str) -> str:
     """Resolve a CLI binary from PATH plus the usual install directories."""
     resolved = shutil.which(name)
-    if resolved:
+    if resolved and _shim_target_ok(resolved):
         return resolved
     exts = [""]
     if os.name == "nt":
@@ -112,7 +140,7 @@ def _which(name: str) -> str:
         for ext in exts:
             candidate = directory / f"{name}{ext}"
             try:
-                if candidate.is_file():
+                if candidate.is_file() and _shim_target_ok(str(candidate)):
                     return str(candidate)
             except OSError:
                 continue

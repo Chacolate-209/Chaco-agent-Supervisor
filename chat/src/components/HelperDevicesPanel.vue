@@ -39,7 +39,7 @@
     <div v-if="!children.length" class="empty">还没有远程辅助 Worker。启动另一台电脑的 Worker 后，在此填它的 Tailscale 地址和配对令牌。</div>
 
     <div v-else class="child-list">
-      <article v-for="child in children" :key="child.child_id" class="child-card">
+      <article v-for="child in visibleChildren" :key="child.child_id" class="child-card">
         <div class="child-main">
           <div class="title-row">
             <strong>{{ child.name || child.child_id }}</strong>
@@ -60,68 +60,9 @@
         </div>
         <div class="child-actions">
           <button class="ghost-button" type="button" :disabled="busy" @click="handleProbe(child)">探测</button>
-          <button class="ghost-button" type="button" :disabled="busy" @click="toggleCommand(child)">
-            {{ commandOpen[child.child_id] ? '收起命令' : '发送命令' }}
-          </button>
-          <button class="ghost-button" type="button" :disabled="busy" @click="handleDryRun(child)">试跑</button>
-          <button class="ghost-button" type="button" :disabled="busy" @click="fillForm(child)">编辑</button>
           <button class="danger-button" type="button" :disabled="busy" @click="handleDelete(child)">删除</button>
         </div>
 
-        <div v-if="commandOpen[child.child_id] && commandDraft[child.child_id]" class="command-card">
-          <div class="command-row">
-            <label class="command-field">
-              <span>执行器</span>
-              <p v-if="!executorIds(child).length" class="command-warn">
-                该设备没有上报可用 CLI，点「探测」刷新后再试。
-              </p>
-              <select v-else v-model="commandDraft[child.child_id].cli" :disabled="commandBusy[child.child_id]">
-                <option value="">节点默认</option>
-                <option v-for="opt in executorIds(child)" :key="opt" :value="opt">{{ cliLabel(opt) }}</option>
-              </select>
-            </label>
-            <label class="command-check">
-              <input v-model="commandDraft[child.child_id].dryRun" type="checkbox" :disabled="commandBusy[child.child_id]" />
-              空跑（不调用模型）
-            </label>
-          </div>
-          <textarea
-            v-model="commandDraft[child.child_id].goal"
-            rows="3"
-            placeholder="给这台节点下达的命令，例如：整理 work/ 里的表格，输出到 out/ 并给出结论"
-            :disabled="commandBusy[child.child_id]"
-            @keydown.ctrl.enter.prevent="sendCommand(child)"
-          ></textarea>
-          <div class="command-actions">
-            <span v-if="child.caps?.allow_master_cli === false" class="command-warn">
-              节点未允许主系统调用 CLI：请在节点面板 Agent 页打开「允许主系统签发的任务调用本机 CLI」。
-            </span>
-            <button
-              class="primary-button"
-              type="button"
-              :disabled="commandBusy[child.child_id] || !commandDraft[child.child_id].goal.trim()"
-              @click="sendCommand(child)"
-            >
-              {{ commandBusy[child.child_id] ? '发送中...' : '发送' }}
-            </button>
-          </div>
-
-          <div v-if="jobState[child.child_id]" class="job-box">
-            <div class="job-line">
-              <span class="badge" :class="{ on: jobState[child.child_id].status === 'succeeded', bad: jobState[child.child_id].status === 'failed' }">
-                {{ statusLabel(jobState[child.child_id].status) }}
-              </span>
-              <code>{{ jobState[child.child_id].jobId }}</code>
-              <span v-if="jobState[child.child_id].artifacts.length">{{ jobState[child.child_id].artifacts.length }} 个产物</span>
-              <button v-if="jobState[child.child_id].status === 'running' || jobState[child.child_id].status === 'queued'" class="ghost-button tiny" type="button" @click="stopPoll(child)">停止查看</button>
-            </div>
-            <pre v-if="jobState[child.child_id].text">{{ jobState[child.child_id].text }}</pre>
-            <p v-if="jobState[child.child_id].error" class="job-error">{{ jobState[child.child_id].error }}</p>
-            <div v-if="jobState[child.child_id].artifacts.length" class="job-artifacts">
-              <span v-for="item in jobState[child.child_id].artifacts" :key="item.path">{{ item.path }}</span>
-            </div>
-          </div>
-        </div>
 
         <div v-if="runHints[child.child_id]" class="run-hint">{{ runHints[child.child_id] }}</div>
       </article>
@@ -130,7 +71,7 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import {
   deleteChild,
@@ -178,6 +119,14 @@ const executorIds = (child) => {
   const detected = Array.isArray(child?.caps?.cli) ? child.caps.cli : []
   return executors.length ? executors : detected
 }
+
+const isLoopbackChild = (child) => {
+  const base = String(child?.transport?.base_url || '')
+  const host = base.replace(/^https?:\/\//, '').split('/')[0].split(':')[0].toLowerCase()
+  if (!host) return false
+  return host === '127.0.0.1' || host === 'localhost' || host === '::1'
+}
+const visibleChildren = computed(() => children.value.filter((child) => !isLoopbackChild(child)))
 
 const pairingMessage = (value) => {
   const error = String(value || '')
@@ -230,7 +179,12 @@ const handleSave = async () => {
     form.token = ''
     await refresh()
   } catch (error) {
-    message.error(pairingMessage(error?.response?.data?.error || error?.message || '连接失败'))
+    const data = error?.response?.data || {}
+    const base = pairingMessage(data.error || error?.message || '连接失败')
+    const detail = data.status_code
+      ? `（HTTP ${data.status_code}${data.detail ? `：${String(data.detail).slice(0, 120)}` : ''}）`
+      : ''
+    message.error(`${base}${detail}`)
   } finally {
     busy.value = false
   }
