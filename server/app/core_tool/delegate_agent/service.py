@@ -94,7 +94,7 @@ class DelegateAgentService:
         self._queue_recovery_started = False
 
     @staticmethod
-    def _resolve_material_source_path(raw_path: Any) -> Path | None:
+    def _resolve_material_source_path(raw_path: Any, *, workspace: Path | None = None) -> Path | None:
         """Resolve a supervisor material reference to a real local file.
 
         File-library results use paths relative to ``data/chaco`` (for
@@ -106,6 +106,13 @@ class DelegateAgentService:
         value = str(raw_path or "").strip()
         if not value:
             return None
+        from server.app.core_tool.core.supervisor_library import is_library_reference, resolve_library_file
+
+        if is_library_reference(value):
+            try:
+                return resolve_library_file(value, workspace)
+            except (OSError, ValueError, RuntimeError):
+                return None
         source = Path(value).expanduser()
         if source.is_absolute():
             try:
@@ -123,6 +130,13 @@ class DelegateAgentService:
             candidates.append(ensure_supervisor_materials_dir() / normalized[len("materials/") :])
         if first in {"library", "notes", "source_hub", "weekly_reports", "temp"}:
             candidates.append(Path(CHACO_DATA_PATH) / normalized)
+        if workspace is not None:
+            try:
+                candidate = (workspace / value).resolve()
+                if candidate.is_relative_to(workspace.resolve()):
+                    candidates.append(candidate)
+            except (OSError, ValueError, RuntimeError):
+                pass
         candidates.extend(
             [
                 Path(PROJECT_ROOT) / normalized,
@@ -653,7 +667,7 @@ class DelegateAgentService:
                 conversation_id = str((metadata or {}).get("conversation_id") or "").strip()
                 if not conversation_id:
                     continue
-                if str((metadata or {}).get("runtime_status") or "").strip().lower() == "running":
+                if str((metadata or {}).get("runtime_status") or "").strip().lower() in {"running", "starting", "queued"}:
                     continue
                 decision = str(question.get("default") or "").strip() or "按你建议的默认方案继续"
                 task_text = (
@@ -666,9 +680,6 @@ class DelegateAgentService:
                         request={"operation": "execute", "package_id": package_dir.name},
                         context={"conversation_id": conversation_id},
                         data_manager=None,
-                    )
-                    stable_task_package_store.clear_package_question(
-                        str(workspace), package_dir.name
                     )
                     resumed += 1
                 except Exception:
@@ -1239,7 +1250,7 @@ class DelegateAgentService:
                 slot = str(bind.get("agent_slot_id") or "toolkit.local")
                 toolkit_run_id = f"toolkit-{uuid.uuid4().hex}"
                 conversation_agent_store.update_thread_status(conversation_id, slot, "running")
-                conversation_agent_store.update_cli_run_id(conversation_id, slot, toolkit_run_id)
+                conversation_agent_store.update_cli_run_id(conversation_id, slot, toolkit_run_id, task_id=task_id)
                 cli_run_event_store.start(
                     toolkit_run_id,
                     scope="workbench_orchestrator" if caller_profile == "workbench_role" else "intact_toolkit",
@@ -1457,13 +1468,16 @@ class DelegateAgentService:
                     for item in reversed(history)
                     if reference_turn_id and str(item.get("turn_id") or "") == reference_turn_id
                 ),
-                None,
+                history[-1] if history else None,
             )
             thread = None
             created = False
             if preferred:
                 preferred_slot = str(preferred.get("agent_slot_id") or "").strip()
+                previous_thread = conversation_agent_store.get_thread(conversation_id, preferred_slot) or {}
                 try:
+                    if str(previous_thread.get("last_package_id") or "") != str(disk_package.get("package_id") or ""):
+                        raise RuntimeError("原槽位已切换到其他任务包")
                     thread = conversation_agent_store.reserve_cli_thread(
                         conversation_id,
                         preferred_slot,
@@ -1637,8 +1651,8 @@ class DelegateAgentService:
             ),
             f"进展记录：{progress_path or '-'}",
             f"资料块清单：{context_manifest_path or '-'}",
-            "每轮先读取当前增量；首次接触、刚切换过任务或不确定上下文时，再读取完整任务。",
-            "每完成一个可验证阶段，向进展记录追加一行；中途被打断时，下一轮靠它恢复。",
+            "每轮读取 TASK.md 的当前状态与当前增量；以本包的产物、待修项和待决策为准。",
+            "长任务有可恢复进展时才写检查点；短任务直接回执。",
         ]
         if experience_cards:
             lines.extend(
@@ -1912,7 +1926,7 @@ class DelegateAgentService:
             }
             conversation_agent_store.update_thread_status(conversation_id, slot, "running")
             cli_run_id = f"scheduled-{uuid.uuid4().hex}"
-            conversation_agent_store.update_cli_run_id(conversation_id, slot, cli_run_id)
+            conversation_agent_store.update_cli_run_id(conversation_id, slot, cli_run_id, task_id=attempt_task_id)
             cli_run_controller.create(
                 cli_run_id,
                 scope="intact_delegate",
@@ -1941,15 +1955,25 @@ class DelegateAgentService:
             # Supervisor conversation history is never read or written here.
             effective_prompt = f"{handshake}\n\n{prompt}".strip()
             if strategy == "history_backfill":
+                package_turns = {
+                    str(row.get("turn_id") or "")
+                    for row in disk_package.get("executor_history") or []
+                    if isinstance(row, dict)
+                }
                 history = conversation_agent_store.list_messages(
-                    conversation_id, slot, limit=12
+                    conversation_id, slot, limit=48
                 )
-                if len(history) > 1:
+                relevant_history = [
+                    item for item in history
+                    if str(item.get("turn_id") or "") in package_turns
+                    and str(item.get("turn_id") or "") != attempt_task_id
+                ][-12:]
+                if relevant_history:
                     hist_lines = [
                         "## Prior turns in this agent thread only (not supervisor chat)",
                         "",
                     ]
-                    for item in history[:-1]:  # exclude user msg just appended for this package
+                    for item in relevant_history:
                         role = "User" if item.get("role") == "user" else "Assistant"
                         hist_lines.append(f"{role}: {str(item.get('text') or '')[:1200]}")
                     hist_lines.extend(["", "## Current task package", prompt])
@@ -2038,6 +2062,9 @@ class DelegateAgentService:
                 workspace_dir,
                 str(disk_package.get("package_id") or task_id),
             )
+            incoming_question = disk_package.get("pending_question") or {}
+            if pending_question.get("version") == incoming_question.get("version"):
+                pending_question = {}
             if pending_question:
                 raw_result_payload["pending_question"] = pending_question
                 raw_result_payload["status"] = "waiting_decision"
@@ -2367,7 +2394,7 @@ class DelegateAgentService:
                     agent_slot_id=slot,
                     role="assistant",
                     text=assistant_text[:6000],
-                    turn_id=attempt_task_id,
+                    turn_id=str(bind.get("turn_id") or attempt_task_id),
                     source="scheduler",
                 )
             conversation_agent_store.finalize_task_package(
@@ -2932,10 +2959,7 @@ class DelegateAgentService:
                 workspace_dir,
                 conversation_id=conversation_id,
             )
-            if len(candidates) == 1:
-                requested_package_id = str(candidates[0].get("package_id") or "").strip()
-                package_resolution = "only_conversation_package"
-            elif candidates:
+            if candidates:
                 best, decision = package_matcher.select_best(
                     task,
                     candidates,
@@ -3050,7 +3074,7 @@ class DelegateAgentService:
         material_paths: List[Path] = []
         seen_materials: set[str] = set()
         for raw_path in file_names:
-            source = self._resolve_material_source_path(raw_path)
+            source = self._resolve_material_source_path(raw_path, workspace=Path(workspace_dir))
             if source is None or str(source) in seen_materials:
                 continue
             seen_materials.add(str(source))

@@ -457,7 +457,7 @@ class ConversationMemoryStore:
         if not cid:
             return
         if cid != SHARED_CONVERSATION_ID and str(
-            os.getenv("CHACO_MEMORY_COMPRESS_ALL", "")
+            os.getenv("CHACO_MEMORY_COMPRESS_ALL", "true")
         ).strip().lower() not in {"1", "true", "yes", "on"}:
             return
         if self.pending_turn_count(cid) <= COMPRESS_TRIGGER_TURNS:

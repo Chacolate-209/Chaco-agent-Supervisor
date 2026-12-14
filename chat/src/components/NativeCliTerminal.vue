@@ -35,6 +35,7 @@ const props = defineProps({
   threadStatus: { type: String, default: '' },
   mode: { type: String, default: 'agent' },
   agentId: { type: String, default: '' },
+  taskId: { type: String, default: '' },
   runningHint: { type: String, default: '' },
   emptyHint: { type: String, default: '' }
 })
@@ -50,6 +51,7 @@ let resizeObserver = null
 let opening = false
 let disposed = false
 let intentionallyClosing = false
+let openedTerminal = null
 
 const isRole = computed(() => props.mode === 'role')
 
@@ -123,8 +125,10 @@ async function connectNativeTerminal() {
   state.value = 'opening'
   emit('state-change', state.value)
   closeSocket()
+  const target = { agentId: props.agentId, conversationId: props.conversationId, slot: props.agentSlotId, role: isRole.value }
   try {
     await nextTick()
+    if (disposed) return
     sendResize()
     const result = isRole.value
       ? await openAgentWorkbenchTerminal(props.agentId, {
@@ -133,14 +137,23 @@ async function connectNativeTerminal() {
           cols: terminal?.cols || 100
         })
       : await openAgentTerminal(props.conversationId, props.agentSlotId, {
+          task_id: props.taskId || undefined,
           rows: terminal?.rows || 30,
           cols: terminal?.cols || 100
         })
+    if (disposed) {
+      if (result?.ready) {
+        if (target.role) await closeAgentWorkbenchTerminal(target.agentId, target.conversationId)
+        else await closeAgentTerminal(target.conversationId, target.slot, result.terminal_id)
+      }
+      return
+    }
     if (!result?.ready) {
       state.value = result?.state || 'background_running'
       emit('state-change', state.value)
       return
     }
+    openedTerminal = { ...target, id: result.terminal_id }
     const ws = new WebSocket(websocketUrl(result.terminal_id, result.ticket))
     socket = ws
     ws.onopen = () => {
@@ -276,7 +289,7 @@ onBeforeUnmount(async () => {
   terminal = null
   try {
     if (isRole.value) await closeAgentWorkbenchTerminal(props.agentId, props.conversationId)
-    else await closeAgentTerminal(props.conversationId, props.agentSlotId)
+    else if (openedTerminal) await closeAgentTerminal(openedTerminal.conversationId, openedTerminal.slot, openedTerminal.id)
   } catch (_error) {
     // Server shutdown/navigation should not block component teardown.
   }

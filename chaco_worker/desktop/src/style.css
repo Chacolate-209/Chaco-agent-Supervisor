@@ -206,6 +206,7 @@ nav button.active { color: #f6fff9; border-color: #e7a947; background: linear-gr
 .settings input { height: 27px; }
 .token-row { display: flex; align-items: center; gap: 5px; }
 .token-row input { flex: 1; min-width: 0; }
+.ws-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; opacity: .75; }
 .service-settings { display: flex; align-items: center; gap: 5px; min-height: 24px; padding: 2px 6px; border: 1px solid rgba(64, 167, 159, .3); color: #a3dcd2; background: rgba(9, 45, 49, .26); font-size: 9px; letter-spacing: .04em; }
 .service-settings input { width: auto; height: auto; margin: 0; accent-color: #62e9cf; }
 .announcer-settings { display: grid; grid-template-columns: minmax(0, 1fr) 84px; align-items: center; gap: 7px; min-height: 27px; padding: 4px 6px; border: 1px solid rgba(64, 167, 159, .38); color: #a3dcd2; background: rgba(9, 45, 49, .32); font-family: Consolas, "Cascadia Mono", monospace; font-size: 9px; letter-spacing: .06em; }

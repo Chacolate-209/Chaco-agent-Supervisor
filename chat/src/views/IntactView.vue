@@ -43,10 +43,19 @@
       <SemanticMemoryWindow
         ref="semanticMemoryWindowRef"
         :conversation-id="state.conversationId || ''"
+        :selected-agent-slot="terminalSelection?.agent?.agent_slot_id"
+        @select-terminal="selectDispatchTerminal"
       />
     </div>
   <div class="chat-container">
-    <div class="chat">
+    <ScheduledAgentThreadPanel
+      v-if="terminalSelection"
+      :key="terminalSelection.key"
+      :conversation-id="terminalSelection.conversationId"
+      :selection="terminalSelection"
+      @back="returnToSupervisor"
+    />
+    <div v-show="!terminalSelection" class="chat">
       <div class="tech-corners" aria-hidden="true">
         <div class="corner corner-tl"></div>
         <div class="corner corner-tr"></div>
@@ -291,7 +300,7 @@
 <script setup>
 
 import PageBackLink from '@/components/PageBackLink.vue'
-import { computed, reactive, ref, nextTick, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
+import { computed, reactive, ref, nextTick, onMounted, onUnmounted, defineAsyncComponent, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   SendOutlined,
@@ -307,6 +316,7 @@ import {
 } from 'ant-design-vue'
 import { message } from 'ant-design-vue'
 import ChatMessageList from '../components/ChatMessageList.vue'
+import ScheduledAgentThreadPanel from '@/components/ScheduledAgentThreadPanel.vue'
 import PendingQuestionCard from '../components/PendingQuestionCard.vue'
 import DirectoryPicker from '../components/DirectoryPicker.vue'
 import { importWorkspaceSkill, listWorkspaceSkillCatalog } from '@/api/workspace'
@@ -324,6 +334,33 @@ const route = useRoute()
 const router = useRouter()
 const SemanticMemoryWindow = defineAsyncComponent(() => import('@/components/SemanticMemoryWindow.vue'))
 const semanticMemoryWindowRef = ref(null)
+const terminalSelection = ref(null)
+let terminalSelectionId = 0
+let supervisorScrollTop = 0
+let terminalOpener = null
+
+const selectDispatchTerminal = (selection) => {
+  if (!state.conversationId) return
+  const current = terminalSelection.value
+  if (current && current.packageId === selection.packageId &&
+      current.agent?.agent_slot_id === selection.agent?.agent_slot_id &&
+      current.agent?.last_task_id === selection.agent?.last_task_id) return
+  if (!terminalSelection.value) supervisorScrollTop = chatBox.value?.scrollTop || 0
+  terminalOpener = document.activeElement
+  terminalSelection.value = {
+    ...selection,
+    conversationId: state.conversationId,
+    key: ++terminalSelectionId
+  }
+}
+
+const returnToSupervisor = async () => {
+  terminalSelection.value = null
+  await nextTick()
+  if (chatBox.value) chatBox.value.scrollTop = supervisorScrollTop
+  terminalOpener?.focus()
+  terminalOpener = null
+}
 
 const isDelegateScheduleModule = (payload = {}) => {
   const raw = [
@@ -1871,6 +1908,8 @@ const handleVisibilityChange = () => {
     })
   }
 }
+
+watch(() => state.conversationId, () => { terminalSelection.value = null })
 
 onMounted(async () => {
   viewActive = true

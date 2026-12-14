@@ -83,7 +83,7 @@ def _audit_prompt(*, task: str, target: Dict[str, Any]) -> str:
             '{"status":"pass|needs_fix|blocked",'
             '"summary":"一句话结论",'
             '"checklist":[{"criterion":"...","result":"pass|fail","evidence":"文件:行/片段"}],'
-            '"issues":[{"severity":"high|medium|low","problem":"...","fix":"..."}]}',
+            '"issues":[{"severity":"high|medium|low","path":"...","problem":"...","evidence":"...","fix":"...","verification":"..."}]}',
         ]
     ).strip()
 

@@ -202,6 +202,7 @@ class InteractiveTerminalManager:
         agent_slot_id: str,
         rows: int = 30,
         cols: int = 100,
+        expected_task_id: str = "",
     ) -> Dict[str, Any]:
         cid, slot = self._thread_key(conversation_id, agent_slot_id)
         if not cid or not slot:
@@ -209,6 +210,8 @@ class InteractiveTerminalManager:
         thread = conversation_agent_store.get_thread(cid, slot)
         if thread is None:
             raise LookupError("thread not found")
+        if expected_task_id and str(thread.get("last_task_id") or "") != expected_task_id:
+            raise ValueError("该 CLI 已切换任务，请重新选择当前任务。")
         if str(thread.get("kind") or "").lower() != "cli":
             raise ValueError("内置 Toolkit 暂无原生 CLI TUI")
         if str(thread.get("status") or "").lower() == "running":
@@ -439,8 +442,10 @@ class InteractiveTerminalManager:
             except Exception:
                 pass
 
-    async def close(self, conversation_id: str, agent_slot_id: str) -> bool:
+    async def close(self, conversation_id: str, agent_slot_id: str, *, expected_terminal_id: str = "") -> bool:
         terminal_id = self._session_by_thread.get(self._thread_key(conversation_id, agent_slot_id), "")
+        if expected_terminal_id and terminal_id != expected_terminal_id:
+            return False
         session = self._sessions.get(terminal_id)
         if not session:
             return False

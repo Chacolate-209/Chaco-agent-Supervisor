@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict
@@ -9,6 +10,22 @@ from server.app.core_tool.core.global_params import DATA_PATH
 
 
 CHAT_EXPRESSION_CONFIG_PATH = Path(DATA_PATH) / "chat_expression_prompts.json"
+
+
+def is_expression_mood_enabled() -> bool:
+    """Whether mood text may affect user-visible model replies.
+
+    It is intentionally off by default while the mood ranges and examples are
+    redesigned. The state engine may keep running for UI/state persistence;
+    only prompt injection is disabled here. Set
+    ``CHACO_EXPRESSION_MOOD_ENABLED=1`` to opt back in later.
+    """
+    return str(os.getenv("CHACO_EXPRESSION_MOOD_ENABLED") or "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
 
 DEFAULT_CHAT_EXPRESSION_CONFIG: Dict[str, Any] = {
     "version": 2,

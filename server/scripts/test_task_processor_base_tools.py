@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 
@@ -23,8 +24,98 @@ def parse_plan(processor: TaskProcessor, payload: dict, query: str) -> dict:
     return processor._parse_llm_response(json.dumps(payload, ensure_ascii=False), query)
 
 
+def verify_supervisor_library(processor: TaskProcessor) -> None:
+    from server.app.core_tool.core.main_manager.conversation_memory import ConversationMemoryStore
+    from server.app.core_tool.core.supervisor_library import render_library_inventory
+    from server.app.core_tool.delegate_agent.service import DelegateAgentService
+
+    def call(operation, **params):
+        plan = parse_plan(processor, {"tool": "session_memory", "operation": operation, **params}, "维护资料")
+        assert plan["tool"] == "session_memory", plan
+        return processor._execute_task_plan(plan, "维护资料")
+
+    def read_block(result):
+        assert result["success"], result
+        processor._append_result_blocks_to_context(result)
+        block_id = result["result"]["data_block_ids"][0]
+        assert block_id in processor._get_context_block_ids()
+        return processor.data_manager.get_block_text(block_id)
+
+    with TemporaryDirectory() as directory:
+        root = Path(directory).resolve()
+        workspace = root / "project"
+        workspace.mkdir()
+        (workspace / "清单.txt").write_text("这是工作区同名文件", encoding="utf-8")
+        with (
+            patch("server.app.core_tool.core.supervisor_library.DATA_PATH", str(root / "data")),
+            patch("server.app.core_tool.core.main_manager.conversation_memory.conversation_memory_store", ConversationMemoryStore(root / "notes")),
+            patch("server.app.core_tool.delegate_agent.agent_threads.conversation_agent_store.get_conversation_workspace", return_value=str(workspace)),
+        ):
+            processor.current_conversation_id = "test-a"
+            assert call("note", note_action="remember", text="仅会话 A 的笔记")["success"]
+            assert call("save", file_ref="shared/清单.txt", text="初稿")["success"]
+            assert call("save", file_ref="shared/清单.txt", text="共享资料的最新版")["success"]
+            assert "仅会话 A" in read_block(call("note"))
+            processor.current_conversation_id = "test-b"
+            assert "暂无笔记" in read_block(call("note", file_ref="test-a"))
+            assert "共享资料的最新版" in read_block(call("read", file_ref="shared/清单.txt"))
+            assert not call("read", file_ref="workspace/清单.txt")["success"]
+            assert not processor._resolve_module_block_ids("delegate_agent", "清单")
+            assert not call("save", file_ref="workspace/清单.txt", text="越权覆盖")["success"]
+            assert not call("read", file_ref="shared/../notes/test-a/memory.md")["success"]
+            inventory = render_library_inventory(workspace)
+            assert "shared/清单.txt" in inventory and "workspace/清单.txt" in inventory
+            assert DelegateAgentService._resolve_material_source_path("shared/清单.txt", workspace=workspace) == root / "data/supervisor_library/清单.txt"
+
+
+def verify_chat_history() -> None:
+    from server.app.core_tool.core.main_manager.history_manager import HistoryManager
+
+    processor = TaskProcessor()
+    processor.current_conversation_id = "chat-a"
+
+    def lookup(**params):
+        plan = parse_plan(processor, {
+            "tool": "memory_timeline", "mode": "chat", "query": "查聊天原文", **params,
+        }, "查聊天原文")
+        assert plan["tool"] == "memory_timeline"
+        result = processor._execute_task_plan(plan, "查聊天原文")
+        payload = result["result"]
+        ids = payload.get("data_block_ids") or []
+        if ids:
+            processor._append_result_blocks_to_context(result)
+            assert processor._checked_context_block_ids[0] == ids[0]
+            assert "命中本页" not in result["message"]
+            _, opened = processor._fit_context_blocks_to_budget(12000, query="查聊天原文")
+            assert "使用学院模板" in opened
+        return payload, processor.data_manager.get_block(ids[0]).data if ids else []
+
+    with TemporaryDirectory() as directory:
+        manager = HistoryManager(str(Path(directory) / "chat.sqlite"))
+        with patch("server.app.core_tool.core.main_manager.conversation_memory.conversation_memory_store.maybe_compress_async"):
+            for _ in range(10):
+                manager.add_dialogue("约好了", "使用学院模板", conversation_id="chat-a", timestamp="2026-12-01T15:30:00")
+            manager.add_dialogue("另一个会话", "使用学院模板", conversation_id="chat-b", timestamp="2026-12-01T16:05:12")
+            manager.add_dialogue("其他所有者", "使用学院模板", session_id="other-owner", timestamp="2026-12-01T16:05:12")
+        with patch("server.app.core_tool.core.main_manager.history_manager.history_manager", manager):
+            page, records = lookup(range="2026-12-01")
+            assert len(records) == 8 and {row["conversation_id"] for row in records} == {"chat-a"}
+            _, older = lookup(range="2026-12-01", before_id=page["next_before_id"])
+            assert len(older) == 2 and older[-1]["id"] < records[0]["id"]
+            page, records = lookup(keyword="学院模板")
+            assert page["scope"] == "all" and records[-1]["user_input"] == "另一个会话"
+            _, records = lookup(clock="16:05", range="2026-12-01")
+            assert len(records) == 1 and records[0]["conversation_id"] == "chat-b"
+            _, records = lookup(clock="16:05:12", scope="current")
+            assert records == []
+            _, records = lookup(range="2026-12-99")
+            assert records == []
+
+
 def main() -> int:
     processor = TaskProcessor()
+    verify_supervisor_library(TaskProcessor())
+    verify_chat_history()
     assert_true("schedule" in processor.available_tools, "schedule tool missing")
     assert_true("base_tools" not in processor.available_tools, "base_tools should be retired")
     assert_true("memory_search" in processor.available_tools, "fact search tool missing")

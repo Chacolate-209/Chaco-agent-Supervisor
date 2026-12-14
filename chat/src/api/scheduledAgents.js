@@ -28,10 +28,10 @@ export const openAgentTerminal = (conversationId, agentSlotId, payload = {}) =>
     payload
   )
 
-export const closeAgentTerminal = (conversationId, agentSlotId) =>
+export const closeAgentTerminal = (conversationId, agentSlotId, terminalId) =>
   api.post(
     `/agent/conversations/${encodeURIComponent(conversationId)}/agents/${encodeURIComponent(agentSlotId)}/terminal/close`,
-    {}
+    { terminal_id: terminalId }
   )
 
 export const listTaskPackages = (conversationId, params = {}) =>

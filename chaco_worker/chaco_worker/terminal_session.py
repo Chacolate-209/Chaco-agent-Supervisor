@@ -26,14 +26,16 @@ IDLE_TTL_SECONDS = 6 * 60 * 60
 SESSION_CAPTURE_TIMEOUT_SECONDS = 10 * 60
 _CLI_WORKSPACE_RULES = """# Worker CLI workspace rules
 
-- This directory belongs to one CLI session; it is the only place you may create,
-  edit, rename, move, or delete files.
-- Sibling directories under `<workspace>/sessions/<other-cli>/` belong to other
-  CLI sessions. You may read them, copy from them, and use their content, but
-  never modify, rename, or delete anything inside them.
-- `<workspace>/inbox/` is shared transfer space: read is always fine, writes
-  should stay in your own session directory.
-- Put files the user may pull back to the main system inside this directory.
+You are `{cli}`. The shared working directory is `<workspace>/sessions/`; every
+CLI works here, so you can read any folder and use its content.
+
+- Your own folder is `{cli}/` inside this directory. Create, edit, rename, move
+  and delete files freely there.
+- Other CLIs keep their files in their own folder (`claude/`, `codex/`,
+  `opencode/`, ...). Read them, copy from them, reference them — but do not
+  modify, rename or delete anything that is not yours.
+- `<workspace>/inbox/` is shared transfer space; reading it is always fine.
+- Files the user may pull back to the main system belong in your own folder.
 """
 
 
@@ -117,18 +119,26 @@ def _chaco_dir(workspace: Path) -> Path:
     return path
 
 
+def _sessions_root(workspace_root: Path) -> Path:
+    """Shared cwd for every CLI: all folders are visible from here."""
+    return Path(workspace_root).expanduser().resolve() / "sessions"
+
+
 def _cli_workspace(workspace_root: Path, cli_id: str) -> Path:
-    """Give every CLI its own writable cwd inside the shared Worker tree."""
+    """The folder this CLI may write in; the process cwd is its parent."""
     canonical = local_cli.canonical(cli_id) or "unknown-cli"
-    return Path(workspace_root).expanduser().resolve() / "temp" / "cli" / canonical
+    return _sessions_root(workspace_root) / canonical
 
 
-def _ensure_cli_workspace_rules(workspace: Path) -> None:
+def _ensure_cli_workspace_rules(workspace: Path, cli_id: str = "") -> None:
     """Install the policy filenames understood by the supported TUI CLIs."""
+    body = _CLI_WORKSPACE_RULES.format(cli=cli_id or "cli")
     for name in ("AGENTS.md", "CLAUDE.md"):
         target = workspace / name
-        if not target.exists():
-            target.write_text(_CLI_WORKSPACE_RULES, encoding="utf-8")
+        try:
+            target.write_text(body, encoding="utf-8")
+        except OSError:
+            continue
 
 
 def _load_cli_sessions(workspace: Path) -> dict:
@@ -316,15 +326,15 @@ class TerminalManager:
         base = Path(cwd).expanduser().resolve()
         base.mkdir(parents=True, exist_ok=True)
         (base / "inbox").mkdir(exist_ok=True)
-        # CLIs share the workspace root, but each session works inside its own
-        # folder so two tools never fight over the same working directory.
+        # Every CLI runs inside the shared `sessions/` root so it can see the
+        # other tools' folders; the prompt tells it to write only to its own.
         sessions = _load_cli_sessions(base)
         resume_id = str((sessions.get(canonical) or {}).get("session_id") or "")
-        session_tag = resume_id or time.strftime("%Y%m%d-%H%M%S")
-        workspace = base / "sessions" / (canonical or "cli") / session_tag
+        workspace = _sessions_root(base)
         workspace.mkdir(parents=True, exist_ok=True)
+        (_cli_workspace(base, canonical)).mkdir(parents=True, exist_ok=True)
         (workspace / "inbox").mkdir(exist_ok=True)
-        _ensure_cli_workspace_rules(workspace)
+        _ensure_cli_workspace_rules(workspace, canonical)
         if canonical == "deepseek_harness":
             # `dsh <name>` is the launcher's profile selector, so a hardcoded
             # "tui" only works when that profile exists.
@@ -542,19 +552,15 @@ class TerminalManager:
                 cli_id = cli_dir.name
                 if cli_id in known:
                     continue
-                folders = sorted(cli_dir.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True) if cli_dir.is_dir() else []
-                if not folders:
-                    continue
-                latest = folders[0]
                 try:
-                    updated = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(latest.stat().st_mtime))
+                    updated = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(cli_dir.stat().st_mtime))
                 except OSError:
                     updated = ""
                 items.append({
                     "cli_id": cli_id,
                     "session_id": "",
                     "updated_at": updated,
-                    "folder": str(latest.resolve()),
+                    "folder": str(cli_dir.resolve()),
                 })
         items.sort(key=lambda item: item["updated_at"], reverse=True)
         return items[:limit]

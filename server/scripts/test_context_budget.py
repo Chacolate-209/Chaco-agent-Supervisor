@@ -59,11 +59,14 @@ def test_current_turn_consultation_is_temporarily_pinned() -> None:
     assert_true(len(kept) < len(ids), "nothing was folded")
 
 
-def test_next_turn_opens_five_most_recent_blocks() -> None:
+def test_next_turn_selects_relevant_summaries_and_only_opens_explicit_blocks() -> None:
     processor, ids = _processor_with_blocks(consult_last=True)
     processor._checked_context_block_ids = []
-    keep = processor._default_block_ids_to_open()
-    assert_true(keep == ids[:5], f"five most recent blocks should open: {keep}")
+    summary, full = processor._fit_context_blocks_to_budget(10000, query="块3")
+    assert_true("块3" in summary and "块0" not in summary, summary)
+    assert_true(full == "None", full)
+    assert_true(processor._explicit_block_ids(f"读资料块 #{ids[3]}") == [ids[3]], "explicit reference lost")
+    assert_true(processor._get_context_block_ids() == ids, "old blocks were removed")
 
 
 def test_old_consultation_has_no_folding_exemption() -> None:
@@ -142,6 +145,14 @@ def test_history_budget_keeps_user_and_truncates_ai() -> None:
     for record in records[1:]:
         assert_true(record["user_input"] in text, "a user message was truncated")
     assert_true("答" * 800 not in text, "assistant text was not truncated")
+    assert_true(text.count("用户：") == 3, "long replies crowded out dialogue turns that fit")
+
+    with patch(
+        "server.app.core_tool.core.main_manager.history_manager.history_manager.get_recent_records",
+        return_value=[{"user_input": "问" * 1000, "assistant_response": "答"}],
+    ):
+        text = processor._build_budgeted_history(max_chars=100)
+    assert_true(len(text) == 100 and text.endswith("…"), "clipped turn needs an explicit marker")
 
 
 def test_context_limit_env_override() -> None:
@@ -160,7 +171,7 @@ def test_workbench_role_removed_from_prompt() -> None:
 def main() -> int:
     test_budget_folds_bottom_blocks_first()
     test_current_turn_consultation_is_temporarily_pinned()
-    test_next_turn_opens_five_most_recent_blocks()
+    test_next_turn_selects_relevant_summaries_and_only_opens_explicit_blocks()
     test_old_consultation_has_no_folding_exemption()
     test_128k_context_uses_40k_64k_hysteresis()
     test_delegate_execute_result_becomes_an_open_block()

@@ -100,7 +100,7 @@ async def stream_cli_run_events(run_id: str):
     from server.app.core_tool.delegate_agent.cli_events import cli_run_event_store
 
     try:
-        after = max(0, int(request.args.get("after") or 0))
+        after = max(0, int(request.args.get("after") or 0), int(request.headers.get("Last-Event-ID") or 0))
     except (TypeError, ValueError):
         return jsonify({"success": False, "message": "invalid after sequence"}), 400
 
@@ -112,11 +112,12 @@ async def stream_cli_run_events(run_id: str):
             events = cli_run_event_store.read(run_id, after=after, limit=500)
             for event in events:
                 after = max(after, int(event.get("seq") or after))
-                yield f"event: cli_event\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
+                yield f"id: {after}\nevent: cli_event\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
             if any(
                 str(item.get("status") or "").lower() in {"completed", "failed", "cancelled"}
                 for item in events
             ):
+                yield "event: finished\ndata: {}\n\n"
                 break
             yield ": heartbeat\n\n"
             await asyncio.sleep(0.35)
@@ -861,11 +862,6 @@ async def list_conversation_scheduled_agents(conversation_id: str):
         if not cid:
             return jsonify({"success": False, "message": "conversation_id is required"}), 400
         agents = conversation_agent_store.list_scheduled_agents(cid)
-        for agent in agents:
-            slot = str(agent.get("agent_slot_id") or "").strip()
-            agent["recent_messages"] = (
-                conversation_agent_store.list_messages(cid, slot, limit=50) if slot else []
-            )
         return jsonify({"success": True, "conversation_id": cid, "agents": agents}), 200
     except Exception as e:
         logger.error(f"list scheduled agents failed: {e}")
@@ -887,13 +883,19 @@ async def get_conversation_agent_thread(conversation_id: str, agent_slot_id: str
             return jsonify({"success": False, "message": "thread not found"}), 404
         limit = int(request.args.get("limit") or 200)
         turn_id = str(request.args.get("turn_id") or "").strip()
+        task_id = str(request.args.get("task_id") or "").strip()
+        attempt = conversation_agent_store.get_task_package(cid, task_id) if task_id else None
+        if task_id:
+            if not attempt or attempt.get("agent_slot_id") != slot:
+                return jsonify({"success": False, "message": "执行记录不存在"}), 404
+            turn_id = str(attempt.get("turn_id") or task_id)
         include_native = str(request.args.get("include_native") or "0").strip().lower() not in {"0", "false", "no"}
         native_payload = _sync_and_fetch_native_history(
             conversation_id=cid,
             agent_slot_id=slot,
             thread=thread,
             limit=limit,
-            include_native=include_native,
+            include_native=include_native and not turn_id,
         )
         thread = conversation_agent_store.get_thread(cid, slot) or thread
         messages = conversation_agent_store.list_messages(
@@ -919,13 +921,14 @@ async def get_conversation_agent_thread(conversation_id: str, agent_slot_id: str
                     "last_turn_id": thread.get("last_turn_id"),
                     "last_task_title": thread.get("last_task_title"),
                     "updated_at": thread.get("updated_at"),
-                    "status": thread.get("status"),
+                    "status": attempt.get("status") if attempt else thread.get("status"),
+                    "current_attempt": bool(attempt and str(thread.get("last_task_id") or "") == task_id),
                     "native_bound": bool(str(thread.get("native_session_id") or "").strip()),
                     "native_session_source": thread.get("native_session_source") or "",
                     "native_session_generation": int(thread.get("native_session_generation") or 0),
                     "native_session_reset_reason": thread.get("native_session_reset_reason") or "",
-                    "cli_run_id": thread.get("cli_run_id") or "",
-                    "cli_run_ids": list(thread.get("cli_run_ids") or []),
+                    "cli_run_id": (attempt.get("cli_run_id") if attempt else thread.get("cli_run_id") if not turn_id else "") or "",
+                    "cli_run_ids": list(thread.get("cli_run_ids") or []) if not turn_id else [],
                 },
                 "messages": display_messages,
                 "native": {
@@ -1030,11 +1033,13 @@ async def open_conversation_agent_terminal(conversation_id: str, agent_slot_id: 
         )
 
         body = await request.get_json(force=True, silent=True) or {}
+        expected_task_id = str(body.get("task_id") or "").strip()
         result = await interactive_terminal_manager.open(
             conversation_id=conversation_id,
             agent_slot_id=agent_slot_id,
             rows=int(body.get("rows") or 30),
             cols=int(body.get("cols") or 100),
+            expected_task_id=expected_task_id,
         )
         return jsonify(result), 200
     except LookupError as exc:
@@ -1056,7 +1061,11 @@ async def close_conversation_agent_terminal(conversation_id: str, agent_slot_id:
             interactive_terminal_manager,
         )
 
-        closed = await interactive_terminal_manager.close(conversation_id, agent_slot_id)
+        body = await request.get_json(silent=True)
+        terminal_id = str(body.get("terminal_id") or "").strip() if isinstance(body, dict) else ""
+        closed = await interactive_terminal_manager.close(
+            conversation_id, agent_slot_id, expected_terminal_id=terminal_id
+        )
         return jsonify({"success": True, "closed": closed}), 200
     except Exception as exc:
         logger.error("close interactive terminal failed: %s", exc)

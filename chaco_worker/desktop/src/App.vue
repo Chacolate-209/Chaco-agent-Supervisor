@@ -396,6 +396,17 @@ async function ensureWorkerToken() {
   } catch { /* browser preview */ }
   return true;
 }
+const workspaceRoot = computed(() => String(((worker.value.workspace as Record<string, unknown>) || {}).root || ""));
+async function openWorkerWorkspace() {
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    if (!workspaceRoot.value) throw new Error("工作区路径还没同步，请先刷新");
+    await invoke("open_shortcut_target", { path: workspaceRoot.value });
+  } catch (error) {
+    notice.value = error instanceof Error ? error.message : String(error);
+  }
+}
+
 async function diagnoseExecutors() {
   try {
     const raw = (await workerApi("/v1/panel/executors/diagnose")) as Record<string, unknown>;
@@ -1736,6 +1747,10 @@ watch([tab, notice], () => { if (!isCaptureOverlay) void fitNativeWindow(); }, {
             <label><input v-model="settings.announcerEnabled" type="checkbox" @change="saveAnnouncerPreferences" /> OPERATION ANNOUNCER</label>
             <input v-model.number="settings.announcerVolume" type="range" min="0" max="1" step="0.05" :disabled="!settings.announcerEnabled" aria-label="播报音量" @change="saveAnnouncerPreferences" />
           </div>
+          <div class="token-row">
+            <button class="icon-button" type="button" title="在资源管理器中打开工作区" aria-label="打开工作区" @click="openWorkerWorkspace">▤</button>
+            <span class="ws-path" :title="workspaceRoot">{{ workspaceRoot || '工作区路径未同步' }}</span>
+          </div>
           <label class="service-settings"><input v-model="settings.autoStartWorker" type="checkbox" @change="toggleAutoStartWorker" /> 自动启动本机 Worker</label>
           <label class="service-settings"><input v-model="settings.panelAutostart" type="checkbox" @change="togglePanelAutostart" /> 开机启动面板</label>
         </div>
@@ -1867,6 +1882,7 @@ watch([tab, notice], () => { if (!isCaptureOverlay) void fitNativeWindow(); }, {
                     <div class="agent-section-head">
                       <span>本机执行器</span>
                       <em>{{ defaultCli ? `默认 ${defaultCli}` : "未选择" }}</em>
+                      <button class="micro-button" type="button" title="在资源管理器中打开工作区" @click="openWorkerWorkspace">打开工作区</button>
                       <button class="micro-button" type="button" title="检查 CLI 探测结果" @click="diagnoseExecutors">诊断</button>
                     </div>
                     <article v-for="agent in localAgents" :key="agent.id" class="status-card agent-card" :class="{ unavailable: !agent.available }">

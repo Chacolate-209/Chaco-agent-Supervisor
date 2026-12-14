@@ -125,7 +125,10 @@ const openNotice = (notice) => {
   border-left: 3px solid #5eead4;
   background: linear-gradient(135deg, rgba(8, 26, 42, 0.96), rgba(6, 17, 30, 0.94));
   box-shadow: 0 10px 24px rgba(1, 8, 18, 0.32), inset 0 0 0 1px rgba(255, 255, 255, 0.04);
-  color: var(--tech-text);
+  /* The card keeps its dark metal surface in both themes, so its base text
+     colour must stay light: inheriting the page ink (#222a2e) made the whole
+     reminder unreadable on this background. */
+  color: #edf6fb;
   pointer-events: auto;
   backdrop-filter: blur(10px);
   clip-path: polygon(0 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%);
@@ -191,8 +194,11 @@ const openNotice = (notice) => {
   border: 0;
   background: transparent;
   /* The card keeps its dark metal surface in both themes; inheriting the
-     page text colour made the reminder body unreadable. */
-  color: #edf6fb;
+     page text colour made the reminder body unreadable.  The fill colour is
+     pinned too: a themed -webkit-text-fill-color would otherwise win over
+     `color` for text painting. */
+  color: #edf6fb !important;
+  -webkit-text-fill-color: #edf6fb;
   font: inherit;
   font-size: 13px;
   line-height: 1.5;

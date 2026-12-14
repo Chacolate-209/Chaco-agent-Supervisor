@@ -10,7 +10,7 @@ from typing import Dict, Any, List, Optional
 logger = logging.getLogger(__name__)
 
 _RECOVERABLE_INFORMATION_TOOLS = frozenset(
-    {"memory_search", "memory_timeline", "check"}
+    {"memory_search", "memory_timeline", "session_memory", "check"}
 )
 
 #: How many independent new packages one response may dispatch at once.
@@ -691,7 +691,9 @@ class TaskProcessor(RouteGuardrailMixin):
                 break
         return merged
 
-    def _rank_block_ids_by_query(self, query_text: str, candidate_ids: List[int]) -> List[int]:
+    def _rank_block_ids_by_query(
+        self, query_text: str, candidate_ids: List[int], *, include_context_files: bool = True,
+    ) -> List[int]:
         query = str(query_text or "").strip()
         if not candidate_ids:
             return []
@@ -700,12 +702,22 @@ class TaskProcessor(RouteGuardrailMixin):
 
         identifier_terms = self._dedupe_anchor_terms(
             self._extract_identifier_terms(query, limit=8)
-            + self._extract_file_anchor_terms(self._get_context_file_names(), limit=4),
+            + (self._extract_file_anchor_terms(self._get_context_file_names(), limit=4) if include_context_files else []),
             limit=8,
         )
         topic_terms = self._extract_topic_terms(query, limit=6)
         referential = any(marker in query for marker in _KNOWLEDGE_ANCHOR_REFERENTIAL_MARKERS)
         query_lower = query.lower()
+        # Chinese requests often wrap the useful noun in a verb phrase
+        # ("使用学院模板", "参考之前方案"). Exact segment matching misses
+        # those phrases, so add a conservative 3-character overlap signal.
+        # Three characters avoids the noisy two-character matches common in
+        # long conversational text.
+        compact_han_query = "".join(re.findall(r"[\u4e00-\u9fff]", query))[:160]
+        query_han_trigrams = {
+            compact_han_query[index:index + 3]
+            for index in range(max(0, len(compact_han_query) - 2))
+        }
         scored = []
 
         for recency_rank, block_id in enumerate(candidate_ids):
@@ -749,6 +761,10 @@ class TaskProcessor(RouteGuardrailMixin):
 
             if query_lower and query_lower in lower_text:
                 lexical_score += 10
+            if query_han_trigrams:
+                matched_trigrams = sum(1 for item in query_han_trigrams if item in searchable_text)
+                if matched_trigrams:
+                    lexical_score += min(12, 4 + matched_trigrams * 2)
 
             score = lexical_score
             if referential and lexical_score > 0:
@@ -785,11 +801,51 @@ class TaskProcessor(RouteGuardrailMixin):
         if _MODULE_BLOCK_CONSUMPTION.get(tool_name, "none") == "none":
             return []
         current_ids = self._get_context_block_ids()
+        if tool_name == "final_answer":
+            turn = getattr(self, "_context_turn_seq", 0)
+            current_results = []
+            for block_id in current_ids:
+                block = self.data_manager.get_block(block_id)
+                metadata = block.metadata if block and isinstance(block.metadata, dict) else {}
+                if (
+                    turn
+                    and int(metadata.get("created_turn_seq") or 0) == turn
+                    and bool(metadata.get("result_block"))
+                ):
+                    current_results.append(block_id)
+
+            # ``check`` may open a child chunk rather than its top-level block.
+            # Keep that exact opened chunk, unless its parent is already present
+            # as a current-turn result and would duplicate the same body.
+            result_top_ids = {
+                int((self.data_manager.get_block(bid).parent_id or bid))
+                for bid in current_results
+                if self.data_manager.get_block(bid)
+            }
+            opened = []
+            for block_id in self._checked_context_block_ids:
+                block = self.data_manager.get_block(block_id)
+                if block is None or int(block.parent_id or block.id) in result_top_ids:
+                    continue
+                if block_id not in opened:
+                    opened.append(block_id)
+
+            fixed_ids = self._merge_block_ids(current_results, opened, limit=16)
+            fixed_top_ids = {
+                int((self.data_manager.get_block(bid).parent_id or bid))
+                for bid in fixed_ids
+                if self.data_manager.get_block(bid)
+            }
+            matched = self._select_relevant_block_ids(
+                query_text,
+                exclude_ids=list(fixed_top_ids),
+                limit=min(5, max(0, 16 - len(fixed_ids))),
+            )
+            return self._merge_block_ids(fixed_ids, matched, limit=16)
         if tool_name in {
             "memory_search",
             "memory_timeline",
             "check",
-            "final_answer",
         }:
             return current_ids
         if tool_name == "delegate_agent":
@@ -803,7 +859,7 @@ class TaskProcessor(RouteGuardrailMixin):
             )
             return [
                 bid for bid in self._merge_block_ids(current_ids, supplemental_ids, limit=10)
-                if self.data_manager.get_block(bid).source != ROLE_DESIGN_SOURCE
+                if self.data_manager.get_block(bid).source not in {ROLE_DESIGN_SOURCE, "session_memory", "chat_history"}
             ]
         return current_ids
 
@@ -947,11 +1003,18 @@ class TaskProcessor(RouteGuardrailMixin):
             return {
                 "query": query,
                 "range": str(task_plan.get("range") or "").strip(),
+                "mode": str(task_plan.get("mode") or "").strip().lower(),
+                "scope": str(task_plan.get("scope") or "").strip().lower(),
+                "keyword": str(task_plan.get("keyword") or "").strip(),
+                "clock": str(task_plan.get("clock") or "").strip(),
+                "before_id": task_plan.get("before_id"),
             }
         if tool_name == "session_memory":
             return {
-                "operation": str(task_plan.get("operation") or "list").strip().lower(),
-                "text": str(task_plan.get("text") or "").strip(),
+                "operation": str(task_plan.get("operation") or "note").strip().lower(),
+                "note_action": str(task_plan.get("note_action") or "read").strip().lower(),
+                "file_ref": str(task_plan.get("file_ref") or "").strip(),
+                "text": str(task_plan.get("text") or ""),
                 "memory_id": str(task_plan.get("memory_id") or "").strip(),
             }
         if tool_name == "schedule":
@@ -1367,6 +1430,9 @@ class TaskProcessor(RouteGuardrailMixin):
         if task_out is not None:
             if task_out.next_context.append_block_ids:
                 self._set_context_block_ids(task_out.next_context.append_block_ids, append=True)
+                self._touch_context_blocks(task_out.next_context.append_block_ids)
+                if task_out.source == "knowledge_agent":
+                    self._open_result_blocks(task_out.next_context.append_block_ids)
             if task_out.next_context.append_file_names:
                 self._set_context_file_names(task_out.next_context.append_file_names, append=True)
             return
@@ -1420,8 +1486,14 @@ class TaskProcessor(RouteGuardrailMixin):
         if ids:
             self._set_context_block_ids(ids, append=True)
             self._touch_context_blocks(ids)
+            if result.get("source") in {"memory_search", "memory_timeline", "session_memory"}:
+                self._open_result_blocks(ids)
         if file_names:
             self._set_context_file_names(file_names, append=True)
+
+    def _open_result_blocks(self, ids: List[int]) -> None:
+        checked = getattr(self, "_checked_context_block_ids", []) or []
+        self._checked_context_block_ids = self._merge_block_ids(ids, checked, limit=32)
 
     @staticmethod
     def _normalize_memory_reference_items(items: object) -> List[Dict[str, Any]]:
@@ -1921,17 +1993,16 @@ class TaskProcessor(RouteGuardrailMixin):
             "任务产物和调度结果都不在这里）：",
             "- 这只是资料索引。文件出现在这里，不代表用户要求处理它；不要因为看到文件就主动建任务、"
             "派智能体或展开全文。",
-            "- 只有当前请求明确涉及某份材料，或完成请求确实需要它时，才让 Toolkit 读取、整理或复制；"
-            "需要更完整的清单时调用 list_files。",
+            "- 要读取或定位这里的资料时，使用 delegate_agent(agent=toolkit)。",
         ]
         for _, rel, kind, size in shown:
             suffix = f" · {size}" if size else ""
             lines.append(f"- materials/{rel} · {kind}{suffix}")
         if len(rows) > len(shown):
-            lines.append(f"- 另有 {len(rows) - len(shown)} 项未列出，需要时调用 list_files。")
+            lines.append(f"- 另有 {len(rows) - len(shown)} 项未列出。")
         rendered = "\n".join(lines)
         if len(rendered) > 12000:
-            return rendered[:11970] + "\n- （资料索引过长，已截断；需要时调用 list_files。）"
+            return rendered[:11970] + "\n- （资料索引已截断。）"
         return rendered
 
     def _package_turn_usage(self, package_id: str) -> Dict[str, int]:
@@ -2011,6 +2082,14 @@ class TaskProcessor(RouteGuardrailMixin):
             last = disk.get("last_turn_result") if isinstance(disk.get("last_turn_result"), dict) else {}
             last_status = str(last.get("status") or "").strip().lower()
             last_summary = str(last.get("summary") or "").strip()[:120]
+            package_state = disk.get("package_state") or {}
+            audit = package_state.get("audit") or {}
+            audit_text = ""
+            if audit:
+                audit_label = "待复核" if audit.get("stale") else str(audit.get("status") or "")
+                audit_text = f"｜审计：{audit_label}"
+                if audit.get("issues"):
+                    audit_text += f"（{len(audit['issues'])} 项待修）"
             if last_status == "failed":
                 last_summary = f"失败：{last_summary}" if last_summary else "失败"
             elif last_status == "interrupted":
@@ -2028,6 +2107,7 @@ class TaskProcessor(RouteGuardrailMixin):
                 f"｜上次：{last_summary}"
                 f"{runtime_text}"
                 f"{usage_text}"
+                + audit_text
                 + notice_text
                 + question_text
             )
@@ -2196,7 +2276,7 @@ class TaskProcessor(RouteGuardrailMixin):
         name_map = {
             "memory_search": "记忆检索",
             "memory_timeline": "时间记忆",
-            "session_memory": "会话短期记忆",
+            "session_memory": "主管仓库与笔记",
             "delegate_agent": "执行调度",
             "role_builder": "角色生成",
             "schedule": "日程",
@@ -2303,9 +2383,9 @@ class TaskProcessor(RouteGuardrailMixin):
         a_value = max(2000, min(a_value, b_value - 1000))
         return a_value, b_value
 
-    def _default_block_ids_to_open(self, limit: int = 5) -> List[int]:
-        """A new user turn opens only the most recently touched Blocks."""
-        return self._get_context_block_ids()[: max(0, int(limit))]
+    def _explicit_block_ids(self, query: str) -> List[int]:
+        ids = re.findall(r"(?:资料块\s*#?\s*|(?<!\w)#)(\d+)\b", query or "")
+        return [bid for bid in self._normalize_block_ids(ids) if self.data_manager.get_block(bid)]
 
     def _touch_context_blocks(
         self,
@@ -2379,7 +2459,7 @@ class TaskProcessor(RouteGuardrailMixin):
             if remaining <= 0:
                 break
             if len(line) > remaining:
-                lines.append(line[:remaining] + "...")
+                lines.append(line[:remaining])
                 break
             lines.append(line)
             used += len(line) + 1
@@ -2387,6 +2467,8 @@ class TaskProcessor(RouteGuardrailMixin):
 
     def _build_budgeted_history(self, *, max_chars: int, max_turns: int = 5) -> str:
         """Recent dialogue under a hard budget: users intact, AI truncated."""
+        if max_chars <= 0:
+            return ""
         try:
             from server.app.core_tool.core.main_manager.history_manager import history_manager
 
@@ -2405,20 +2487,30 @@ class TaskProcessor(RouteGuardrailMixin):
                 rows.append({"user": user, "ai": assistant})
         if not rows:
             return ""
-        user_chars = sum(len(row["user"]) for row in rows)
-        ai_budget = max(120, int(max_chars) - user_chars)
-        per_ai = max(80, ai_budget // max(1, len(rows)))
-        lines = [
-            f"用户：{row['user']}\n助手：{row['ai'][:per_ai]}"
-            for row in rows
-        ]
-        text = "\n".join(lines)
-        while len(text) > max_chars and len(lines) > 1:
-            lines.pop(0)  # drop the oldest dialogue whole; never cut user text
-            text = "\n".join(lines)
-        if len(text) > max_chars:
-            text = text[:max_chars]
-        return text
+        selected = []
+        reserved = 0
+        for row in reversed(rows):
+            prefix = f"用户：{row['user']}\n助手："
+            cost = len(prefix) + 1 + min(48, len(row["ai"]))
+            if reserved + cost > max_chars:
+                if not selected:
+                    excerpt = prefix + row["ai"]
+                    if len(excerpt) <= max_chars:
+                        return excerpt
+                    return excerpt[:max_chars - 1] + "…"
+                break
+            selected.append((prefix, row["ai"]))
+            reserved += cost
+        left = max_chars - sum(len(prefix) + 1 for prefix, _ in selected)
+        lines = []
+        for index, (prefix, reply) in enumerate(reversed(selected)):
+            size = min(len(reply), left // (len(selected) - index))
+            shown = reply[:size]
+            if 0 < size < len(reply):
+                shown = shown[:-1] + "…"
+            lines.append(prefix + shown)
+            left -= len(shown)
+        return "\n".join(lines)
 
     def _fit_context_blocks_to_budget(
         self,
@@ -2426,11 +2518,20 @@ class TaskProcessor(RouteGuardrailMixin):
         *,
         a_tokens: int | None = None,
         b_tokens: int | None = None,
+        query: str = "",
     ) -> tuple[str, str]:
         """Apply A/B hysteresis and fold least-recently-touched Blocks first."""
         from server.app.core_tool.core.role_builder_tool import ROLE_DESIGN_SOURCE
 
         ids = self._get_context_block_ids()
+        current_turn = getattr(self, "_context_turn_seq", 0)
+        current_ids = [
+            bid for bid in ids
+            if current_turn and self.data_manager.get_block(bid).metadata.get("created_turn_seq") == current_turn
+        ]
+        current_set = set(current_ids)
+        older = [bid for bid in ids if bid not in current_set]
+        relevant_old_ids = self._rank_block_ids_by_query(query, older, include_context_files=False)[:5] if query else []
         position = {block_id: index for index, block_id in enumerate(ids)}
         checked = []
         for checked_id in getattr(self, "_checked_context_block_ids", []) or []:
@@ -2457,13 +2558,22 @@ class TaskProcessor(RouteGuardrailMixin):
                 if bid in self._turn_pinned_block_ids and self.data_manager.get_block(bid).source == ROLE_DESIGN_SOURCE
             ]
             skill = self.data_manager.render_blocks(skill_ids, max_chars=max(0, budget - 128))
-            summary = self._render_context_block_summaries(
-                ids, max_chars=min(14000, max(0, budget - len(skill) - 2))
-            ) or "（无）"
+            summary_budget = min(3600, max(0, (budget - len(skill)) // 3))
+            active_ids = self._merge_block_ids(
+                [int(self.data_manager.get_block(bid).parent_id or bid) for bid in checked],
+                current_ids, limit=32,
+            )
+            summary = self._render_context_block_summaries(active_ids, max_chars=summary_budget)
+            old_summary = self._render_context_block_summaries(
+                [bid for bid in relevant_old_ids if bid not in active_ids],
+                max_chars=min(1000, max(0, summary_budget - len(summary) - 1)),
+            )
+            summary = "\n".join(part for part in (summary, old_summary) if part) or "（无）"
             other_ids = [bid for bid in checked if bid not in skill_ids]
+            full_budget = max(0, budget - len(skill) - len(summary) - 2)
             full = (
-                self.data_manager.render_blocks(other_ids, max_chars=max(0, budget - len(skill) - 2))
-                if other_ids else ""
+                self.data_manager.render_blocks(other_ids, max_chars=full_budget)
+                if other_ids and full_budget else ""
             )
             return summary, "\n\n".join(part for part in (skill, full) if part) or "None"
 
@@ -2514,6 +2624,7 @@ class TaskProcessor(RouteGuardrailMixin):
         data_pool_status = f"资料池：已收集 {len(selectable_ids)} 个资料块"
         if not selectable_ids:
             data_pool_status += "（还没有已选资料块，不要用 check 展开）"
+        conversation_workspace = ""
         try:
             from server.app.core_tool.delegate_agent.agent_threads import conversation_agent_store
 
@@ -2521,13 +2632,17 @@ class TaskProcessor(RouteGuardrailMixin):
                 str(self.current_conversation_id or "")
             )
             data_pool_status += "\n会话工作区（CLI 的工作目录）：" + (
-                conversation_workspace or "未设置（派发写文件的任务前必须先让用户选目录）"
+                conversation_workspace or "尚未分配（首次派单时会自动创建）"
             )
         except Exception:
             pass
         materials_inventory = self._render_supervisor_materials_inventory()
         if materials_inventory:
             data_pool_status += "\n" + materials_inventory
+        from server.app.core_tool.core.supervisor_library import render_library_inventory
+
+        data_pool_status += "\n" + render_library_inventory(conversation_workspace)
+        data_pool_status += "\n当前会话笔记可用 session_memory(operation=note) 读取。"
         try:
             from server.app.core_tool.core.main_manager.conversation_memory import (
                 conversation_memory_store,
@@ -2581,8 +2696,7 @@ class TaskProcessor(RouteGuardrailMixin):
         except Exception:
             pass
 
-        # Budget: measure the prompt without history/blocks, then split the
-        # remainder between a small dialogue window and block text.
+        # Reserve room for dialogue, then give its unused space back to blocks.
         skeleton = current_prompt_template.format(
             data_pool_status=data_pool_status,
             context_block_data="（无）",
@@ -2592,27 +2706,21 @@ class TaskProcessor(RouteGuardrailMixin):
             think_history=think_history,
         )
         available = max(0, self._supervisor_context_limit_chars() - len(skeleton))
-        # Ordinary context window: 10-15 recent turns under a hard char
-        # (≈token) cap.  Older turns are folded into the conversation memory by
-        # the background compressor rather than silently dropped.
-        history_turns = max(6, min(15, int(os.getenv("CHACO_HISTORY_TURNS", "12"))))
+        history_turns = max(6, min(60, int(os.getenv("CHACO_HISTORY_TURNS", "24"))))
         history_budget = min(
-            max(400, int(os.getenv("CHACO_HISTORY_BUDGET_CHARS", "3000"))),
-            max(200, int(available * 0.3)),
+            max(400, int(os.getenv("CHACO_HISTORY_BUDGET_CHARS", "12000"))),
+            int(available * 0.5),
         )
-        block_budget = max(0, available - history_budget)
+        history = self._build_budgeted_history(max_chars=history_budget, max_turns=history_turns)
+        block_budget = max(0, available - len(history))
         a_tokens, b_tokens = self._block_context_thresholds()
         context_block_data, checked_context_data = self._fit_context_blocks_to_budget(
             block_budget,
             a_tokens=a_tokens,
             b_tokens=b_tokens,
+            query=user_input,
         )
-        conversation_history = (
-            self._build_budgeted_history(
-                max_chars=history_budget, max_turns=history_turns
-            )
-            or "（无）"
-        )
+        conversation_history = history or "（无）"
         full_prompt = current_prompt_template.format(
             data_pool_status=data_pool_status,
             context_block_data=context_block_data,
@@ -2872,7 +2980,7 @@ class TaskProcessor(RouteGuardrailMixin):
         if tool_name in self.available_tools:
             return self.available_tools[tool_name](task_plan, user_input)
         else:
-            return self._build_agent_response(
+                    return self._build_agent_response(
                 success=False,
                 message=f"Unknown tool selected: {tool_name}",
                 steps=[],
@@ -2900,9 +3008,11 @@ class TaskProcessor(RouteGuardrailMixin):
             current_ids = self._resolve_module_block_ids("check", query_text)
             if requested_ids:
                 ids = requested_ids
+            elif params.get("block_ids"):
+                ids = []
             else:
                 ranked_ids = self._rank_block_ids_by_query(query_text, current_ids)
-                ids = ranked_ids or current_ids
+                ids = ranked_ids[:4]
 
             if not ids:
                 selectable_ids = self.data_manager.get_selectable_ids()
@@ -2929,9 +3039,7 @@ class TaskProcessor(RouteGuardrailMixin):
                 return self._build_agent_response(
                     success=False,
                     message=(
-                        "No selected context blocks available for check. "
-                        f"Do not retry check; next step should be `{redirect}` "
-                        "(choose source=memory when recalling memory)."
+                        f"未找到对应资料块。可改用明确的块号或关键词，或用 {redirect} 查找新资料。"
                     ),
                     steps=[],
                     source="check",
@@ -2995,26 +3103,27 @@ class TaskProcessor(RouteGuardrailMixin):
 
         selected_ids = self._resolve_module_block_ids("final_answer", user_input)
         data_sources: List[str] = []
-        mood_category = "calm"
-        mood_name = "平静"
+        mood_name = ""
         mood_prompt = ""
         mood_examples: List[str] = []
 
-        try:
-            from server.app.core_tool.core.main_manager.MoodSystem import mood_system
+        from server.app.prompt.chat_expression_config import is_expression_mood_enabled
 
-            mood_state = mood_system.get_current_state() or {}
-            mood_category = str(mood_state.get("mood_category") or "calm").strip().lower() or "calm"
-            mood_info = mood_state.get("mood_state") if isinstance(mood_state.get("mood_state"), dict) else {}
-            mood_name = str(mood_info.get("name") or "平静").strip() or "平静"
-            mood_prompt = str(mood_info.get("prompt") or "").strip()
-            mood_examples = [
-                str(item or "").strip()
-                for item in (mood_info.get("examples") or [])
-                if str(item or "").strip()
-            ][:2]
-        except Exception:
-            pass
+        if is_expression_mood_enabled():
+            try:
+                from server.app.core_tool.core.main_manager.MoodSystem import mood_system
+
+                mood_state = mood_system.get_current_state() or {}
+                mood_info = mood_state.get("mood_state") if isinstance(mood_state.get("mood_state"), dict) else {}
+                mood_name = str(mood_info.get("name") or "平静").strip() or "平静"
+                mood_prompt = str(mood_info.get("prompt") or "").strip()
+                mood_examples = [
+                    str(item or "").strip()
+                    for item in (mood_info.get("examples") or [])
+                    if str(item or "").strip()
+                ][:2]
+            except Exception:
+                pass
 
         try:
             from server.app.prompt.main_prompt import get_main_prompt_text
@@ -3134,14 +3243,45 @@ class TaskProcessor(RouteGuardrailMixin):
     def _session_memory(self, task_plan: Dict[str, Any], user_input: str) -> Dict[str, Any]:
         del user_input
         params = task_plan.get("params") if isinstance(task_plan.get("params"), dict) else {}
+        action = str(params.get("operation") or "note")
         try:
             from server.app.core_tool.core.main_manager.conversation_memory import (
                 conversation_memory_store,
             )
+            from server.app.core_tool.core.supervisor_library import read_library_file, save_library_file
 
+            reference = str(params.get("file_ref") or "")
+            if action == "save":
+                save_library_file(reference, str(params.get("text") or ""))
+                return self._build_agent_response(
+                    success=True, message=f"已保存 {reference}", source="session_memory",
+                    result={"file_ref": reference},
+                )
+            if action == "read" or (action == "note" and params.get("note_action", "read") == "read"):
+                if action == "note":
+                    title = "当前会话笔记"
+                    content = conversation_memory_store.render_context(self.current_conversation_id) or "当前会话暂无笔记。"
+                else:
+                    content = read_library_file(reference)
+                    title = reference
+                block_id = self.data_manager.add_data(
+                    content, data_type="document", source="session_memory",
+                    metadata={
+                        "skip_llm_summary": True,
+                        "summary_override": f"{title}（读取快照） · {content[:120]}",
+                    },
+                )
+                return self._build_agent_response(
+                    success=True, message=f"已读取 {title}，正文在资料块 #{block_id}。",
+                    source="session_memory", result={"data_block_ids": [block_id]},
+                )
+            if action == "note":
+                action = str(params.get("note_action") or "")
+                if action not in {"remember", "revise", "forget"}:
+                    raise ValueError("note_action 支持 read、remember、revise、forget")
             payload = conversation_memory_store.execute(
                 self.current_conversation_id,
-                operation=params.get("operation"),
+                operation=action,
                 text=params.get("text"),
                 memory_id=params.get("memory_id"),
             )
@@ -3278,6 +3418,9 @@ class TaskProcessor(RouteGuardrailMixin):
         params = task_plan.get("params", {}) or {}
         query_text = str(params.get("query") or user_input or "").strip()
         range_text = str(params.get("range") or "").strip()
+        scope = params.get("scope") or ""
+        if params.get("mode") == "chat" or any(params.get(key) for key in ("keyword", "clock", "before_id")):
+            return self._search_chat_history(params)
         try:
             plan = plan_timeline_query(query_text, range_text=range_text)
         except Exception:
@@ -3300,6 +3443,9 @@ class TaskProcessor(RouteGuardrailMixin):
                 end_date=plan.end_date.isoformat(),
                 sources=subquery.sources,
                 query=subquery.query,
+                conversation_id=None if scope == "all" else (
+                    getattr(self, "_history_conversation_id", "") or self.current_conversation_id
+                ),
             )
             subquery_payloads.append({
                 "query": subquery.query,
@@ -3313,7 +3459,7 @@ class TaskProcessor(RouteGuardrailMixin):
                 key = (
                     str(record.get("source") or ""),
                     str(record.get("time") or ""),
-                    str(record.get("text") or ""),
+                    str(record.get("record_id") or record.get("text") or ""),
                 )
                 if key in seen_records:
                     continue
@@ -3372,6 +3518,73 @@ class TaskProcessor(RouteGuardrailMixin):
             steps=[{"action": "timeline_plan", "subqueries": subquery_payloads}],
             source="memory_timeline",
             result=payload,
+        )
+
+    def _search_chat_history(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        from server.app.core_tool.core.main_manager.history_manager import history_manager
+        from server.app.core_tool.core.main_manager.memory_identity import get_memory_owner_session_id
+        from server.app.core_tool.knowledge_agent.time_data import resolve_range_text
+
+        keyword = str(params.get("keyword") or "").strip()[:160]
+        clock = str(params.get("clock") or "").strip()
+        if clock and not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?", clock):
+            return self._build_agent_response(
+                success=False, source="memory_timeline", message="clock 应为 HH:MM 或 HH:MM:SS。",
+            )
+        scope = params.get("scope") or ("all" if keyword or clock else "current")
+        if scope not in {"current", "all"}:
+            return self._build_agent_response(
+                success=False, source="memory_timeline", message="scope 应为 current 或 all。",
+            )
+        range_text = str(params.get("range") or "").strip()
+        dates = None
+        try:
+            if range_text or not (keyword or clock):
+                start, end = resolve_range_text(range_text, strict=True)
+                dates = (start.isoformat(), end.isoformat())
+        except ValueError:
+            return self._build_agent_response(
+                success=False, source="memory_timeline",
+                message="无法识别日期，请使用 YYYY-MM-DD、日期区间或「昨天」等时间词。",
+            )
+        conversation_id = getattr(self, "_history_conversation_id", "") or self.current_conversation_id
+        try:
+            before_id = int(params["before_id"]) if params.get("before_id") is not None else None
+            if before_id is not None and before_id <= 0:
+                raise ValueError("before_id")
+            rows = history_manager.search_dialogues(
+                session_id=get_memory_owner_session_id(),
+                conversation_id=conversation_id if scope == "current" else None,
+                dates=dates, keyword=keyword, clock=clock, before_id=before_id,
+            )
+        except (TypeError, ValueError):
+            return self._build_agent_response(
+                success=False, source="memory_timeline", message="before_id 应使用上一页返回的正整数。",
+            )
+        except Exception:
+            logger.exception("chat history lookup failed")
+            return self._build_agent_response(
+                success=False, source="memory_timeline", message="读取聊天历史失败。",
+            )
+        records = [
+            {key: row[key] for key in ("id", "timestamp", "conversation_id", "user_input", "assistant_response")}
+            for row in reversed(rows[:8])
+        ]
+        next_id = rows[7]["id"] if len(rows) > 8 else None
+        label = "所有会话" if scope == "all" else "当前会话"
+        summary = f"{label}聊天原文 · {records[0]['timestamp']} 至 {records[-1]['timestamp']}" if records else f"{label}没有匹配的聊天记录。"
+        block_ids = []
+        if records:
+            block_ids.append(self.data_manager.add_data(
+                records, data_type="memory_timeline", source="chat_history",
+                metadata={"skip_llm_summary": True, "summary_override": summary},
+            ))
+        message = f"{summary}，见资料块 #{block_ids[0]}。" if block_ids else summary
+        if next_id is not None:
+            message += f"查更早原文时沿用条件并传 before_id={next_id}。"
+        return self._build_agent_response(
+            success=bool(records), source="memory_timeline", message=message,
+            result={"scope": scope, "next_before_id": next_id, "data_block_ids": block_ids},
         )
 
     def _schedule(self, task_plan: Dict[str, Any], user_input: str) -> Dict[str, Any]:
@@ -3859,29 +4072,12 @@ class TaskProcessor(RouteGuardrailMixin):
             from server.app.core_tool.delegate_agent.task_packages import stable_task_package_store
 
             workspace_text = str(conversation_agent_store.get_conversation_workspace(conv_id) or "").strip()
-            disk = stable_task_package_store.load_package(workspace_text, package_id) if workspace_text else {}
-            if not isinstance(disk, dict) or not disk:
-                return {
-                    "success": False,
-                    "message": f"找不到任务包 {package_id}，无法审计。",
-                    "steps": [],
-                    "source": "delegate_agent.audit",
-                    "result": {"operation": "audit", "error": "package_not_found"},
-                }
-            turns = [item for item in (disk.get("turns") or []) if isinstance(item, dict)]
-            last_turn = turns[-1] if turns else {}
-            artifacts: List[str] = []
-            if last_turn:
-                turn_dir = Path(str(disk.get("task_dir") or "")) / "turns" / str(last_turn.get("turn_id") or "")
-                artifacts = []
-                for name in ("result.json", "artifacts.json"):
-                    try:
-                        payload = json.loads((turn_dir / name).read_text(encoding="utf-8"))
-                    except Exception:
-                        continue
-                    artifacts = [str(item) for item in (payload.get("files") or []) if str(item).strip()]
-                    if artifacts:
-                        break
+            try:
+                disk = stable_task_package_store.audit_snapshot(workspace_text, package_id, conv_id)
+            except (OSError, ValueError) as exc:
+                return self._build_agent_response(success=False, message=str(exc), source="delegate_agent.audit")
+            package_state = disk["package_state"]
+            artifacts = [str(Path(workspace_text) / name) for name in package_state["artifacts"]]
             contract = disk.get("contract") if isinstance(disk.get("contract"), dict) else {}
             delegate_request["audit_target"] = {
                 "package_id": package_id,
@@ -3896,32 +4092,8 @@ class TaskProcessor(RouteGuardrailMixin):
                 "constraints": list(contract.get("constraints") or disk.get("constraints") or []),
                 "artifacts": artifacts,
                 "module_workspace": workspace_text,
-                "latest_result": str((disk.get("last_turn_result") or {}).get("message") or "").strip()[:2000],
+                "latest_result": str(package_state.get("summary") or "").strip()[:2000],
             }
-
-        if operation == "execute" and package_id:
-            # The decision travels in this turn's query, so the old question no
-            # longer blocks the package.  It is also marked explicitly: the CLI
-            # must be able to tell "this is the answer" from an ordinary task.
-            try:
-                from server.app.core_tool.delegate_agent.agent_threads import (
-                    conversation_agent_store as _thread_store,
-                )
-                from server.app.core_tool.delegate_agent.task_packages import (
-                    stable_task_package_store as _package_store,
-                )
-
-                _workspace = _thread_store.get_conversation_workspace(conv_id)
-                if _workspace:
-                    _answered = _package_store.read_package_question(_workspace, package_id)
-                    if _answered:
-                        _question_text = str(_answered.get("question") or "").strip()[:200]
-                        query_text = (
-                            f"回答你上一轮的问题「{_question_text}」：{query_text}"
-                        )
-                    _package_store.clear_package_question(_workspace, package_id)
-            except Exception:
-                pass
 
         task_input = self._build_task_input(
             route="delegate_agent",
@@ -3963,11 +4135,21 @@ class TaskProcessor(RouteGuardrailMixin):
             if result_package_id:
                 self.think_pool[-1]["package_id"] = result_package_id
         if operation == "audit" and isinstance(result, dict):
+            audit_result = result.get("result") if isinstance(result.get("result"), dict) else {}
+            if result.get("success") and audit_result.get("status") in {"pass", "needs_fix", "blocked"}:
+                try:
+                    valid = stable_task_package_store.record_audit(
+                        workspace_text, package_id, conv_id, disk, audit_result
+                    )
+                    if not valid:
+                        raise ValueError("审计期间任务包或产物已变化，请重新审计。")
+                except (OSError, ValueError) as exc:
+                    result = self._build_agent_response(success=False, message=str(exc), source="delegate_agent.audit")
+                    audit_result = {}
             if result.get("success"):
                 self._clear_package_action(package_id)
             # The budget closing text must be able to quote the verdict, so keep
             # the structured status next to the human-readable outcome.
-            audit_result = result.get("result") if isinstance(result.get("result"), dict) else {}
             audit_status = str(audit_result.get("status") or "").strip().lower()
             if audit_status and self.think_pool:
                 self.think_pool[-1]["audit_status"] = audit_status
@@ -4293,9 +4475,7 @@ class TaskProcessor(RouteGuardrailMixin):
             )
             self._restore_conversation_blocks()
             self._context_turn_seq += 1
-            # Every new user turn starts from the five most recently touched
-            # Blocks. Consultation has no cross-turn exemption.
-            self._checked_context_block_ids = self._default_block_ids_to_open(5)
+            self._checked_context_block_ids = self._explicit_block_ids(user_input)
             self._turn_pinned_block_ids = set()
             self._memory_refs_by_block_id = {}
             self._current_turn_memory_refs = []

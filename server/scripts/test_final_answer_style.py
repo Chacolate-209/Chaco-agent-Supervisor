@@ -25,6 +25,10 @@ from server.app.prompt.final_answer_prompt import (
     build_final_answer_prompt,
     split_style_directives,
 )
+from server.app.prompt.main_prompt import (
+    get_basic_chat_prompt_text,
+    get_common_expression_contract_text,
+)
 
 PERSONA = "你的名字叫查可儿，是一位理性、可靠、做事利落的智能体主管。"
 DRAFT = "好的！我已经帮你整理好了。总的来说进展顺利，希望这份整理对你有帮助！"
@@ -54,6 +58,11 @@ def test_prompt_structure() -> None:
     assert "不用 Markdown 标题" in system, "style contract missing formatting bans"
     assert "希望…有帮助" in system, "style contract missing closing ban"
     assert "语气示例" in system, "style examples missing"
+    assert "足以回答当前问题的最短篇幅" in system, "shared concise-answer rule missing"
+    assert "不要套用固定汇报模板" in system, "task final became overly rigid"
+    contract = get_common_expression_contract_text()
+    assert contract in system, "final answer does not use the shared expression contract"
+    assert contract in get_basic_chat_prompt_text(), "basic chat does not use the shared expression contract"
 
     assert DRAFT in user_message, "draft must be in the user message"
     assert "用户：早" in user_message, "history must be in the user message"
@@ -130,12 +139,54 @@ def test_final_answer_call_is_a_rewrite() -> None:
     assert DRAFT in str(captured.get("message") or ""), captured
     assert DRAFT not in str(captured.get("prompt") or ""), captured
     assert "查可儿" in str(captured.get("prompt") or ""), captured
+    assert "当前表达状态" not in str(captured.get("prompt") or ""), captured
     assert result.get("message") == "日报整理好了，文件在 workspace/report.md。", result
+
+
+def test_final_answer_block_order() -> None:
+    from server.app.core_tool.core.task_processor import TaskProcessor
+
+    processor = TaskProcessor()
+    processor._context_turn_seq = 3
+
+    matched_id = processor.data_manager.add_data(
+        "学院模板的历史资料",
+        data_type="reference",
+        source="history",
+        metadata={"created_turn_seq": 1},
+    )
+    opened_id = processor.data_manager.add_data(
+        "本轮主动展开的补充资料",
+        data_type="reference",
+        source="opened",
+        metadata={"created_turn_seq": 2},
+    )
+    result_id = processor.data_manager.add_data(
+        "本轮执行产物",
+        data_type="delegate_result",
+        source="delegate_agent.execute",
+        metadata={"created_turn_seq": 3, "result_block": True},
+    )
+    non_result_id = processor.data_manager.add_data(
+        "本轮普通资料，不应仅因本轮创建而自动进入最终表达",
+        data_type="reference",
+        source="current-reference",
+        metadata={"created_turn_seq": 3},
+    )
+    processor._set_context_block_ids([result_id, non_result_id, opened_id, matched_id])
+    processor._checked_context_block_ids = [opened_id]
+
+    selected = processor._resolve_module_block_ids("final_answer", "使用学院模板")
+    assert selected[:2] == [result_id, opened_id], selected
+    assert matched_id in selected, selected
+    assert non_result_id not in selected, selected
 
 
 def main() -> None:
     test_prompt_structure()
+    test_style_directive_moves_to_system()
     test_final_answer_call_is_a_rewrite()
+    test_final_answer_block_order()
     print("final answer style tests passed")
 
 

@@ -12,7 +12,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from server.app.core_tool.delegate_agent.task_packages import StableTaskPackageStore
+from server.app.core_tool.delegate_agent.task_packages import PROTOCOL_VERSION, StableTaskPackageStore
 from server.app.core_tool.delegate_agent.agent_threads import ConversationAgentStore
 
 
@@ -46,7 +46,7 @@ def test_data_blocks_are_materialized_for_all_executors(tmp_path: Path) -> None:
     current_turn = Path(turn["current_turn_path"]).read_text(encoding="utf-8")
     assert str(manifest_path) in current_turn
     assert str(block_path) in current_turn
-    assert turn["protocol_version"] == "6"
+    assert turn["protocol_version"] == PROTOCOL_VERSION
 
 
 def test_delegate_materialization_reads_full_parent_block(tmp_path: Path) -> None:
@@ -121,11 +121,70 @@ def test_package_reuses_contract_and_appends_turns(tmp_path: Path) -> None:
     )
     assert second["package_id"] == first["package_id"]
     assert second["turn_id"] != first["turn_id"]
-    assert task_path.read_text(encoding="utf-8") == first_task_text
+    assert "## 最新进展" in task_path.read_text(encoding="utf-8")
+    assert first_task_text in task_path.read_text(encoding="utf-8")
     assert "继续补充验证" in Path(second["current_turn_path"]).read_text(encoding="utf-8")
     metadata = json.loads((Path(first["task_dir"]) / "package.json").read_text(encoding="utf-8"))
     assert metadata["turn_count"] == 2
     assert metadata["contract"]["title"] == contract["title"]
+
+
+def test_package_state_recovers_audit_and_materials(tmp_path: Path) -> None:
+    store = StableTaskPackageStore()
+    workspace = tmp_path / "project"
+    source = tmp_path / "input.txt"
+    source.write_text("old", encoding="utf-8")
+
+    def open_turn(query, *, package_id="", files=()):
+        return store.open_turn(
+            workspace_dir=workspace, conversation_id="conv-a", package_id=package_id,
+            query=query, contract={"title": query}, material_files=files,
+        )
+
+    def finish(turn, status="completed", files=()):
+        store.finalize_turn(
+            package_dir=turn["task_dir"], turn_id=turn["turn_id"], status=status,
+            result_payload={"message": "输出状态"}, files=files,
+        )
+
+    a = open_turn("A", files=[source])
+    handout = workspace / "handout.md"
+    handout.write_text("handout", encoding="utf-8")
+    finish(a, files=[str(handout)])
+    pid = a["package_id"]
+    snap = store.audit_snapshot(str(workspace), pid, "conv-a")
+    assert store.record_audit(str(workspace), pid, "conv-a", snap, {
+        "audit_id": "review-1", "status": "needs_fix", "summary": "还缺来源",
+        "issues": [{"problem": "缺数据来源", "evidence": "handout.md"}],
+    })
+    finish(open_turn("B"))
+    source.write_text("new", encoding="utf-8")
+    a2 = open_turn("回到 A 补齐来源", package_id=pid, files=[source, handout])
+    assert "缺数据来源" in Path(a2["task_path"]).read_text(encoding="utf-8")
+    assert "handout.md" in Path(a2["task_path"]).read_text(encoding="utf-8")
+    assert Path(a["gathered_files"][0]["dest"]).read_text(encoding="utf-8") == "old"
+    assert Path(a2["gathered_files"][0]["dest"]).read_text(encoding="utf-8") == "new"
+    assert Path(a2["gathered_files"][1]["dest"]) == handout
+    assert (Path(a["task_dir"]) / "turns" / a["turn_id"] / "CURRENT_TURN.md").is_file()
+    question_file = Path(a["task_dir"]) / "question.json"
+    question_file.write_text(json.dumps({"question": "用哪个来源？"}, ensure_ascii=False), encoding="utf-8")
+    slides = workspace / "slides.md"
+    slides.write_text("slides", encoding="utf-8")
+    finish(a2, files=[str(slides)])
+    retry = open_turn("用官方统计", package_id=pid)
+    finish(retry, "failed")
+    assert store.read_package_question(workspace, pid)["question"] == "用哪个来源？"
+    retry = open_turn("用官方统计", package_id=pid)
+    finish(retry)
+    assert not store.read_package_question(workspace, pid)
+
+    snapshot = store.audit_snapshot(str(workspace), pid, "conv-a")
+    assert set(snapshot["artifact_versions"]) == {"handout.md", "slides.md"}
+    assert store.record_audit(str(workspace), pid, "conv-a", snapshot, {"audit_id": "review-2", "status": "pass"})
+    handout.write_text("changed", encoding="utf-8")
+    a3 = open_turn("回到 A 检查文件", package_id=pid)
+    assert "待复核" in Path(a3["task_path"]).read_text(encoding="utf-8")
+    assert (Path(a["task_dir"]) / "turns" / a["turn_id"] / "audits" / "review-1.json").is_file()
 
 
 def test_package_cannot_cross_conversations(tmp_path: Path) -> None:
@@ -482,6 +541,8 @@ def main() -> None:
         test_delegate_materialization_reads_full_parent_block(Path(tmp))
     with tempfile.TemporaryDirectory() as tmp:
         test_package_reuses_contract_and_appends_turns(Path(tmp))
+    with tempfile.TemporaryDirectory() as tmp:
+        test_package_state_recovers_audit_and_materials(Path(tmp))
     with tempfile.TemporaryDirectory() as tmp:
         test_package_cannot_cross_conversations(Path(tmp))
     with tempfile.TemporaryDirectory() as tmp:

@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from server.app.core_tool.core.main_manager.history_manager import history_manager
+from server.app.core_tool.core.main_manager.memory_identity import get_memory_owner_session_id
 from server.app.core_tool.core.report_material_collector import collect_time_event_materials
 
 MAX_DAYS = 31
@@ -180,14 +181,14 @@ def _dialogue_records(
     end: date,
     *,
     query: str,
+    conversation_id: str | None = None,
 ) -> List[Dict[str, Any]]:
     records: List[Dict[str, Any]] = []
     for day in _iter_days(start, end):
         day_text = day.isoformat()
-        try:
-            rows = history_manager.get_daily_records_by_date(day_text)
-        except Exception:
-            rows = []
+        rows = history_manager.get_daily_records_by_date(
+            day_text, session_id=get_memory_owner_session_id(), conversation_id=conversation_id,
+        )
         for row in rows:
             if not isinstance(row, dict):
                 continue
@@ -216,7 +217,7 @@ def _dialogue_records(
 
 
 
-def resolve_range_text(value: Any) -> Tuple[date, date]:
+def resolve_range_text(value: Any, *, strict: bool = False) -> Tuple[date, date]:
     """Resolve a broad natural-language range without requiring ISO fields."""
     text = str(value or "").strip()
     dates = re.findall(r"\d{4}[-/.]\d{1,2}[-/.]\d{1,2}", text)
@@ -225,7 +226,9 @@ def resolve_range_text(value: Any) -> Tuple[date, date]:
         end = _iso_date(dates[-1])
         if start and end:
             return (start, end) if start <= end else (end, start)
-    explicit = _iso_date(text)
+        if strict:
+            raise ValueError("invalid date range")
+    explicit = _iso_date(dates[0] if strict and dates else text)
     if explicit:
         return explicit, explicit
     today = date.today()
@@ -255,6 +258,8 @@ def resolve_range_text(value: Any) -> Tuple[date, date]:
         return today.replace(day=1), today
     if "最近一个月" in normalized or "近一个月" in normalized:
         return today - timedelta(days=29), today
+    if strict and text:
+        raise ValueError("unrecognized date range")
     return today, today
 
 
@@ -265,6 +270,7 @@ def search_time_data(
     end_date: str = "",
     sources: Any = "all",
     query: str = "",
+    conversation_id: str | None = None,
 ) -> Dict[str, Any]:
     start, end = resolve_date_range(
         date_text=date_text,
@@ -283,7 +289,7 @@ def search_time_data(
             warnings.append(f"structured: {exc}")
     if "dialogue" in selected_sources:
         try:
-            records.extend(_dialogue_records(start, end, query=query))
+            records.extend(_dialogue_records(start, end, query=query, conversation_id=conversation_id))
         except Exception as exc:
             warnings.append(f"dialogue: {exc}")
     records.sort(key=lambda item: (str(item.get("time") or ""), str(item.get("source") or "")))

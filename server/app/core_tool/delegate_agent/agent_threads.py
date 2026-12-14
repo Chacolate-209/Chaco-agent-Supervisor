@@ -599,6 +599,8 @@ class ConversationAgentStore:
         conversation_id: str,
         agent_slot_id: str,
         cli_run_id: str,
+        *,
+        task_id: str = "",
     ) -> Optional[Dict[str, Any]]:
         run_id = str(cli_run_id or "").strip()
         with self._lock:
@@ -615,6 +617,11 @@ class ConversationAgentStore:
             thread["cli_run_ids"] = history[-24:]
             thread["updated_at"] = _utc_now()
             self._write_json(self._thread_path(conversation_id, agent_slot_id), thread)
+            if task_id:
+                record = self.get_task_package(conversation_id, task_id)
+                if record and record.get("agent_slot_id") == agent_slot_id:
+                    record["cli_run_id"] = run_id
+                    self._write_json(self._packages_dir(conversation_id) / f"{_safe_id(task_id)}.json", record)
             return thread
 
     def update_workspace_dir(
@@ -686,6 +693,8 @@ class ConversationAgentStore:
                 thread["updated_at"] = _utc_now()
                 if turn_id:
                     thread["last_turn_id"] = str(turn_id)
+                if role_n == "user":
+                    thread["last_turn_input"] = text_n[:240]
                 self._write_json(self._thread_path(conversation_id, agent_slot_id), thread)
             return msg
 
@@ -807,8 +816,11 @@ class ConversationAgentStore:
             thread = self.get_thread(cid, record["agent_slot_id"])
             if thread is not None:
                 thread["last_package_id"] = stable_package_id
+                thread["last_task_id"] = tid
                 thread["last_turn_id"] = stable_turn_id
                 thread["last_task_title"] = title
+                thread["last_turn_input"] = ""
+                thread["cli_run_id"] = ""
                 thread["updated_at"] = _utc_now()
                 self._write_json(self._thread_path(cid, record["agent_slot_id"]), thread)
         if conversation_agent_store.get_project_capture(cid):
@@ -920,8 +932,10 @@ class ConversationAgentStore:
                     "display_name": data.get("display_name") or data.get("agent_slot_id"),
                     "message_count": int(data.get("message_count") or 0),
                     "last_package_id": data.get("last_package_id") or "",
+                    "last_task_id": data.get("last_task_id") or "",
                     "last_turn_id": data.get("last_turn_id") or "",
                     "last_task_title": data.get("last_task_title") or "",
+                    "last_turn_input": data.get("last_turn_input") or "",
                     "updated_at": data.get("updated_at") or "",
                     "status": data.get("status") or "active",
                     "native_bound": bool(str(data.get("native_session_id") or "").strip()),

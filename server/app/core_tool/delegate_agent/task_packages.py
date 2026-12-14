@@ -5,7 +5,7 @@ The package is the durable task fact source. A CLI session still belongs to
 providers; each turn records which executor handled it.
 Executors see two primary files:
 
-* ``TASK.md`` -- stable task contract;
+* ``TASK.md`` -- task contract and current package state;
 * ``CURRENT_TURN.md`` -- the current incremental request.
 
 Everything under ``turns/`` is system audit data and is not required reading on
@@ -14,6 +14,7 @@ every invocation.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
@@ -30,7 +31,7 @@ from server.app.core_tool.core.policy_manifest import (
 
 
 PROTOCOL_SKILL_ID = "chaco-delegation-protocol"
-PROTOCOL_VERSION = "6"
+PROTOCOL_VERSION = "7"
 
 #: Full per-turn records kept per package; older turns keep only their results.
 TURN_RETENTION = 20
@@ -93,6 +94,11 @@ def _text(value: Any) -> str:
     return str(value or "").strip()
 
 
+def _contract_version(contract: Any) -> str:
+    encoded = json.dumps(contract or {}, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
 def _text_list(value: Any, *, limit: int = 30) -> List[str]:
     if isinstance(value, str):
         raw: Iterable[Any] = [value]
@@ -118,7 +124,7 @@ def _render_list(lines: List[str], title: str, values: Any) -> None:
     lines.extend(f"- {item}" for item in items)
 
 
-def render_task_markdown(package_id: str, contract: Dict[str, Any]) -> str:
+def render_task_markdown(package_id: str, contract: Dict[str, Any], state: Optional[Dict[str, Any]] = None) -> str:
     scope = contract.get("scope") if isinstance(contract.get("scope"), dict) else {}
     materials = contract.get("materials") if isinstance(contract.get("materials"), list) else []
     title = _text(contract.get("title")) or "未命名任务"
@@ -127,7 +133,7 @@ def render_task_markdown(package_id: str, contract: Dict[str, Any]) -> str:
         f"# {title}",
         "",
         f"- Package ID: `{package_id}`",
-        "- 本文件保存完整且稳定的任务说明；每轮新增要求见 `CURRENT_TURN.md`。",
+        "- 本文件由系统生成，反映任务包当前状态。本轮要求见 `CURRENT_TURN.md`。",
     ]
     if goal:
         lines.extend(["", "## 最终目标", goal])
@@ -160,6 +166,34 @@ def render_task_markdown(package_id: str, contract: Dict[str, Any]) -> str:
         criteria_label = "验收标准（通用兜底，执行前需按本轮目标细化）"
     _render_list(lines, criteria_label, criteria)
     _render_list(lines, "约束", contract.get("constraints"))
+    state = state or {}
+    status = _text(state.get("status"))
+    summary = _text(state.get("summary"))
+    if status or summary:
+        lines.extend(["", "## 最新进展", " · ".join(part for part in (status, summary) if part)])
+    _render_list(lines, "有效产物（工作区相对路径）", (state.get("artifacts") or [])[:12])
+    _render_list(lines, "近期材料引用", [
+        f"`{item['dest']}`"
+        for item in (state.get("materials") or [])[:8] if isinstance(item, dict) and item.get("dest")
+    ])
+    _render_list(lines, "待解决问题", state.get("blockers"))
+    _render_list(lines, "下一步", state.get("next_steps"))
+    if state.get("checkpoint"):
+        lines.extend(["", "## 恢复检查点", _text(state["checkpoint"])])
+    question = state.get("question") or {}
+    if question:
+        lines.extend(["", "## 待决策", _text(question.get("question"))])
+    audit = state.get("audit") or {}
+    if audit:
+        verdict = "待复核" if audit.get("stale") else _text(audit.get("status"))
+        lines.extend(["", "## 最近审计", f"{verdict} · 轮次 {_text(audit.get('turn_id'))}", _text(audit.get("summary"))])
+        findings = [
+            " · ".join(
+                part for part in (_text(item.get(key))[:240] for key in ("path", "problem", "evidence", "fix", "verification")) if part
+            )
+            for item in (audit.get("issues") or [])[:6] if isinstance(item, dict)
+        ]
+        _render_list(lines, "审计待修（复审通过后关闭）", findings)
     return "\n".join(lines).strip() + "\n"
 
 
@@ -178,6 +212,7 @@ def render_turn_markdown(
     recent_turns: Optional[List[Dict[str, Any]]] = None,
     reference_turn: Optional[Dict[str, Any]] = None,
     progress_path: str = "",
+    gathered_files: Optional[List[Dict[str, Any]]] = None,
 ) -> str:
     lines = [
             "# 当前执行轮次",
@@ -191,8 +226,7 @@ def render_turn_markdown(
             "",
             "## 读取规则",
             "- 本轮以本文件为增量指令，完整目标和边界以 `TASK.md` 为准。",
-            "- 如果刚处理过其他任务、上下文不确定或第一次接触本包，先重新读取 `TASK.md`。",
-            "- 本包可能被多个智能体或会话轮流推进；不要假设你还记得上一轮，按下方的轮次记录对齐。",
+            "- 先读同一任务包的 `TASK.md`，以文件中的当前状态为准。",
     ]
     recent = recent_turns if isinstance(recent_turns, list) else []
     if recent:
@@ -229,8 +263,7 @@ def render_turn_markdown(
                 "",
                 "## 进展记录",
                 f"- 本文件：`{progress_path}`",
-                "- 每完成一个可验证的阶段，向本文件追加一行（做了什么 / 验证了什么 / 还差什么）。",
-                "- 只追加，不重写；中途被打断时，下一轮靠它恢复。",
+                "- 长任务有可恢复的进展时才写检查点，短任务直接回执。",
             ]
         )
     guardrails = [
@@ -248,6 +281,11 @@ def render_turn_markdown(
             ]
         )
     block_materials = context_materials if isinstance(context_materials, list) else []
+    if gathered_files:
+        _render_list(
+            lines, "本轮文件资料",
+            [f"`{item['dest']}`（来源：{item['source']}）" for item in gathered_files],
+        )
     if context_manifest_path and block_materials:
         lines.extend(
             [
@@ -313,6 +351,147 @@ def render_turn_markdown(
 class StableTaskPackageStore:
     def __init__(self) -> None:
         self._lock = threading.RLock()
+
+    @staticmethod
+    def _file_version(path: Path) -> str:
+        try:
+            with path.open("rb") as stream:
+                digest = hashlib.sha256()
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+                return digest.hexdigest()
+        except OSError:
+            return ""
+
+    @staticmethod
+    def _artifact_paths(root: Path, files: Iterable[str]) -> List[str]:
+        workspace = root.parent.parent
+        paths: List[str] = []
+        for value in files:
+            path = Path(value)
+            candidates = [path] if path.is_absolute() else [workspace / path, root / path]
+            for candidate in candidates:
+                try:
+                    resolved = candidate.resolve()
+                    relative = resolved.relative_to(workspace)
+                    if relative.parts[:1] == ("_tasks",):
+                        if not resolved.is_relative_to(root):
+                            continue
+                        local = resolved.relative_to(root)
+                        if local.parts[:1] in {("materials",), ("queue",)} or "audits" in local.parts:
+                            continue
+                        if local.name in {
+                            "TASK.md", "CURRENT_TURN.md", "package.json", "work_notes.md", "question.json",
+                            "inputs.json", "request.json", "result.json", "artifacts.json", "progress.md",
+                            "node_review.json", "context_usage.json",
+                        }:
+                            continue
+                    if resolved.is_file():
+                        paths.append(relative.as_posix())
+                        break
+                except (OSError, RuntimeError, ValueError):
+                    continue
+        return list(dict.fromkeys(paths))
+
+    def _package_state(self, root: Path, metadata: Dict[str, Any]) -> Dict[str, Any]:
+        stored = metadata.get("package_state")
+        state = dict(stored) if isinstance(stored, dict) else dict(metadata.get("last_turn_result") or {})
+        if not isinstance(stored, dict):
+            old_files = []
+            for row in metadata.get("turns") or []:
+                if not isinstance(row, dict):
+                    continue
+                turn = _safe_id(row.get("turn_id"), fallback="")
+                if turn:
+                    result = _read_json(root / "turns" / turn / "result.json")
+                    files = _text_list(result.get("files"), limit=1000)
+                    if not files:
+                        artifacts = _read_json(root / "turns" / turn / "artifacts.json")
+                        files = _text_list(artifacts.get("files"), limit=1000)
+                    old_files.extend(files)
+            state["artifacts"] = old_files
+        state["artifacts"] = self._artifact_paths(root, state.get("artifacts") or [])
+        if isinstance(state.get("audit"), dict):
+            audit = dict(state["audit"])
+            versions = audit.get("artifacts") or {}
+            audit["stale"] = bool(
+                audit.get("stale")
+                or set(versions) != set(state["artifacts"])
+                or audit.get("contract_version") != _contract_version(metadata.get("contract"))
+                or any(not digest or self._file_version(root.parent.parent / name) != digest
+                       for name, digest in versions.items())
+            )
+            state["audit"] = audit
+        return state
+
+    def audit_snapshot(self, workspace_dir: str, package_id: str, conversation_id: str,
+                       *, allow_running: bool = False) -> Dict[str, Any]:
+        if not _text(workspace_dir):
+            raise ValueError("当前会话没有任务包工作区")
+        root = self._tasks_root(workspace_dir)
+        safe = _safe_id(package_id, fallback="")
+        folder = (root / safe).resolve()
+        if not safe or folder.parent != root:
+            raise ValueError("任务包路径无效")
+        with self._lock:
+            package = _read_json(folder / "package.json")
+            if not package or package.get("conversation_id") != conversation_id:
+                raise ValueError("找不到当前会话的任务包")
+            if (package.get("active_turn_id") and not allow_running) or package.get("lifecycle_status") == "deleting":
+                raise ValueError("任务包正在执行或删除，请稍后再审计")
+            state = self._package_state(folder, package)
+            turns = package.get("turns") or []
+            last = package.get("last_turn_result") or {}
+            turn_id = _text(last.get("turn_id") or (turns[-1].get("turn_id") if turns else ""))
+            if not turn_id or _safe_id(turn_id, fallback="") != turn_id:
+                raise ValueError("任务包没有可审计的轮次")
+            return {
+                **package,
+                "task_dir": str(folder),
+                "package_state": state,
+                "audit_turn_id": turn_id,
+                "artifact_versions": {
+                    name: self._file_version(root.parent / name) for name in state["artifacts"]
+                },
+            }
+
+    def record_audit(self, workspace: str, package_id: str, conversation_id: str,
+                     snapshot: Dict[str, Any], result: Dict[str, Any]) -> bool:
+        with self._lock:
+            current = self.audit_snapshot(workspace, package_id, conversation_id, allow_running=True)
+            folder = Path(current["task_dir"])
+            metadata = _read_json(folder / "package.json")
+            turn = _safe_id(snapshot.get("audit_turn_id"), fallback="")
+            audit_id = _safe_id(result.get("audit_id"), fallback=f"audit-{uuid.uuid4().hex}")
+            versions = snapshot["artifact_versions"]
+            stale = bool(current.get("active_turn_id")) or any(not digest for digest in versions.values()) or any(
+                current.get(key) != snapshot.get(key) for key in ("audit_turn_id", "artifact_versions", "contract")
+            )
+            archive = folder / "turns" / turn / "audits"
+            archive.mkdir(parents=True, exist_ok=True)
+            record = {
+                "audit_id": audit_id, "turn_id": turn, "status": result["status"],
+                "artifacts": versions, "contract": snapshot.get("contract") or {}, "stale": stale, "result": result,
+            }
+            _atomic_write_json(archive / f"{audit_id}.json", record)
+            state = current["package_state"]
+            if not stale:
+                previous_findings = (state.get("audit") or {}).get("issues") or []
+                findings = result.get("issues") or []
+                if result["status"] == "blocked":
+                    findings = [*previous_findings, *findings]
+                open_findings = [item for item in findings if isinstance(item, dict)][:20]
+                state["audit"] = {
+                    **{key: record[key] for key in ("audit_id", "turn_id", "status", "artifacts", "stale")},
+                    "contract_version": _contract_version(record["contract"]),
+                    "summary": _text(result.get("summary"))[:600],
+                    "issues": [] if result["status"] == "pass" else open_findings,
+                    "receipt": (archive / f"{audit_id}.json").relative_to(folder).as_posix(),
+                }
+                metadata["package_state"] = state
+                _atomic_write_json(folder / "package.json", metadata)
+                _atomic_write_text(folder / "TASK.md", render_task_markdown(package_id, metadata.get("contract") or {}, state))
+            return not stale
 
     @staticmethod
     def _tasks_root(workspace_dir: Path | str) -> Path:
@@ -751,11 +930,14 @@ class StableTaskPackageStore:
             node_review_path = turn_dir / "node_review.json" if project_capture_enabled else None
             protocol_path = self.ensure_protocol_skill(workspace_dir)
 
-            if not is_continuation:
-                _atomic_write_text(task_path, render_task_markdown(resolved_package_id, contract))
-            elif not task_path.exists():
-                _atomic_write_text(task_path, render_task_markdown(resolved_package_id, contract))
-
+            state = self._package_state(package_dir, metadata)
+            question = self.read_package_question(workspace_dir, resolved_package_id)
+            if question:
+                if (state.get("question") or {}).get("version") != question["version"]:
+                    state["question"] = {**question, "asked_turn_id": state.get("turn_id", "")}
+                question = state["question"]
+            else:
+                state.pop("question", None)
             if work_notes_path is not None and not work_notes_path.exists():
                 _atomic_write_text(
                     work_notes_path,
@@ -780,7 +962,14 @@ class StableTaskPackageStore:
                     "> 成果名或真实路径 + 用途；只记需要找回或继续使用的成果。\n",
                 )
 
-            copied_materials = self._copy_materials(materials_dir, material_files or [])
+            copied_materials = self._copy_materials(materials_dir, material_files or [], workspace=root.parent)
+            # The latest reference to a source wins; per-turn inputs retain earlier snapshots.
+            material_index = {}
+            for item in [*copied_materials, *(state.get("materials") or [])]:
+                if isinstance(item, dict) and item.get("source") and item.get("dest") and Path(item["dest"]).is_file():
+                    material_index.setdefault(item["source"], item)
+            state["materials"] = list(material_index.values())[:30]
+            _atomic_write_text(task_path, render_task_markdown(resolved_package_id, contract, state))
             context_materials, context_manifest_path = self._write_context_materials(
                 materials_dir,
                 turn_id=turn_id,
@@ -790,6 +979,9 @@ class StableTaskPackageStore:
             prior_turns = [
                 dict(item) for item in (metadata.get("turns") or []) if isinstance(item, dict)
             ]
+            turn_query = _text(query)
+            if question:
+                turn_query = f"待决策：{question['question']}\n本轮主管指示：{turn_query}"
             # One directory per turn holds its own record; there is no second
             # top-level progress tree.
             progress_path = turn_dir / "progress.md"
@@ -797,7 +989,7 @@ class StableTaskPackageStore:
                 _atomic_write_text(
                     progress_path,
                     "# 本轮进展\n\n"
-                    "> 只追加，不重写。每完成一个可验证阶段记一行：做了什么 / 验证了什么 / 还差什么。\n\n",
+                    "> 按需记下可恢复的检查点。短任务可留空。\n\n",
                 )
             reference_turn: Dict[str, Any] = {}
             wanted_reference = _text(reference_turn_id)
@@ -818,7 +1010,7 @@ class StableTaskPackageStore:
             turn_text = render_turn_markdown(
                 package_id=resolved_package_id,
                 turn_id=turn_id,
-                query=query,
+                query=turn_query,
                 generated_at=generated_at,
                 related_task_experience=related_task_experience,
                 task_memory_context=task_memory_context,
@@ -826,10 +1018,14 @@ class StableTaskPackageStore:
                 context_manifest_path=context_manifest_path,
                 context_usage_path=context_usage_path,
                 context_materials=context_materials,
-                recent_turns=prior_turns,
                 reference_turn=reference_turn,
                 progress_path=str(progress_path),
+                gathered_files=copied_materials,
             )
+            _atomic_write_text(turn_dir / "CURRENT_TURN.md", turn_text)
+            _atomic_write_json(turn_dir / "inputs.json", {
+                "query": _text(query), "materials": copied_materials, "context_blocks": context_materials,
+            })
             _atomic_write_text(current_turn_path, turn_text)
             if node_review_path is not None:
                 _atomic_write_json(
@@ -852,6 +1048,7 @@ class StableTaskPackageStore:
                     "created_at": generated_at,
                     "updated_at": generated_at,
                     "query": _text(query)[:500],
+                    **({"pending_question": question} if question else {}),
                 }
             )
             created_at = _text(metadata.get("created_at")) or generated_at
@@ -871,6 +1068,7 @@ class StableTaskPackageStore:
                 or _text(metadata.get("functional_scope")),
                 "goal": _text(contract.get("user_goal") or contract.get("goal")) or _text(metadata.get("goal")),
                 "contract": dict(contract),
+                "package_state": state,
                 "protocol": {"skill_id": PROTOCOL_SKILL_ID, "version": PROTOCOL_VERSION},
                 "scope_contract": scope_contract,
                 "lifecycle_status": _text(metadata.get("lifecycle_status")) or "active",
@@ -909,6 +1107,7 @@ class StableTaskPackageStore:
                 "scope_contract": dict(scope_contract),
                 "related_task_experience": list(related_task_experience),
                 "gathered_files": copied_materials,
+                "pending_question": question,
                 "context_materials": context_materials,
                 "context_manifest_path": context_manifest_path,
                 "context_usage_path": context_usage_path,
@@ -994,8 +1193,19 @@ class StableTaskPackageStore:
                 return {}
             wanted_turn = _text(turn_id)
             normalized_status = _text(status) or "completed"
+            if _text(metadata.get("active_turn_id")) not in {"", wanted_turn}:
+                return metadata
+            if not any(
+                isinstance(row, dict) and row.get("turn_id") == wanted_turn and row.get("status") == "running"
+                for row in metadata.get("turns") or []
+            ):
+                return metadata
             updated_at = _utc_now()
             payload = result_payload if isinstance(result_payload, dict) else {}
+            state = self._package_state(root, metadata)
+            nested = payload.get("result") if isinstance(payload.get("result"), dict) else {}
+            capsule = nested.get("result_capsule") if isinstance(nested.get("result_capsule"), dict) else {}
+            report = nested.get("report") if isinstance(nested.get("report"), dict) else {}
             summary_text = ""
             for key in ("message", "content", "summary", "output_text", "error"):
                 candidate = _text(payload.get(key))
@@ -1029,8 +1239,6 @@ class StableTaskPackageStore:
             metadata["queue_depth"] = queue_depth
             metadata["runtime_status"] = "queued" if queue_depth else "idle"
             metadata["status"] = metadata["runtime_status"]
-            _atomic_write_json(metadata_path, metadata)
-
             turn_dir = root / "turns" / _safe_id(wanted_turn, fallback="unknown-turn")
             result_path = turn_dir / "result.json"
             result = _read_json(result_path)
@@ -1039,6 +1247,19 @@ class StableTaskPackageStore:
                 candidate = _text(item)
                 if candidate and candidate not in normalized_files:
                     normalized_files.append(candidate)
+            inputs = _read_json(turn_dir / "inputs.json")
+            input_versions = {
+                str(Path(item["dest"]).resolve()): item.get("sha256")
+                for item in inputs.get("materials") or []
+                if isinstance(item, dict) and item.get("dest") and item.get("sha256")
+            }
+            current_artifacts = self._artifact_paths(root, normalized_files)
+            new_artifacts = []
+            for name in current_artifacts:
+                path = root.parent.parent / name
+                input_version = input_versions.get(str(path))
+                if not input_version or self._file_version(path) != input_version:
+                    new_artifacts.append(name)
             result.update(
                 {
                     "schema_version": 1,
@@ -1051,6 +1272,49 @@ class StableTaskPackageStore:
                 }
             )
             _atomic_write_json(result_path, result)
+            prev_question = next(
+                (row.get("pending_question") for row in next_turns if row.get("turn_id") == wanted_turn), None
+            )
+            question = self.read_package_question(root.parent.parent, root.name)
+            if question and prev_question and question["version"] == prev_question.get("version"):
+                outcome = _text(capsule.get("status") or report.get("completion_status") or nested.get("status"))
+                if normalized_status == "completed" and outcome not in {
+                    "failed", "blocked", "partial", "needs_user_input", "waiting_decision", "interrupted", "cancelled",
+                }:
+                    if self.clear_package_question(root.parent.parent, root.name):
+                        question = {}
+            if question:
+                state["question"] = (
+                    prev_question if prev_question and prev_question.get("version") == question["version"]
+                    else {**question, "asked_turn_id": wanted_turn}
+                )
+            else:
+                state.pop("question", None)
+            state.update(
+                turn_id=wanted_turn,
+                status=_text(capsule.get("status")) or normalized_status,
+                summary=(_text(capsule.get("summary")) or summary_text)[:800],
+                artifacts=list(dict.fromkeys([*new_artifacts, *state["artifacts"]])),
+                blockers=_text_list(capsule.get("blockers"), limit=6),
+                next_steps=_text_list(report.get("recommended_next_steps"), limit=5),
+            )
+            if normalized_status != "completed" or question:
+                try:
+                    with (turn_dir / "progress.md").open(encoding="utf-8") as stream:
+                        checkpoint = [line.strip() for line in stream.read(16000).splitlines()
+                                      if line.strip() and not line.lstrip().startswith(("#", ">"))]
+                except (OSError, UnicodeError):
+                    checkpoint = []
+                if checkpoint:
+                    state["checkpoint"] = checkpoint[-1][:600]
+            else:
+                state.pop("checkpoint", None)
+            metadata["package_state"] = state
+            metadata["package_state"] = self._package_state(root, metadata)
+            _atomic_write_json(metadata_path, metadata)
+            _atomic_write_text(root / "TASK.md", render_task_markdown(
+                _text(metadata.get("package_id")), metadata.get("contract") or {}, metadata["package_state"]
+            ))
             # A user deletion requested while this turn was running is applied
             # now that the turn has finished; the caller notices the move via
             # lifecycle_status and cleans up the conversation index.
@@ -1106,7 +1370,12 @@ class StableTaskPackageStore:
         if not path.is_file():
             return {}
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
+            with path.open("rb") as stream:
+                raw = stream.read(16 * 1024 + 1)
+                if len(raw) > 16 * 1024:
+                    return {}
+                version = f"{path.stat().st_mtime_ns}:{hashlib.sha256(raw).hexdigest()}"
+            payload = json.loads(raw.decode("utf-8-sig"))
         except Exception:
             return {}
         if not isinstance(payload, dict):
@@ -1126,6 +1395,7 @@ class StableTaskPackageStore:
             "default": str(payload.get("default") or "").strip()[:200],
             "scope": str(payload.get("scope") or "").strip()[:40],
             "asked_at": str(payload.get("asked_at") or "").strip()[:40],
+            "version": version,
         }
 
     @staticmethod
@@ -1291,7 +1561,9 @@ class StableTaskPackageStore:
             raise FileNotFoundError(f"deleted task package not found: {package_id}")
 
     @staticmethod
-    def _copy_materials(materials_dir: Path, files: Iterable[Path | str]) -> List[Dict[str, str]]:
+    def _copy_materials(
+        materials_dir: Path, files: Iterable[Path | str], *, workspace: Path
+    ) -> List[Dict[str, str]]:
         copied: List[Dict[str, str]] = []
         for raw in files:
             try:
@@ -1300,20 +1572,27 @@ class StableTaskPackageStore:
                 continue
             if not source.is_file():
                 continue
-            destination = materials_dir / source.name
-            if destination.exists():
-                try:
-                    if destination.stat().st_size == source.stat().st_size:
-                        copied.append({"source": str(source), "dest": str(destination), "description": ""})
-                        continue
-                except OSError:
-                    pass
-                destination = materials_dir / f"{source.stem}-{uuid.uuid4().hex[:6]}{source.suffix}"
-            try:
-                shutil.copy2(str(source), str(destination))
-            except OSError:
+            version = StableTaskPackageStore._file_version(source)
+            if not version:
                 continue
-            copied.append({"source": str(source), "dest": str(destination), "description": ""})
+            destination = source
+            if not source.is_relative_to(workspace):
+                destination = materials_dir / f"{version[:16]}-{source.name}"
+                if StableTaskPackageStore._file_version(destination) != version:
+                    temp = materials_dir / f".{uuid.uuid4().hex}.tmp"
+                    try:
+                        shutil.copy2(source, temp)
+                        if StableTaskPackageStore._file_version(temp) != version:
+                            continue
+                        temp.replace(destination)
+                    except OSError:
+                        continue
+                    finally:
+                        try:
+                            temp.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+            copied.append({"source": str(source), "dest": str(destination), "sha256": version, "description": ""})
         return copied
 
     @staticmethod

@@ -1,211 +1,241 @@
 <template>
-  <div class="scheduled-agent-thread">
-    <div class="thread-toolbar">
-      <button type="button" class="text-button" @click="$emit('back')">返回列表</button>
-      <div class="thread-meta">
-        <span class="slot">{{ displayName || agentSlotId }}</span>
-        <span v-if="kind" class="kind">{{ kindLabel }}</span>
-        <span class="state" :class="{ running }">{{ stateLabel }}</span>
+  <section class="dispatch-terminal" aria-label="调度终端">
+    <header class="dispatch-bar">
+      <button ref="backButton" class="dispatch-action" type="button" @click="$emit('back')">← 返回主管</button>
+      <div class="dispatch-heading">
+        <CliBrandIcon :provider="provider" size="sm" />
+        <strong :title="title">{{ title }}</strong>
+        <span class="dispatch-state" :data-running="running">{{ statusLabel }}</span>
       </div>
+      <button v-if="takeover || canTakeOver" class="dispatch-action" type="button" @click="takeover = !takeover">
+        {{ takeover ? '退出接管' : '接管终端' }}
+      </button>
+    </header>
+    <label v-if="attempts.length > 1" class="dispatch-history">
+      <span>执行记录</span>
+      <select v-model="attemptId" @change="selectAttempt">
+        <option v-for="(attempt, index) in attempts" :key="attempt.task_id" :value="attempt.task_id">
+          {{ index + 1 }} · {{ attempt.selection?.selected_target || '执行' }} · {{ statusText(attempt.status) }}
+        </option>
+      </select>
+    </label>
+    <div v-if="error" class="dispatch-empty" role="alert">
+      {{ error }}
+      <button class="dispatch-action" type="button" @click="initialize">重试</button>
     </div>
-
-    <div v-if="isCli && running && !supportsLive" class="live-unsupported">
-      系统暂不支持此cli输出解析
-    </div>
-    <CliTerminalTranscript
-      v-else-if="isCli && running"
-      class="thread-terminal"
-      :provider="provider"
-      :messages="messages"
-      :events="terminalEvents"
-      :running="running"
-      :run-id="cliRunId"
-    />
     <NativeCliTerminal
-      v-else-if="isCli"
-      class="thread-terminal"
+      v-else-if="takeover && slot"
+      class="dispatch-output"
+      :key="`${slot}:${attemptId}`"
       :conversation-id="conversationId"
-      :agent-slot-id="agentSlotId"
+      :agent-slot-id="slot"
+      :task-id="attemptId"
       :provider="provider"
       :running="running"
-      :native-bound="nativeBound"
-      :allow-fresh-session="isFreshDirectSlot"
-      :thread-status="threadStatus"
-      @refresh="$emit('refresh')"
+      :native-bound="Boolean(thread.native_bound)"
+      :allow-fresh-session="freshDirect"
+      :thread-status="thread.status || ''"
+      @refresh="refresh"
     />
+    <div v-else-if="loading || !slot" class="dispatch-empty" role="status">
+      {{ loading ? '正在加载执行记录…' : '这个任务包还没有执行记录。' }}
+    </div>
     <CliTerminalTranscript
       v-else
-      class="thread-terminal"
-      :provider="provider || kind"
+      class="dispatch-output"
+      :provider="provider"
       :messages="messages"
-      :events="terminalEvents"
+      :events="events"
       :running="running"
+      :run-id="runId"
+      :compact="true"
     />
-  </div>
+  </section>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { getAgentThread, getTaskPackage } from '@/api/scheduledAgents'
+import CliBrandIcon from '@/components/cli/CliBrandIcon.vue'
 import CliTerminalTranscript from '@/components/CliTerminalTranscript.vue'
 import NativeCliTerminal from '@/components/NativeCliTerminal.vue'
 
 const props = defineProps({
-  conversationId: { type: String, default: '' },
-  agentSlotId: { type: String, default: '' },
-  displayName: { type: String, default: '' },
-  kind: { type: String, default: '' },
-  provider: { type: String, default: '' },
-  cliRunId: { type: String, default: '' },
-  cliRunIds: { type: Array, default: () => [] },
-  messages: { type: Array, default: () => [] },
-  running: { type: Boolean, default: false },
-  nativeBound: { type: Boolean, default: false },
-  threadStatus: { type: String, default: '' }
+  conversationId: { type: String, required: true },
+  selection: { type: Object, required: true }
 })
+defineEmits(['back'])
 
-defineEmits(['back', 'refresh'])
+const agent = props.selection.agent || {}
+const backButton = ref(null)
+const slot = ref(agent.agent_slot_id || '')
+const attemptId = ref(agent.last_task_id || '')
+const turnId = ref(agent.last_turn_id || '')
+const attempts = ref([])
+const thread = ref({})
+const messages = ref([])
+const events = ref([])
+const takeover = ref(false)
+const loading = ref(true)
+const error = ref('')
+let loadVersion = 0
+let poll = null
 
-const terminalEvents = ref([])
-const isCli = computed(() => String(props.kind || '').toLowerCase() === 'cli')
-const LIVE_PARSED_PROVIDERS = new Set(['claude', 'codex', 'opencode'])
-const supportsLive = computed(() => LIVE_PARSED_PROVIDERS.has(String(props.provider || '').toLowerCase()))
-const isFreshDirectSlot = computed(() => /\.u[0-9a-f]{6}$/.test(String(props.agentSlotId || '')))
-let terminalSources = []
-const kindLabel = computed(() => {
-  const value = String(props.kind || '').toLowerCase()
-  if (value === 'toolkit') return '内置 Toolkit'
-  if (value === 'cli') return `原生 CLI${props.provider ? ` · ${props.provider}` : ''}`
-  return props.kind
-})
-const stateLabel = computed(() => {
-  if (props.running) return '后台调度中 · 禁止输入'
-  const status = String(props.threadStatus || '').toLowerCase()
-  if (status === 'completed') return '已完成'
-  if (status === 'completed_with_warnings') return '降级完成'
-  if (['failed', 'error'].includes(status)) return '执行异常'
-  if (status === 'recovered') return '历史恢复'
-  if (props.nativeBound) return '会话已绑定'
-  return '等待调度'
-})
-
-const disconnectTerminal = () => {
-  terminalSources.forEach((source) => source.close())
-  terminalSources = []
-}
-
-// Both toolkit and background CLI runs replay the durable event stream.  The
-// CLI also owns a native TUI for interactive sessions, but background dispatch
-// has no terminal window, so this transcript is its only live view.
-const connectDispatchTranscript = (runId, runIds = []) => {
-  disconnectTerminal()
-  terminalEvents.value = []
-  const ids = [...new Set([...runIds, runId].map((item) => String(item || '').trim()).filter(Boolean))]
-  ids.forEach((id) => {
-    const source = new EventSource(`/api/agent/cli-runs/${encodeURIComponent(id)}/events?after=0`)
-    terminalSources.push(source)
-    source.addEventListener('cli_event', (event) => {
-      try {
-        const payload = JSON.parse(event.data || '{}')
-        if (!payload?.text || !terminalSources.includes(source)) return
-        const key = `${payload?.run_id || id}:${payload?.seq || 0}`
-        if (terminalEvents.value.some((item) => `${item?.run_id || id}:${item?.seq || 0}` === key)) return
-        terminalEvents.value.push(payload)
-        terminalEvents.value.sort((a, b) => Number(a?.timestamp || 0) - Number(b?.timestamp || 0))
-      } catch (error) {
-        console.warn('parse dispatch terminal event failed', error)
-      }
-    })
-    source.onerror = () => {
-      source.close()
-      terminalSources = terminalSources.filter((item) => item !== source)
-    }
-  })
-}
-
-watch(
-  [
-    () => props.kind,
-    () => isCli.value,
-    () => props.cliRunId,
-    () => (props.cliRunIds || []).map((item) => String(item || '').trim()).join('|')
-  ],
-  () => connectDispatchTranscript(props.cliRunId, props.cliRunIds),
-  { immediate: true }
+const freshDirect = computed(() => !turnId.value && /\.u[0-9a-f]{6}$/.test(slot.value))
+const provider = computed(() => thread.value.provider_name || agent.provider_name || agent.kind || 'cli')
+const title = computed(() => props.selection.title || agent.last_task_title || agent.display_name || 'CLI 终端')
+const runId = computed(() => thread.value.cli_run_id || '')
+const status = computed(() => thread.value.status || agent.status || '')
+const running = computed(() => ['running', 'starting', 'queued'].includes(status.value))
+const statusText = (state) => ({
+  running: '运行中', starting: '启动中', queued: '排队中', completed: '已完成',
+  completed_with_warnings: '完成（有警告）', waiting_decision: '待决策', failed: '失败',
+  error: '失败', cancelled: '已取消', interrupted: '已中断', recovered: '已恢复',
+  interactive_attached: '手动接管', interactive_ready: '手动接管'
+})[state] || '就绪'
+const statusLabel = computed(() => takeover.value ? '手动接管' : statusText(status.value))
+const canTakeOver = computed(() =>
+  !props.selection.packageId && !loading.value && thread.value.kind === 'cli' && !running.value &&
+  (freshDirect.value || (thread.value.native_bound && (thread.value.current_attempt || !turnId.value)))
 )
 
-onBeforeUnmount(disconnectTerminal)
+async function refresh() {
+  if (!slot.value) return
+  const version = ++loadVersion
+  try {
+    const response = await getAgentThread(props.conversationId, slot.value, {
+      limit: 160,
+      include_native: 0,
+      turn_id: turnId.value || undefined,
+      task_id: attemptId.value || undefined
+    })
+    if (version !== loadVersion) return
+    const data = response?.data || response || {}
+    thread.value = data.thread || {}
+    messages.value = Array.isArray(data.messages) ? data.messages : []
+    error.value = ''
+  } catch (err) {
+    if (version === loadVersion && loading.value) error.value = err?.response?.data?.message || '执行记录加载失败。'
+  } finally {
+    if (version === loadVersion) loading.value = false
+  }
+}
+
+function selectAttempt() {
+  const attempt = attempts.value.find(item => item.task_id === attemptId.value)
+  if (!attempt) return
+  thread.value = {}
+  messages.value = []
+  slot.value = attempt.agent_slot_id || ''
+  turnId.value = attempt.turn_id || ''
+  loading.value = true
+  if (slot.value) void refresh()
+  else loading.value = false
+}
+
+async function initialize() {
+  error.value = ''
+  loading.value = true
+  if (props.selection.packageId) {
+    const version = ++loadVersion
+    try {
+      const response = await getTaskPackage(props.conversationId, props.selection.packageId)
+      if (version !== loadVersion) return
+      const data = response?.data || response || {}
+      attempts.value = (data.package?.turns || []).filter(item => item.task_id && item.agent_slot_id)
+      const latest = attempts.value.at(-1)
+      if (latest) {
+        attemptId.value = latest.task_id
+        selectAttempt()
+        return
+      }
+    } catch (err) {
+      if (version === loadVersion) error.value = err?.response?.data?.message || '任务包记录加载失败。'
+    }
+    if (version === loadVersion) loading.value = false
+    return
+  }
+  await refresh()
+  if (props.selection.direct && canTakeOver.value) takeover.value = true
+}
+
+watch(runId, (id, _previous, onCleanup) => {
+  events.value = []
+  if (!id) return
+  const source = new EventSource(`/api/agent/cli-runs/${encodeURIComponent(id)}/events?after=0`)
+  source.addEventListener('cli_event', (event) => {
+    try {
+      const row = JSON.parse(event.data)
+      if (!row.text) return
+      events.value.push(row)
+      if (events.value.length > 1600) events.value.shift()
+    } catch {
+      // A malformed event does not prevent the rest of the replay.
+    }
+  })
+  source.addEventListener('finished', () => {
+    source.close()
+    if (!takeover.value) void refresh()
+  })
+  onCleanup(() => source.close())
+})
+
+onMounted(() => {
+  backButton.value?.focus({ preventScroll: !window.matchMedia('(max-width: 980px)').matches })
+  void initialize()
+  poll = window.setInterval(() => {
+    if (!document.hidden && !loading.value && !error.value && !takeover.value) void refresh()
+  }, 3500)
+})
+onBeforeUnmount(() => {
+  loadVersion += 1
+  window.clearInterval(poll)
+})
 </script>
 
 <style scoped>
-.live-unsupported {
-  flex: 1;
-  display: grid;
-  place-items: center;
-  border: 1px solid rgba(135, 168, 205, .24);
-  border-radius: 12px;
-  background: #080d15;
-  color: #8fa8c1;
-  font-size: 13px;
-}
-
-.scheduled-agent-thread {
+.dispatch-terminal {
+  width: 100%;
+  min-width: 0;
+  height: calc(100vh - 2rem);
+  min-height: 320px;
   display: flex;
-  flex: 1;
   flex-direction: column;
-  min-height: 0;
-  gap: 8px;
+  overflow: hidden;
+  color: #222c34;
+  background: #e9eef0;
+  border: 1px solid #a9b8bf;
+  border-radius: 10px;
 }
-
-.thread-toolbar {
+.dispatch-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 6px 10px;
+  border-bottom: 1px solid #acbbc2;
+  background: #f4f6f6;
 }
-
-.text-button {
-  border: none;
-  padding: 4px 0;
-  color: rgba(126, 200, 255, 0.95);
-  font-size: 12px;
-  font-weight: 700;
-  background: transparent;
+.dispatch-heading { min-width: 0; flex: 1 1 150px; display: flex; align-items: center; gap: 8px; }
+.dispatch-heading strong { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dispatch-state { flex: none; color: #455661; font-size: 12px; padding-inline-start: 8px; border-inline-start: 1px solid #a9b8bf; }
+.dispatch-state[data-running="true"] { color: #245875; }
+.dispatch-action {
+  min-height: 44px;
+  white-space: nowrap;
+  padding: 0 10px;
+  border: 1px solid #a4b3bb;
+  border-radius: 6px;
+  color: #244d64;
+  background: #fff;
   cursor: pointer;
 }
-
-.thread-meta {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  min-width: 0;
-  color: rgba(255, 255, 255, 0.55);
-  font-size: 11px;
-}
-
-.slot {
-  overflow: hidden;
-  color: rgba(255, 255, 255, 0.92);
-  font-weight: 700;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.kind,
-.state {
-  flex: 0 0 auto;
-  border: 1px solid rgba(94, 234, 212, 0.18);
-  border-radius: 999px;
-  padding: 3px 7px;
-}
-
-.state.running {
-  border-color: rgba(251, 191, 36, 0.34);
-  color: #fcd34d;
-}
-
-.thread-terminal {
-  flex: 1;
-  min-height: 0;
-}
+.dispatch-action:hover { background: #e4edf1; }
+.dispatch-action:focus-visible, .dispatch-history select:focus-visible { outline: 2px solid #27698c; outline-offset: 2px; }
+.dispatch-history { display: flex; align-items: center; gap: 8px; padding: 4px 12px; font-size: 12px; }
+.dispatch-history select { min-height: 44px; max-width: 75%; }
+.dispatch-output { flex: 1; min-height: 0; overflow: hidden; }
+.dispatch-output.native-cli-terminal, .dispatch-output.cli-terminal { min-height: 0; border: 0; border-radius: 0; }
+.dispatch-empty { flex: 1; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 16px; }
+@media (max-width: 980px) { .dispatch-terminal { height: clamp(360px, 75vh, 850px); } }
 </style>

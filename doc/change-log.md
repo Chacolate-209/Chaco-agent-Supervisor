@@ -1,6 +1,16 @@
 # 修改日志
 
 ```text
+日期：2026-12-13
+变更：日程通知条在深色卡片上文字看不清
+模块：frontend-ui
+改动：`ScheduleNoticeBar` 的卡片基础文字色从 `var(--tech-text)`（浅色主题下是 #222a2e）改为固定的 `#edf6fb`；正文再压一层 `color: #edf6fb !important` 和 `-webkit-text-fill-color: #edf6fb`，避免主题 ink 或渐变文字填充把正文染深。重新构建 `chat/dist`，并同步到 `dist-electron/win-unpacked/resources/frontend-dist`。
+原因：通知卡本身是深色金属底，但文字色继承页面的深色 ink；旧包里只有正文单独设了浅色，一旦该规则失效或被覆盖，整条通知就是深字压深底。
+验证：构建产物中 `.schedule-notice{…color:#edf6fb…}`、`.schedule-notice__body{color:#edf6fb!important;-webkit-text-fill-color:#edf6fb}`；解包目录的 `index.html` 已指向新的 `index-8ccf594e.css`。
+后续：安装版需要重新打包才会更新；当前解包目录已同步，直接跑 `win-unpacked` 或 `npm run electron` 可见。
+```
+
+```text
 日期：2026-12-04
 变更：toolkit 工作目录声明与执行结果块补全
 模块：agent-toolkit, prompt, task-processor
@@ -2921,4 +2931,31 @@
 改动：master 的 WS 中继使用 websockets.connect 连 Worker，而 websockets ≥14 默认 proxy=True 会读取系统代理（Clash 127.0.0.1:7897），到 Tailscale 内网地址被代理断开，表现为 InvalidMessage / RemoteDisconnected / 握手 500；改为 proxy=None。另将 master/worker 的 requests 会话统一 Connection: close，避免 Hypercorn 关闭空闲 keep-alive 后复用连接报 RemoteDisconnected。
 验证：经 master 中继的 WS 收到 {"type":"ready"}；浏览器里 opencode 远程 TUI 正常渲染，工作目录为 Worker 的 sessions/opencode/20261211-212928。
 后续：若在另一台机器用浏览器打开主系统，浏览器自身的代理也可能挡住 ws://，需把 Tailscale 网段加进代理排除列表。
+```
+
+```text
+日期：2026-12-12
+变更：Worker 面板新增「打开工作区」入口
+模块：chaco-worker-desktop
+改动：设置页令牌下方增加工作区路径行 + 打开按钮（▤），Agent 页「本机执行器」标题旁增加「打开工作区」；均调用 Tauri open_shortcut_target 用资源管理器打开 <data_root>/workspace。路径来自 snapshot 的 worker.workspace.root。
+验证：面板构建通过，Worker 安装包重打（91.7MB）。
+说明：安装版的工作区固定为 %LOCALAPPDATA%\ChacoWorker\workspace，其同级目录不放代码；worker-runtime 与 python-env 在安装目录（resources 下），不在工作区里。
+```
+
+```text
+日期：2026-12-12（续）
+变更：Worker 工作区改为按 CLI 划分（不再按会话）
+模块：chaco-worker
+改动：_cli_workspace 从 <workspace>/temp/cli/<cli> 改为 <workspace>/sessions/<cli>；terminal_session.open 直接用该目录作为 cwd（同一 CLI 的多次会话共用一个文件夹，续接参数仍按 CLI 记录在 .chaco/cli_sessions.json）；AGENTS.md/CLAUDE.md 规则改为「自己的 CLI 目录可随意读写，兄弟 CLI 目录仅可读/引用，禁止修改」；list_history 改为每个 CLI 一条，folder 指向 sessions/<cli>。
+验证：本地 worker 连续两次开 claude，cwd 都是 ...\workspace\sessions\claude；Worker 安装包重打 91.7MB。
+遗留：旧版本留下的 sessions/<cli>/<时间戳> 子目录还在，可在该 CLI 目录里手动清；temp/cli 为更早遗留。
+```
+
+```text
+日期：2026-12-12（续2）
+变更：所有 CLI 共享 sessions 作为 cwd，仅靠提示词约束写入范围
+模块：chaco-worker
+改动：terminal_session.open 的 cwd 改为 <workspace>/sessions（不再进入各自子目录），同时创建 <sessions>/<cli> 作为该 CLI 的写入目录；AGENTS.md/CLAUDE.md 改为按 CLI 生成（打开谁就写谁的规则），内容为「你在 sessions 里工作，可以读任何 CLI 的目录，只能修改 <你的cli>/」；_cli_workspace 保留为写入目录，history 仍指向 sessions/<cli>。
+验证：连续 open claude / opencode，cwd 都是 ...\workspace\sessions；sessions/AGENTS.md 内容随当前 CLI 生成（You are `opencode` …）；Worker 安装包重打 91.7MB。
+说明：规则文件共用一个位置，后打开的 CLI 会覆盖文本，但每次 spawn 前都会按当前 CLI 重写，运行中的会话已读取过各自版本。
 ```

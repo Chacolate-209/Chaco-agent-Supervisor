@@ -6,7 +6,7 @@
               <div class="panel-title">{{ modeMeta.title }}</div>
               <div class="panel-count">{{ modeMeta.count }}</div>
             </div>
-            <div class="panel-subtitle">{{ modeMeta.subtitle }}</div>
+            <div v-if="modeMeta.subtitle" class="panel-subtitle">{{ modeMeta.subtitle }}</div>
           </div>
           <div class="panel-actions">
             <button
@@ -76,23 +76,45 @@
         </div>
 
         <div v-else class="panel-body agents-body">
-          <div v-if="!conversationId" class="empty-state">当前无系统会话，发送消息后可查看调度对象</div>
-          <template v-else-if="!activeAgentSlot">
-            <div class="toolbar">
-              <div class="toolbar-meta">
-                <span>本会话已调度 {{ scheduledAgents.length }} 个对象</span>
-              </div>
-            </div>
+          <div v-if="!conversationId" class="empty-state">打开话题后可查看调度记录</div>
+          <template v-else>
             <div class="direct-agent-create">
-              <select v-model="newAgentProvider" class="direct-agent-select">
+              <select v-model="newAgentProvider" class="direct-agent-select" aria-label="选择要打开的 CLI">
                 <option v-for="provider in directAgentProviders" :key="provider" :value="provider">
                   {{ provider }}
                 </option>
               </select>
               <button type="button" class="text-button" :disabled="newAgentCreating" @click="createDirectAgent">
-                {{ newAgentCreating ? '创建中…' : '+ Agent 对话' }}
+                {{ newAgentCreating ? '打开中…' : '打开 CLI' }}
               </button>
             </div>
+            <div class="content-area">
+              <div v-if="agentsLoading && !scheduledAgents.length" class="empty-state">正在加载调度记录…</div>
+              <div v-else-if="agentsError" class="empty-state">
+                {{ agentsError }}
+                <button type="button" class="text-button" @click="refreshScheduledAgents">重试</button>
+              </div>
+              <div v-else-if="scheduledAgents.length === 0" class="empty-state">
+                本会话尚未调度智能体
+              </div>
+              <button
+                v-for="agent in scheduledAgents"
+                :key="agent.agent_slot_id"
+                type="button"
+                class="agent-card"
+                :class="{ highlighted: highlightedAgentSlot === agent.agent_slot_id }"
+                :aria-pressed="selectedAgentSlot === agent.agent_slot_id"
+                @click="openAgentThread(agent)"
+              >
+                <CliBrandIcon :provider="agent.provider_name || agent.kind" size="sm" />
+                <span class="dispatch-card-copy">
+                  <strong :title="agent.last_task_title">{{ agent.last_task_title || agent.display_name || 'CLI 会话' }}</strong>
+                  <span v-if="agent.last_turn_input" class="dispatch-card-input" :title="agent.last_turn_input">{{ agent.last_turn_input }}</span>
+                </span>
+                <span class="dispatch-card-status" :data-state="agent.status">{{ agentStateLabel(agent) }}</span>
+              </button>
+              <details class="dispatch-details">
+                <summary>任务包与咨询</summary>
             <div class="section-label">咨询记录（每个 CLI 一个独立会话）</div>
             <div v-if="consultationsLoading" class="empty-state tiny">加载咨询记录...</div>
             <div v-else-if="consultationsError" class="empty-state tiny">{{ consultationsError }}</div>
@@ -112,34 +134,6 @@
                 清空
               </button>
             </div>
-            <div class="content-area">
-              <div v-if="agentsLoading && !scheduledAgents.length" class="empty-state">正在加载调度对象...</div>
-              <div v-else-if="agentsError" class="empty-state">
-                {{ agentsError }}
-                <button type="button" class="text-button" @click="refreshScheduledAgents">重试</button>
-              </div>
-              <div v-else-if="scheduledAgents.length === 0" class="empty-state">
-                本会话尚未调度智能体
-              </div>
-              <button
-                v-for="agent in scheduledAgents"
-                :key="agent.agent_slot_id"
-                type="button"
-                class="agent-card"
-                :class="{ highlighted: highlightedAgentSlot === agent.agent_slot_id }"
-                @click="openAgentThread(agent)"
-              >
-                <div class="agent-card-title">{{ agent.display_name || agent.agent_slot_id }}</div>
-                <div class="agent-card-meta">
-                  <span>{{ formatAgentKind(agent) }}</span>
-                  <span>{{ agentStateLabel(agent) }}</span>
-                  <span>{{ agent.message_count || 0 }} 条</span>
-                </div>
-                <div v-if="agent.last_task_title" class="agent-card-task">
-                  {{ agent.last_task_title }}
-                </div>
-              </button>
-
               <div class="section-label">
                 任务包
                 <button type="button" class="trash-toggle" @click="toggleTrash">
@@ -185,25 +179,8 @@
                   <button type="button" class="package-delete" @click.stop="restorePackage(pkg)">恢复</button>
                 </div>
               </template>
+              </details>
             </div>
-          </template>
-          <template v-else>
-            <!-- 独立气泡适配器：不复用主管 ChatMessage（think/tool 多块结构） -->
-            <ScheduledAgentThreadPanel
-              :conversation-id="conversationId"
-              :agent-slot-id="activeAgentSlot"
-              :display-name="activeAgentDisplayName"
-              :kind="activeAgentKind"
-              :provider="activeAgentProvider"
-              :cli-run-id="activeAgentCliRunId"
-              :cli-run-ids="activeAgentCliRunIds"
-              :messages="threadMessages"
-              :running="activeAgentRunning"
-              :native-bound="activeAgentNativeBound"
-              :thread-status="activeAgentStatus"
-              @back="closeAgentThread"
-              @refresh="refreshActiveAgentThread"
-            />
           </template>
         </div>
   </section>
@@ -275,7 +252,6 @@ import {
   clearConsultationHistory,
   deleteTaskPackage,
   createDirectAgent as createDirectAgentApi,
-  getAgentThread,
   getConversationWorkspace,
   listConsultations,
   listScheduledAgents,
@@ -284,7 +260,7 @@ import {
   restoreTaskPackage,
   setConversationWorkspace
 } from '@/api/scheduledAgents'
-import ScheduledAgentThreadPanel from '@/components/ScheduledAgentThreadPanel.vue'
+import CliBrandIcon from '@/components/cli/CliBrandIcon.vue'
 import SemanticMemoryFactCard from '@/components/SemanticMemoryFactCard.vue'
 
 const props = defineProps({
@@ -292,17 +268,19 @@ const props = defineProps({
     type: Boolean,
     default: true
   },
+  selectedAgentSlot: { type: String, default: '' },
   conversationId: {
     type: String,
     default: ''
   }
 })
 
+const emit = defineEmits(['select-terminal'])
+
 const PANEL_TAB_KEY = 'semantic-memory-window-panel-tab'
 const POLL_INTERVAL_MS = 30000
 const PROJECTION_POLL_INTERVAL_MS = 1500
 const PROJECTION_POLL_MAX_ATTEMPTS = 120
-const LIVE_THREAD_POLL_MS = 4000
 const AGENT_INDEX_POLL_MS = 5000
 
 const filterOptions = [
@@ -325,26 +303,11 @@ const trashOpen = ref(false)
 const trashLoading = ref(false)
 const trashPackages = ref([])
 const conversationWorkspace = ref('')
-const activeAgentSlot = ref('')
-const threadMessages = ref([])
-const threadLoading = ref(false)
 const highlightedAgentSlot = ref('')
-const activeAgentDisplayName = ref('')
-const activeAgentKind = ref('')
-const activeAgentProvider = ref('')
-const activeAgentCliRunId = ref('')
-const activeAgentCliRunIds = ref([])
-const activeAgentRunning = ref(false)
-const activeAgentNativeBound = ref(false)
-const activeAgentStatus = ref('')
-const activeNativeNote = ref('')
 const newAgentProvider = ref('claude')
 const newAgentCreating = ref(false)
 const directAgentProviders = ['claude', 'codex', 'opencode', 'antigravity', 'deepseek_harness']
 let highlightClearTimer = null
-let livePollHandle = null
-let threadRetryHandle = null
-let quietThreadLoadInFlight = false
 const facts = ref([])
 const factsLoading = ref(false)
 const factsError = ref('')
@@ -424,8 +387,8 @@ const currentFacts = computed(() => {
 const modeMeta = computed(() => {
   if (panelTab.value === 'agents') {
     return {
-      title: '调度对象',
-      subtitle: '本系统会话内已调度的智能体；点进可看上下文并单独跟进',
+      title: '调度记录',
+      subtitle: '',
       count: String(scheduledAgents.value.length)
     }
   }
@@ -438,17 +401,13 @@ const modeMeta = computed(() => {
 
 const isRefreshingCurrentMode = computed(() =>
   panelTab.value === 'agents'
-    ? agentsLoading.value || packagesLoading.value || threadLoading.value
+    ? agentsLoading.value || packagesLoading.value
     : referenceLoading.value
 )
 
 const refreshCurrentMode = async (force = false) => {
   if (panelTab.value === 'agents') {
-    if (activeAgentSlot.value) {
-      await loadThreadMessages(activeAgentSlot.value)
-    } else {
-      await Promise.all([refreshScheduledAgents(), refreshTaskPackages()])
-    }
+    await Promise.all([refreshScheduledAgents(), refreshTaskPackages()])
     return
   }
   await refreshCurrentReferences(force)
@@ -519,13 +478,11 @@ function setPanelTab(tab) {
   panelTab.value = tab === 'agents' ? 'agents' : 'memory'
   localStorage.setItem(PANEL_TAB_KEY, panelTab.value)
   if (panelTab.value === 'agents') {
-    closeAgentThread()
     refreshScheduledAgents()
     refreshConsultations()
     refreshTaskPackages()
     return
   }
-  stopLiveThreadPoll()
   refreshCurrentReferences(true)
 }
 
@@ -539,21 +496,17 @@ async function refreshScheduledAgents() {
   agentsLoading.value = true
   try {
     const res = await listScheduledAgents(cid)
+    if (cid !== props.conversationId) return
     const data = res?.data || res || {}
     scheduledAgents.value = Array.isArray(data.agents) ? data.agents : []
-    const active = scheduledAgents.value.find(
-      (item) => String(item?.agent_slot_id || '') === String(activeAgentSlot.value || '')
-    )
-    if (active && !threadMessages.value.length && Array.isArray(active.recent_messages)) {
-      threadMessages.value = active.recent_messages
-    }
     agentsError.value = ''
   } catch (error) {
+    if (cid !== props.conversationId) return
     console.warn('load scheduled agents failed', error)
-    agentsError.value = '调度对象加载失败'
+    agentsError.value = '调度记录加载失败'
     scheduledAgents.value = []
   } finally {
-    agentsLoading.value = false
+    if (cid === props.conversationId) agentsLoading.value = false
   }
 }
 
@@ -568,9 +521,9 @@ async function createDirectAgent() {
     const res = await createDirectAgentApi(cid, { provider: newAgentProvider.value })
     const data = res?.data || res || {}
     await refreshScheduledAgents()
-    if (data.agent) await openAgentThread(data.agent)
+    if (data.agent) openAgentThread(data.agent, true)
   } catch (error) {
-    message.error(error?.response?.data?.message || '新建 Agent 对话失败')
+    message.error(error?.response?.data?.message || '打开 CLI 失败')
   } finally {
     newAgentCreating.value = false
   }
@@ -625,15 +578,17 @@ async function refreshTaskPackages() {
       listTaskPackages(cid, { limit: 30 }),
       getConversationWorkspace(cid).catch(() => null)
     ])
+    if (cid !== props.conversationId) return
     const data = res?.data || res || {}
     taskPackages.value = Array.isArray(data.packages) ? data.packages : []
     const workspaceData = workspaceRes?.data || workspaceRes || {}
     conversationWorkspace.value = String(workspaceData.workspace_dir || '')
   } catch (error) {
+    if (cid !== props.conversationId) return
     console.warn('load task packages failed', error)
     taskPackages.value = []
   } finally {
-    packagesLoading.value = false
+    if (cid === props.conversationId) packagesLoading.value = false
   }
 }
 
@@ -666,139 +621,12 @@ async function chooseConversationWorkspace() {
   }
 }
 
-async function openTaskPackage(pkg) {
-  const slot = String(pkg?.agent_slot_id || '').trim()
-  if (!slot) {
-    message.info('这个任务包还没有绑定调度对象')
-    return
-  }
-  const agent = scheduledAgents.value.find((item) => item?.agent_slot_id === slot) || {
-    agent_slot_id: slot,
-    display_name: slot,
-    last_task_title: pkg?.title || ''
-  }
-  await openAgentThread(agent)
+function openTaskPackage(pkg) {
+  emit('select-terminal', { packageId: pkg.package_id, title: pkg.title })
 }
 
-async function openAgentThread(agent) {
-  const slot = String(agent?.agent_slot_id || '').trim()
-  if (!slot) return
-  // Read the durable thread before mounting NativeCliTerminal.  The card index
-  // may be a few seconds behind; mounting from that stale value can briefly
-  // start a writable PTY even though the supervisor has already entered the
-  // background-running state.
-  let latest = agent || {}
-  let latestMessages = Array.isArray(agent?.recent_messages) ? agent.recent_messages : []
-  threadLoading.value = true
-  try {
-    const cid = String(props.conversationId || '').trim()
-    const res = await getAgentThread(cid, slot, { limit: 200, include_native: 0 })
-    const data = res?.data || res || {}
-    latest = { ...latest, ...(data.thread || {}) }
-    latestMessages = Array.isArray(data.messages) ? data.messages : latestMessages
-    activeNativeNote.value = String(data.native?.note || '')
-  } catch (error) {
-    console.warn('load latest scheduled agent state failed', error)
-  } finally {
-    threadLoading.value = false
-  }
-  activeAgentDisplayName.value = String(latest?.display_name || slot)
-  activeAgentKind.value = String(latest?.kind || latest?.provider_name || '')
-  activeAgentProvider.value = String(latest?.provider_name || '')
-  activeAgentCliRunId.value = String(latest?.cli_run_id || '')
-  activeAgentCliRunIds.value = Array.isArray(latest?.cli_run_ids) ? latest.cli_run_ids : []
-  activeAgentRunning.value = String(latest?.status || '') === 'running'
-  activeAgentNativeBound.value = !!latest?.native_bound || !!latest?.native_session_id
-  activeAgentStatus.value = String(latest?.status || '')
-  threadMessages.value = latestMessages
-  activeAgentSlot.value = slot
-  startLiveThreadPoll(slot)
-}
-
-function closeAgentThread() {
-  stopLiveThreadPoll()
-  if (threadRetryHandle) {
-    window.clearTimeout(threadRetryHandle)
-    threadRetryHandle = null
-  }
-  activeAgentSlot.value = ''
-  activeAgentDisplayName.value = ''
-  activeAgentKind.value = ''
-  activeAgentProvider.value = ''
-  activeAgentCliRunId.value = ''
-  activeAgentCliRunIds.value = []
-  activeAgentRunning.value = false
-  activeAgentNativeBound.value = false
-  activeAgentStatus.value = ''
-  activeNativeNote.value = ''
-  threadMessages.value = []
-}
-
-function stopLiveThreadPoll() {
-  if (livePollHandle) {
-    window.clearInterval(livePollHandle)
-    livePollHandle = null
-  }
-}
-
-function startLiveThreadPoll(slot) {
-  stopLiveThreadPoll()
-  livePollHandle = window.setInterval(() => {
-    if (!canRunBackgroundRefresh() || String(activeAgentSlot.value || '') !== String(slot || '')) {
-      return
-    }
-    loadThreadMessages(slot, { quiet: true })
-  }, LIVE_THREAD_POLL_MS)
-}
-
-async function loadThreadMessages(slot, options = {}) {
-  const cid = String(props.conversationId || '').trim()
-  if (!cid || !slot) return
-  const quiet = !!options.quiet
-  if (quiet && quietThreadLoadInFlight) return
-  if (quiet) quietThreadLoadInFlight = true
-  if (!quiet) threadLoading.value = true
-  try {
-    const res = await getAgentThread(cid, slot, { limit: 200, include_native: 0 })
-    const data = res?.data || res || {}
-    if (String(activeAgentSlot.value || '') !== String(slot || '')) return
-    threadMessages.value = Array.isArray(data.messages) ? data.messages : []
-    const thread = data.thread || {}
-    activeAgentKind.value = String(thread.kind || thread.provider_name || activeAgentKind.value || '')
-    activeAgentProvider.value = String(thread.provider_name || activeAgentProvider.value || '')
-    activeAgentCliRunId.value = String(thread.cli_run_id || '')
-    activeAgentCliRunIds.value = Array.isArray(thread.cli_run_ids) ? thread.cli_run_ids : []
-    activeAgentRunning.value = String(thread.status || '') === 'running'
-    activeAgentNativeBound.value = !!thread.native_bound
-    activeAgentStatus.value = String(thread.status || '')
-    activeNativeNote.value = String(data.native?.note || '')
-  } catch (error) {
-    const canRetry = !quiet && options.retry !== false && String(activeAgentSlot.value || '') === String(slot || '')
-    if (canRetry) {
-      if (threadRetryHandle) window.clearTimeout(threadRetryHandle)
-      threadRetryHandle = window.setTimeout(() => {
-        threadRetryHandle = null
-        if (String(activeAgentSlot.value || '') === String(slot || '')) {
-          loadThreadMessages(slot, { retry: false })
-        }
-      }, 800)
-    } else if (!quiet) {
-      message.error('加载智能体上下文失败')
-    }
-  } finally {
-    if (quiet) quietThreadLoadInFlight = false
-    if (!quiet) threadLoading.value = false
-  }
-}
-
-async function refreshActiveAgentThread() {
-  const slot = String(activeAgentSlot.value || '').trim()
-  if (!slot) return
-  await Promise.all([
-    loadThreadMessages(slot, { quiet: true }),
-    refreshScheduledAgents(),
-    refreshTaskPackages()
-  ])
+function openAgentThread(agent, direct = false) {
+  if (agent?.agent_slot_id) emit('select-terminal', { agent, direct })
 }
 
 function setHighlightedAgent(slot) {
@@ -818,24 +646,19 @@ function setHighlightedAgent(slot) {
   }
 }
 
-function formatAgentKind(agent) {
-  const kind = String(agent?.kind || '').toLowerCase()
-  const provider = String(agent?.provider_name || '').trim()
-  if (kind === 'toolkit') return '内置 Toolkit'
-  if (kind === 'cli') return provider ? `外部 CLI · ${provider}` : '外部 CLI'
-  return kind || provider || '-'
-}
-
 function agentStateLabel(agent) {
   const status = String(agent?.status || '').toLowerCase()
   const kind = String(agent?.kind || '').toLowerCase()
   if (status === 'running') return '运行中'
+  if (status === 'queued') return '排队中'
+  if (status.startsWith('interactive')) return '手动接管'
+  if (status === 'waiting_decision') return '待决策'
   if (status === 'failed' || status === 'error') return '异常'
   if (status === 'completed') return '已完成'
   if (status === 'completed_with_warnings') return '降级完成'
   if (status === 'recovered') return '历史恢复'
   if (kind === 'toolkit') return '就绪'
-  return agent?.native_bound ? '已绑定会话' : '独立会话'
+  return '就绪'
 }
 
 /**
@@ -846,7 +669,6 @@ async function notifyScheduledAgent(hint = {}) {
   const preferredSlot = String(hint.agentSlotId || hint.agent_slot_id || '').trim()
   panelTab.value = 'agents'
   localStorage.setItem(PANEL_TAB_KEY, 'agents')
-  activeAgentSlot.value = ''
   await Promise.all([refreshScheduledAgents(), refreshTaskPackages()])
   let slot = preferredSlot
   if (!slot && scheduledAgents.value.length) {
@@ -855,10 +677,6 @@ async function notifyScheduledAgent(hint = {}) {
   }
   if (slot) {
     setHighlightedAgent(slot)
-    const agent = scheduledAgents.value.find((item) => item?.agent_slot_id === slot) || {
-      agent_slot_id: slot
-    }
-    await openAgentThread(agent)
   }
 }
 
@@ -1074,7 +892,6 @@ watch(
   () => props.conversationId,
   async () => {
     beginMemoryTurn()
-    closeAgentThread()
     scheduledAgents.value = []
     taskPackages.value = []
     consultations.value = []
@@ -1114,15 +931,10 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
-  stopLiveThreadPoll()
   stopProjectionPolling()
   if (agentIndexPollHandle) {
     window.clearInterval(agentIndexPollHandle)
     agentIndexPollHandle = null
-  }
-  if (threadRetryHandle) {
-    window.clearTimeout(threadRetryHandle)
-    threadRetryHandle = null
   }
   if (pollHandle) {
     window.clearInterval(pollHandle)
@@ -1864,5 +1676,39 @@ onUnmounted(() => {
     padding-left: 14px;
     padding-right: 14px;
   }
+}
+
+.agent-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 9px;
+  min-height: 52px;
+}
+.dispatch-card-copy { display: grid; gap: 4px; min-width: 0; }
+.dispatch-card-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.dispatch-card-input {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.dispatch-card-status { white-space: nowrap; font-size: 11px; font-weight: 600; padding-top: 2px; }
+.dispatch-card-status[data-state="running"] { color: var(--command-blue, #275d7b); }
+.agent-card[aria-pressed="true"] {
+  outline: 2px solid var(--command-blue, #396d8b);
+  outline-offset: -2px;
+}
+.agent-card:focus-visible, .dispatch-details summary:focus-visible {
+  outline: 2px solid var(--command-blue, #396d8b);
+  outline-offset: -2px;
+}
+.dispatch-details { margin-top: 10px; }
+.dispatch-details summary { cursor: pointer; min-height: 44px; line-height: 44px; font-size: 12px; font-weight: 600; }
+@media (prefers-reduced-motion: reduce) {
+  .agent-card { transition: none; }
 }
 </style>

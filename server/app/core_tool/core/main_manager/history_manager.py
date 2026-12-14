@@ -102,6 +102,10 @@ class HistoryManager:
                 """
             )
             cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_chat_history_session_date "
+                "ON chat_history (session_id, date)"
+            )
+            cursor.execute(
                 """
                 CREATE INDEX IF NOT EXISTS idx_memory_episodes_session_conversation
                 ON memory_episodes (session_id, conversation_id, id DESC)
@@ -271,8 +275,7 @@ class HistoryManager:
             )
             conn.commit()
             record_id = int(cursor.lastrowid)
-        # Fold older turns into this conversation's memory once the context
-        # window is exceeded (default conversation only unless opted in).
+        # Fold older turns into this conversation's memory in the background.
         try:
             from server.app.core_tool.core.main_manager.conversation_memory import (
                 conversation_memory_store,
@@ -496,6 +499,39 @@ class HistoryManager:
                 (cutoff_date, f"-{int(days)} days"),
             )
             conn.commit()
+
+    def search_dialogues(
+        self,
+        *,
+        session_id: str,
+        conversation_id: str | None = None,
+        dates: tuple[str, str] | None = None,
+        keyword: str = "",
+        clock: str = "",
+        before_id: int | None = None,
+        limit: int = 9,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["session_id = ?"]
+        params: List[Any] = [session_id]
+        if conversation_id is not None:
+            clauses.append("conversation_id = ?")
+            params.append(normalize_conversation_id(conversation_id))
+        if dates:
+            clauses.append("date BETWEEN ? AND ?")
+            params.extend(dates)
+        if keyword:
+            clauses.append("(instr(lower(user_input), lower(?)) > 0 OR instr(lower(assistant_response), lower(?)) > 0)")
+            params.extend((keyword, keyword))
+        if clock:
+            clauses.append("substr(timestamp, 12, ?) = ?")
+            params.extend((len(clock), clock))
+        if before_id is not None:
+            clauses.append("id < ?")
+            params.append(before_id)
+        params.append(max(1, min(100, limit)))
+        sql = "SELECT * FROM chat_history WHERE " + " AND ".join(clauses) + " ORDER BY id DESC LIMIT ?"
+        with self._connect() as conn:
+            return [self._dialogue_row_to_dict(row) for row in conn.execute(sql, params)]
 
     def get_daily_records_by_date(
         self,

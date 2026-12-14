@@ -6,7 +6,6 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from server.app.core_tool.core.chat_llm import Chat_llm
-from server.app.core_tool.core.main_manager.MoodSystem import mood_system
 from server.app.core_tool.core.main_manager.history_manager import history_manager
 from server.app.core_tool.core.main_manager.memory_identity import (
     get_memory_owner_session_id,
@@ -16,6 +15,7 @@ from server.app.core_tool.core.message_cache import message_cache_manager
 from server.app.core_tool.core.system_state import system_state
 from server.app.core_tool.core.task_processor import task_processor
 from server.app.prompt.main_prompt import get_basic_chat_prompt_text
+from server.app.prompt.chat_expression_config import is_expression_mood_enabled
 
 # TaskProcessor is stateful (think_pool/data_manager). Serialize runs per process.
 _task_processor_lock = threading.Lock()
@@ -395,21 +395,29 @@ def Create_Content(
     owner_session_id = get_memory_owner_session_id()
     conversation_id = normalize_conversation_id(conversation_id)
     date_str = datetime.now().strftime("%Y-%m-%d")
-    mood_state = mood_system.get_current_state()
-    mood_info = mood_state.get("mood_state", {})
-    mood_prompt = mood_info.get("prompt", "")
-    mood_category = mood_state.get("mood_category", "calm")
-    mood_examples = [
-        str(item or "").strip()
-        for item in (mood_info.get("examples") or [])
-        if str(item or "").strip()
-    ][:2]
-    mood_example_text = (
-        "\n- 语气参考（只学习表达倾向，不要逐句照抄）："
-        + "；".join(mood_examples)
-        if mood_examples
-        else ""
-    )
+    mood_prompt_text = ""
+    if is_expression_mood_enabled():
+        try:
+            from server.app.core_tool.core.main_manager.MoodSystem import mood_system
+
+            mood_state = mood_system.get_current_state() or {}
+            mood_info = mood_state.get("mood_state") if isinstance(mood_state.get("mood_state"), dict) else {}
+            mood_examples = [
+                str(item or "").strip()
+                for item in (mood_info.get("examples") or [])
+                if str(item or "").strip()
+            ][:2]
+            example_text = (
+                "\n- 语气参考（只学习表达倾向，不要逐句照抄）：" + "；".join(mood_examples)
+                if mood_examples else ""
+            )
+            mood_prompt_text = (
+                "**当前心理状态:**\n"
+                f"- 心情状态: {mood_info.get('name', '平静')}\n"
+                f"- 状态描述: {mood_info.get('prompt', '')}{example_text}\n"
+            )
+        except Exception:
+            mood_prompt_text = ""
 
     from server.app.core_tool.core.main_manager.session_entity_extractor import (
         session_entity_extractor,
@@ -491,27 +499,11 @@ def Create_Content(
     conversation_memory_ref = f"\n{conversation_memory}\n" if conversation_memory else ""
 
     full_prompt = f"""当前时间: {date_str}
-**当前心理状态:**
-- 心情状态: {mood_info.get('name', '平静')}
-- 状态描述: {mood_prompt}{mood_example_text}
+{mood_prompt_text}
 {get_basic_chat_prompt_text()}
 {memory_ref}
 {conversation_memory_ref}
 """
-
-    process_stickers = None
-    try:
-        from server.app.core_tool.core.sticker_processor import (
-            build_sticker_prompt,
-            process_stickers as _process_stickers,
-        )
-
-        process_stickers = _process_stickers
-        sticker_hint = build_sticker_prompt(mood_category)
-        if sticker_hint:
-            full_prompt += sticker_hint
-    except Exception:
-        process_stickers = None
 
     full_history = ""
     if recent_dialogues:
@@ -534,12 +526,6 @@ def Create_Content(
     _t_llm = _time.time()
     content = Chat_llm(message=user_input, prompt=full_prompt, history=full_history)
     _timings["llm_generate"] = round(_time.time() - _t_llm, 3)
-
-    if process_stickers is not None:
-        try:
-            content = process_stickers(content, mood_category=mood_category)
-        except Exception:
-            pass
 
     try:
         session_entity_extractor.add_assistant_message(conversation_id, content)

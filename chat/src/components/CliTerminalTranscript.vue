@@ -1,6 +1,6 @@
 <template>
-  <section class="cli-terminal" :class="{ 'is-running': running }">
-    <header class="terminal-header">
+  <section class="cli-terminal" :class="{ 'is-running': running, 'is-compact': compact }">
+    <header v-if="!compact" class="terminal-header">
       <span class="terminal-lights" aria-hidden="true"><i></i><i></i><i></i></span>
       <strong>{{ providerLabel }}</strong>
       <span class="terminal-cwd" :title="workspace">{{ workspace || 'Chaco workspace' }}</span>
@@ -15,7 +15,7 @@
     </header>
 
     <div ref="scrollRef" class="terminal-body" aria-live="polite">
-      <div v-if="!entries.length" class="terminal-empty">等待 CLI 输出…</div>
+      <div v-if="!entries.length" class="terminal-empty">{{ running ? '等待 CLI 输出…' : '暂无终端输出' }}</div>
       <div v-for="entry in entries" :key="entry.key" class="terminal-line" :class="entry.kind">
         <span class="terminal-prefix">{{ entry.prefix }}</span>
         <pre>{{ entry.text }}</pre>
@@ -38,6 +38,7 @@ const props = defineProps({
   running: { type: Boolean, default: false },
   runId: { type: String, default: '' },
   controllable: { type: Boolean, default: false },
+  compact: { type: Boolean, default: false },
   stopBase: { type: String, default: '/agent/cli-runs' }
 })
 
@@ -103,6 +104,7 @@ watch(() => props.running, scrollToBottom)
 .terminal-state { margin-left: auto; color: #74869d; text-transform: uppercase; font-size: 10px; letter-spacing: .08em; } .terminal-state.running { color: #d6b564; }
 .terminal-stop { margin-left: auto; border: 1px solid rgba(214,181,100,.5); padding: 2px 8px; color: #d6b564; background: rgba(214,181,100,.08); font: inherit; font-size: 10px; text-transform: uppercase; cursor: pointer; } .terminal-stop:disabled { opacity: .55; cursor: wait; } .terminal-stop + .terminal-state { margin-left: 0; }
 .terminal-body { flex: 1; overflow: auto; padding: 13px 14px 18px; max-height: 62vh; scrollbar-color: #405670 transparent; }
+.is-compact .terminal-body { min-height: 0; max-height: none; }
 .terminal-line { display: flex; gap: 10px; align-items: flex-start; margin: 1px 0; } .terminal-prefix { flex: 0 0 11px; font-weight: 700; color: #5f7895; user-select: none; } .terminal-line pre { flex: 1; min-width: 0; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .terminal-line.input { margin-top: 11px; color: #eef6ff; } .terminal-line.input .terminal-prefix { color: #8fb6d6; } .terminal-line.reply { color: #d6e5f5; margin: 7px 0 13px; } .terminal-line.reply .terminal-prefix { color: #d6b564; }
 .terminal-line.stdout { color: #b9c8d9; } .terminal-line.stdout .terminal-prefix { color: #7196bd; } .terminal-line.stderr { color: #d8c189; } .terminal-line.stderr .terminal-prefix { color: #d6b564; } .terminal-line.status { color: #8fa8c1; margin-top: 8px; } .terminal-line.status .terminal-prefix { color: #f1c96d; }
