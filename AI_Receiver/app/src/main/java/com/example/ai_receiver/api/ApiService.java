@@ -16,6 +16,7 @@ import retrofit2.http.DELETE;
 import retrofit2.http.GET;
 import retrofit2.http.Multipart;
 import retrofit2.http.POST;
+import retrofit2.http.PUT;
 import retrofit2.http.Part;
 import retrofit2.http.Path;
 import retrofit2.http.Query;
@@ -26,6 +27,29 @@ public interface ApiService {
     // 发送聊天消息接口（统一到 /api/chat）
     @POST("/api/chat/sendMessage")
     Call<ResponseBody> sendMessage(@Body ChatRequest request);
+    // 会话同步：列表、历史、清空（手机不再维护本地聊天日志）
+    @GET("/api/chat/conversations")
+    Call<ResponseBody> getChatConversations(
+            @Query("client_type") String clientType,
+            @Query("limit") int limit
+    );
+
+    @GET("/api/chat/history")
+    Call<ResponseBody> getChatHistory(@Query("conversation_id") String conversationId);
+
+    @POST("/api/chat/conversation/{conversation_id}/clear")
+    Call<ResponseBody> clearChatConversation(@Path("conversation_id") String conversationId);
+
+    // 新建会话时选择电脑端工作区目录
+    @GET("/api/agent/workspace/browse")
+    Call<ResponseBody> browseWorkspaceDirectories(@Query("path") String path);
+
+    @PUT("/api/agent/conversations/{conversation_id}/workspace/")
+    Call<ResponseBody> setConversationWorkspace(
+            @Path("conversation_id") String conversationId,
+            @Body Map<String, String> body
+    );
+
     // 生活事件：截图/图片上传（主机 OCR + 日结整理）— 通用材料唯一写入入口
     @Multipart
     @POST("/api/life/ingest")

@@ -672,7 +672,19 @@ class ScheduleManager:
                 return None
             self._write(remaining)
             self._archive_to_history(target)
-            return target
+        self._sync_timeline_marker_completed(target)
+        return target
+
+    @staticmethod
+    def _sync_timeline_marker_completed(schedule: dict) -> None:
+        try:
+            from server.app.core_tool.services.life_events.schedule_bridge import (
+                mark_planned_marker_completed,
+            )
+
+            mark_planned_marker_completed(str((schedule or {}).get("id") or ""))
+        except Exception:
+            pass
 
     def mark_cancelled(self, schedule_id: str) -> Optional[dict]:
         with self._lock:

@@ -120,6 +120,37 @@ def upsert_planned_marker(schedule: Dict[str, Any]) -> Dict[str, Any]:
     return _create_marker(day, sid, affairs, start_min, end_min, now)
 
 
+def mark_planned_marker_completed(schedule_id: str) -> Dict[str, Any]:
+    """Turn the reminder projection into a filled timeline record on completion."""
+    sid = str(schedule_id or "").strip()
+    found = _find_by_schedule_id(sid)
+    if found is None:
+        return {"ok": True, "schedule_id": sid, "missing_marker": True}
+    day, event = found
+    if str(event.get("schedule_status") or "") == STATUS_FILLED:
+        return {
+            "ok": True,
+            "event_date": day,
+            "node": _event_to_timeline_node(event, event_day=day),
+            "unchanged": True,
+        }
+    updated = store.update_event(
+        day,
+        str(event.get("id") or ""),
+        {
+            "schedule_status": STATUS_FILLED,
+            "struct_status": "done",
+            "struct_meta": {"reason": "schedule_completed"},
+        },
+    )
+    return {
+        "ok": True,
+        "event_date": day,
+        "node": _event_to_timeline_node(updated or event, event_day=day),
+        "completed": True,
+    }
+
+
 def mark_planned_marker_cancelled(schedule_id: str) -> Dict[str, Any]:
     """Cancel a reminder projection while retaining its timeline history."""
     sid = str(schedule_id or "").strip()

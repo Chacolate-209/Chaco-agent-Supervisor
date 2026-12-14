@@ -27,9 +27,10 @@
     <string name="chat_status_connected">主机已连接</string>
     <string name="chat_status_waiting">等待主机</string>
     <string name="chat_action_switch_mode">切换对话模式</string>
-    <string name="chat_action_history">查看历史记录</string>
-    <string name="chat_action_clear">清除今日记录</string>
-    <string name="chat_assistant_avatar">Chaco 助手头像</string>
+    <string name="chat_action_history">切换会话</string>
+    <string name="chat_action_new_conversation">新建会话</string>
+    <string name="chat_action_clear">清空当前会话</string>
+        <string name="chat_assistant_avatar">Chaco 助手头像</string>
     <string name="chat_assistant_identity">Chaco · 助手</string>
     <string name="chat_input_hint_standard">输入消息，或直接交代一个任务…</string>
     <string name="chat_input_hint_task">描述目标、材料和期望结果…</string>

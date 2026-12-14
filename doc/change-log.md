@@ -1,6 +1,36 @@
 # 修改日志
 
 ```text
+日期：2026-12-14
+变更：调度区点击智能体卡片直接进入接管终端，切换后不再卡在「暂无终端输出」
+模块：frontend-ui, delegate-agent
+改动：`ScheduledAgentThreadPanel` 新增 `interactiveState`（`interactive_ready|interactive_attached`），`canTakeOver` 允许交互态接管；`initialize()` 在不是包记录、且 `selection.direct || freshDirect || interactiveState` 时自动置 `takeover=true`，点击卡片即挂原生 TUI，不再只在「打开 CLI」那条路径自动接管。后端 `GET /scheduled-agents/` 与 `GET /agents/<slot>/thread/` 用 `interactive_terminal_manager.state()` 校正持久化的 `interactive_*` 状态：服务器重启或终端已关闭后显示 idle，不再误报「手动接管」。
+原因：从「调度」点卡片时 `selection.direct` 为 false，面板回退到空的 transcript 视图；新开一个因为走了 `openAgentThread(agent, true)` 能连，一切换又回到空记录。旧 `interactive_*` 状态在重启后残留，卡片看着是接管态但其实没有 PTY。
+验证：浏览器实测 `/intact` → 调度 → 点 codex 卡片自动进入终端（显示 Codex 更新提示），再点 opencode 卡片自动切换并显示 OpenCode 横幅，再切回 codex 正常；重启后端后列表六条均为 `idle`；`npm run build` 通过并同步到 `dist-electron/win-unpacked/resources/frontend-dist`。
+后续：前端只走 `vite` 开发服 5090，需要刷新页面；后端已重启在 7000。
+```
+
+```text
+日期：2026-12-14
+变更：时间线内新建日程，日程完成后同步时间线 planned 标记
+模块：AI_Receiver, schedule, life-events
+改动：手机时间线 FAB 菜单新增“新建日程”，选事项/日期/时间后调用 `/api/connect/receive_data` 创建 reminder 日程，服务端现有 `schedule_bridge` 自动生成当天 `kind=planned` 时间线节点；创建成功后跳到目标日期刷新；`ScheduleManager.mark_completed` 现在调用 `mark_planned_marker_completed`，把 planned 标记置为 filled，避免完成后 badge 残留。
+原因：把日程入口和时间线合并，同时保持 schedule 为事实源、timeline 为展示与入口。
+验证：Android `:app:compileDebugJavaWithJavac` 通过；`test_schedule_timeline_bridge`、`test_schedule_manager_runtime`、`test_stable_task_packages`、`test_task_processor_guardrails` 通过。
+后续：agent/wake 类型日程仍不生成时间线标记；如需展示需另定规则。
+```
+
+```text
+日期：2026-12-14
+变更：手机聊天改为服务端会话，支持新建会话选目录与固定 client_id
+模块：AI_Receiver, chat, agent
+改动：手机端发送消息带 conversation_id，启动/切换会读取服务端历史，新建会话可浏览电脑端目录并设置 conversation workspace；切换/清空按钮改为服务端会话操作，停止写入和读取本地 chat_history JSON；client_id 持久化到 SharedPreferences；服务端 `/api/chat/conversations` 支持 client_type=all，清空会话不再只限主页会话，新增 `/api/agent/workspace/browse` 目录浏览；桌面会话列表也改为 all，两端共用一套会话。
+原因：手机本地日志与桌面/服务端会话不是同一份数据；client_id 每次启动变化导致 SSE 缓存无法补发。
+验证：Android `:app:compileDebugJavaWithJavac` 通过；服务端相关文件编译通过。
+后续：日程新建入口与时间线合并尚未实现，仅完成可行性评估；旧本地日志方法仍有未挂 UI 的死代码。
+```
+
+```text
 日期：2026-12-13
 变更：日程通知条在深色卡片上文字看不清
 模块：frontend-ui

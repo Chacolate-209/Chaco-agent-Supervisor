@@ -1113,7 +1113,7 @@ const formatConversationTime = (value) => {
 const loadConversationList = async () => {
   state.loadingConversations = true
   try {
-    const response = await fetch('/api/chat/conversations?client_type=web&limit=100')
+    const response = await fetch('/api/chat/conversations?client_type=all&limit=100')
     const data = await response.json()
     state.conversations = Array.isArray(data?.conversations) ? data.conversations : []
   } catch (error) {

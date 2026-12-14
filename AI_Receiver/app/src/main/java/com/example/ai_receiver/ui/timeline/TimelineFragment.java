@@ -1,6 +1,9 @@
 package com.example.ai_receiver.ui.timeline;
 
+import android.app.AlertDialog;
+import android.app.DatePickerDialog;
 import android.app.Dialog;
+import android.app.TimePickerDialog;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.view.LayoutInflater;
@@ -27,6 +30,7 @@ import com.example.ai_receiver.api.ApiService;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.floatingactionbutton.FloatingActionButton;
 
+import com.google.gson.JsonObject;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -126,6 +130,7 @@ public class TimelineFragment extends Fragment implements DayTimelineView.Listen
         PopupMenu popup = new PopupMenu(requireContext(), fabQuickNote);
         popup.getMenu().add(0, 1, 0, "速记（文字）");
         popup.getMenu().add(0, 2, 1, "上传图片 / 截图");
+        popup.getMenu().add(0, 3, 2, "新建日程");
         popup.setOnMenuItemClickListener(item -> {
             if (item.getItemId() == 1) {
                 openQuickNote();
@@ -133,6 +138,10 @@ public class TimelineFragment extends Fragment implements DayTimelineView.Listen
             }
             if (item.getItemId() == 2) {
                 Navigation.findNavController(requireView()).navigate(R.id.nav_quick_note);
+                return true;
+            }
+            if (item.getItemId() == 3) {
+                openNewSchedule();
                 return true;
             }
             return false;
@@ -146,6 +155,88 @@ public class TimelineFragment extends Fragment implements DayTimelineView.Listen
         int start = now.get(Calendar.HOUR_OF_DAY) * 60 + Math.max(0, now.get(Calendar.MINUTE) - 10);
         int end = Math.min(24 * 60, start + 30);
         showNodeDialog(null, start, end, true);
+    }
+
+    private void openNewSchedule() {
+        EditText input = new EditText(requireContext());
+        input.setHint("日程事项，例如：交周报");
+        input.setSingleLine(false);
+        input.setMinLines(1);
+        input.setMaxLines(3);
+        int pad = Math.round(20 * getResources().getDisplayMetrics().density);
+        input.setPadding(pad, pad / 2, pad, pad / 2);
+        new AlertDialog.Builder(requireContext())
+            .setTitle("新建日程")
+            .setView(input)
+            .setPositiveButton("下一步", (dialog, which) -> {
+                String affair = input.getText() == null ? "" : input.getText().toString().trim();
+                if (affair.isEmpty()) {
+                    Toast.makeText(requireContext(), "先写事项", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                pickScheduleTime(affair);
+            })
+            .setNegativeButton("取消", null)
+            .show();
+    }
+
+    private void pickScheduleTime(String affair) {
+        Calendar initial = (Calendar) day.clone();
+        DatePickerDialog dateDialog = new DatePickerDialog(
+            requireContext(),
+            (view, year, month, dayOfMonth) -> {
+                Calendar picked = Calendar.getInstance();
+                picked.set(year, month, dayOfMonth, 9, 0, 0);
+                picked.set(Calendar.MILLISECOND, 0);
+                new TimePickerDialog(
+                    requireContext(),
+                    (timeView, hourOfDay, minute) -> {
+                        Calendar target = (Calendar) picked.clone();
+                        target.set(Calendar.HOUR_OF_DAY, hourOfDay);
+                        target.set(Calendar.MINUTE, minute);
+                        createSchedule(affair, target);
+                    },
+                    9, 0, true
+                ).show();
+            },
+            initial.get(Calendar.YEAR),
+            initial.get(Calendar.MONTH),
+            initial.get(Calendar.DAY_OF_MONTH)
+        );
+        dateDialog.show();
+    }
+
+    private void createSchedule(String affair, Calendar target) {
+        String dateText = new SimpleDateFormat("yyyy-MM-dd HH:mm:00", Locale.US).format(target.getTime());
+        JsonObject body = new JsonObject();
+        body.addProperty("affairs", affair);
+        body.addProperty("text", affair);
+        body.addProperty("date", dateText);
+        body.addProperty("kind", "schedule");
+        body.addProperty("action", "reminder");
+        body.addProperty("source", "mobile_timeline");
+        ApiService api = ApiClient.getApiService(requireContext());
+        api.saveSchedule(body).enqueue(new retrofit2.Callback<JsonObject>() {
+            @Override
+            public void onResponse(retrofit2.Call<JsonObject> call, retrofit2.Response<JsonObject> response) {
+                if (!isAdded()) return;
+                if (!response.isSuccessful() || response.body() == null) {
+                    Toast.makeText(requireContext(), "日程创建失败", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                Toast.makeText(requireContext(), "日程已创建，并写入当天时间线", Toast.LENGTH_SHORT).show();
+                day.setTime(target.getTime());
+                refreshHeader();
+                loadDay(true);
+            }
+
+            @Override
+            public void onFailure(retrofit2.Call<JsonObject> call, Throwable t) {
+                if (isAdded()) {
+                    Toast.makeText(requireContext(), "日程创建失败：" + (t.getMessage() == null ? "网络错误" : t.getMessage()), Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
     }
 
     private void shiftDay(int delta) {

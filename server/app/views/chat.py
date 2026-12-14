@@ -179,8 +179,6 @@ async def get_today_history():
 async def clear_conversation(conversation_id):
     """Clear the home conversation's context; its memory and schedules stay."""
     normalized = normalize_conversation_id(conversation_id)
-    if normalized != get_shared_conversation_id():
-        return jsonify({'error': '只有主页会话可以清空上下文'}), 403
     try:
         deleted = history_manager.clear_conversation(normalized)
         blocks_cleared = False
@@ -223,11 +221,12 @@ async def clear_conversation(conversation_id):
 async def list_conversations():
     """返回最近会话列表，供前端按话题切换。"""
     try:
-        client_type = request.args.get('client_type', 'web')
+        client_type = str(request.args.get('client_type', 'web') or '').strip().lower()
+        query_type = None if client_type in {"all", "*"} else client_type
         limit = int(request.args.get('limit', 100))
         conversations = history_manager.list_conversations(
             session_id=get_memory_owner_session_id(),
-            client_type=client_type,
+            client_type=query_type,
             limit=limit,
         )
         # The explicit topic rail names each conversation after its CLI

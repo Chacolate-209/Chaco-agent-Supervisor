@@ -87,6 +87,7 @@ const title = computed(() => props.selection.title || agent.last_task_title || a
 const runId = computed(() => thread.value.cli_run_id || '')
 const status = computed(() => thread.value.status || agent.status || '')
 const running = computed(() => ['running', 'starting', 'queued'].includes(status.value))
+const interactiveState = computed(() => ['interactive_ready', 'interactive_attached'].includes(String(status.value || '').toLowerCase()))
 const statusText = (state) => ({
   running: '运行中', starting: '启动中', queued: '排队中', completed: '已完成',
   completed_with_warnings: '完成（有警告）', waiting_decision: '待决策', failed: '失败',
@@ -96,7 +97,8 @@ const statusText = (state) => ({
 const statusLabel = computed(() => takeover.value ? '手动接管' : statusText(status.value))
 const canTakeOver = computed(() =>
   !props.selection.packageId && !loading.value && thread.value.kind === 'cli' && !running.value &&
-  (freshDirect.value || (thread.value.native_bound && (thread.value.current_attempt || !turnId.value)))
+  (freshDirect.value || interactiveState.value ||
+    (thread.value.native_bound && (thread.value.current_attempt || !turnId.value)))
 )
 
 async function refresh() {
@@ -156,7 +158,13 @@ async function initialize() {
     return
   }
   await refresh()
-  if (props.selection.direct && canTakeOver.value) takeover.value = true
+  // A direct CLI session (fresh or already interactive) has no transcript to
+  // show; entering takeover is the only useful view.  Previously only the
+  // "打开 CLI" path passed selection.direct, so clicking an agent card fell
+  // back to an empty transcript ("暂无终端输出").
+  if (canTakeOver.value && (props.selection.direct || freshDirect.value || interactiveState.value)) {
+    takeover.value = true
+  }
 }
 
 watch(runId, (id, _previous, onCleanup) => {

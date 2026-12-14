@@ -56,6 +56,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -69,8 +70,14 @@ import retrofit2.converter.gson.GsonConverterFactory;
 
 public class HomeFragment extends Fragment {
     private static final String PREF_LAST_FILE_CARDS = "LAST_FILE_CARDS";
+    private static final String PREF_CHAT_CLIENT_ID = "CHAT_CLIENT_ID";
+    private static final String PREF_CHAT_CONVERSATION_ID = "CHAT_CONVERSATION_ID";
+    private static final String PREF_CHAT_CONVERSATION_TITLE = "CHAT_CONVERSATION_TITLE";
+    private static final String DEFAULT_CONVERSATION_ID = "single_user_main";
+    private static final String DEFAULT_CONVERSATION_TITLE = "主页会话";
     private EditText messageEditText;
     private View sendButton;
+    private FloatingActionButton newConversationButton;
     private FloatingActionButton modeToggleButton;
     private FloatingActionButton clearHistoryButton; // 改为Button类型
     private FloatingActionButton historySelectButton; // 改为Button类型
@@ -101,6 +108,8 @@ public class HomeFragment extends Fragment {
     // 客户端ID
     private String clientId;
     private String mobileEventClientId;
+    private String currentConversationId = DEFAULT_CONVERSATION_ID;
+    private String currentConversationTitle = DEFAULT_CONVERSATION_TITLE;
     
     // 备用LLM管理器
     // 是否使用备用LLM的标志
@@ -124,9 +133,18 @@ public class HomeFragment extends Fragment {
         mainHandler = new Handler(Looper.getMainLooper());
         scheduledExecutor = Executors.newSingleThreadScheduledExecutor();
         
-        // 生成客户端ID
-        clientId = generateClientId();
+        // 同一设备固定客户端 ID，SSE 断线重连后才能补发缓存消息。
+        clientId = ensureClientId();
         mobileEventClientId = clientId + "_events";
+        SharedPreferences conversationPrefs = requireContext().getSharedPreferences("AppSettings", Context.MODE_PRIVATE);
+        currentConversationId = conversationPrefs.getString(PREF_CHAT_CONVERSATION_ID, DEFAULT_CONVERSATION_ID);
+        currentConversationTitle = conversationPrefs.getString(PREF_CHAT_CONVERSATION_TITLE, DEFAULT_CONVERSATION_TITLE);
+        if (currentConversationId == null || currentConversationId.trim().isEmpty()) {
+            currentConversationId = DEFAULT_CONVERSATION_ID;
+        }
+        if (currentConversationTitle == null || currentConversationTitle.trim().isEmpty()) {
+            currentConversationTitle = DEFAULT_CONVERSATION_TITLE;
+        }
         
         // 初始化备用LLM管理器
     }
@@ -139,6 +157,25 @@ public class HomeFragment extends Fragment {
             android.provider.Settings.Secure.ANDROID_ID
         );
         return "mobile_" + deviceId + "_" + System.currentTimeMillis();
+    }
+
+    private String ensureClientId() {
+        SharedPreferences preferences = requireContext().getSharedPreferences("AppSettings", Context.MODE_PRIVATE);
+        String saved = preferences.getString(PREF_CHAT_CLIENT_ID, "");
+        if (saved != null && !saved.trim().isEmpty()) {
+            return saved.trim();
+        }
+        String stable = generateClientId();
+        preferences.edit().putString(PREF_CHAT_CLIENT_ID, stable).apply();
+        return stable;
+    }
+
+    private void rememberConversation(String conversationId, String title) {
+        requireContext().getSharedPreferences("AppSettings", Context.MODE_PRIVATE)
+            .edit()
+            .putString(PREF_CHAT_CONVERSATION_ID, conversationId)
+            .putString(PREF_CHAT_CONVERSATION_TITLE, title)
+            .apply();
     }
 
     public View onCreateView(@NonNull LayoutInflater inflater,
@@ -160,6 +197,7 @@ public class HomeFragment extends Fragment {
         connectionStatusText = rootView.findViewById(R.id.connectionStatusText);
         connectionStatusDot = rootView.findViewById(R.id.connectionStatusDot);
         modeToggleButton = rootView.findViewById(R.id.modeToggleButton);
+        newConversationButton = rootView.findViewById(R.id.newConversationButton);
         clearHistoryButton = rootView.findViewById(R.id.clearHistoryButton);
         historySelectButton = rootView.findViewById(R.id.historySelectButton);
         setConnectionStatus(R.string.chat_status_connecting, R.color.ai_warning);
@@ -170,7 +208,8 @@ public class HomeFragment extends Fragment {
             showModeChangedDialog();
         });
 
-        // 新增按钮事件监听器
+        // 会话入口：新建、切换、清空都走服务端，不再维护本地聊天日志。
+        newConversationButton.setOnClickListener(v -> createNewConversation());
         clearHistoryButton.setOnClickListener(v -> showClearHistoryDialog());
         historySelectButton.setOnClickListener(v -> showHistorySelectDialog());
         
@@ -198,7 +237,9 @@ public class HomeFragment extends Fragment {
                 sendButton.setEnabled(!editable.toString().trim().isEmpty());
             }
         });
-        loadTodayHistoryWithCallback();
+        titleText.setText(currentConversationTitle);
+        loadServerHistory();
+        loadConversations(true);
         //按钮绑定
         sendButton.setOnClickListener(v->{
             String message=messageEditText.getText().toString().trim();
@@ -298,9 +339,9 @@ public class HomeFragment extends Fragment {
 
     private void showClearHistoryDialog() {
         new AlertDialog.Builder(getContext())
-            .setTitle("清除历史记录")
-            .setMessage("确定要清除今天的所有聊天记录吗？此操作不可撤销。")
-            .setPositiveButton("确定", (dialog, which) -> clearTodayHistory())
+            .setTitle("清空当前会话")
+            .setMessage("确定清空服务端当前会话的上下文吗？记忆和日程会保留。")
+            .setPositiveButton("清空", (dialog, which) -> clearServerConversation())
             .setNegativeButton("取消", null)
             .show();
     }
@@ -397,14 +438,12 @@ private void showScheduleButtons(String affair, String scheduleId) {
                 trackButton.setTrackData(affair);
                 trackButton.setScheduleId(scheduleId);
                 chatAdapter.addMessage(trackButton);
-                saveMessageToLocalHistory(trackButton);
                 
                 // 添加已知晓按钮
                 ChatMessage acknowledgeButton = new ChatMessage(affair, "acknowledge_button");
                 acknowledgeButton.setTrackData(affair);
                 acknowledgeButton.setScheduleId(scheduleId);
                 chatAdapter.addMessage(acknowledgeButton);
-                saveMessageToLocalHistory(acknowledgeButton);
 
                 chatRecyclerView.smoothScrollToPosition(chatAdapter.getItemCount() - 1);
             }
@@ -482,13 +521,11 @@ legacy block
             trackButton.setTrackData(affair);
             trackButton.setScheduleId(scheduleId);
             chatAdapter.addMessage(trackButton);
-            saveMessageToLocalHistory(trackButton);
 
             ChatMessage acknowledgeButton = new ChatMessage(affair, "acknowledge_button");
             acknowledgeButton.setTrackData(affair);
             acknowledgeButton.setScheduleId(scheduleId);
             chatAdapter.addMessage(acknowledgeButton);
-            saveMessageToLocalHistory(acknowledgeButton);
 
             if (chatAdapter.getItemCount() > 0) {
                 chatRecyclerView.smoothScrollToPosition(chatAdapter.getItemCount() - 1);
@@ -516,13 +553,11 @@ legacy block
             trackButton.setTrackData(affair);
             trackButton.setScheduleId(scheduleId);
             chatAdapter.addMessage(trackButton);
-            saveMessageToLocalHistory(trackButton);
 
             ChatMessage acknowledgeButton = new ChatMessage(affair, "acknowledge_button");
             acknowledgeButton.setTrackData(affair);
             acknowledgeButton.setScheduleId(scheduleId);
             chatAdapter.addMessage(acknowledgeButton);
-            saveMessageToLocalHistory(acknowledgeButton);
 
             if (chatAdapter.getItemCount() > 0) {
                 chatRecyclerView.smoothScrollToPosition(chatAdapter.getItemCount() - 1);
@@ -550,13 +585,11 @@ legacy block
             trackButton.setTrackData(affair);
             trackButton.setScheduleId(scheduleId);
             chatAdapter.addMessage(trackButton);
-            saveMessageToLocalHistory(trackButton);
 
             ChatMessage acknowledgeButton = new ChatMessage(affair, "acknowledge_button");
             acknowledgeButton.setTrackData(affair);
             acknowledgeButton.setScheduleId(scheduleId);
             chatAdapter.addMessage(acknowledgeButton);
-            saveMessageToLocalHistory(acknowledgeButton);
 
             if (chatAdapter.getItemCount() > 0) {
                 chatRecyclerView.smoothScrollToPosition(chatAdapter.getItemCount() - 1);
@@ -618,51 +651,238 @@ private void clearTodayHistory() {
 
     // 新增：历史记录选择对话框
     private void showHistorySelectDialog() {
-        executorService.execute(() -> {
-            try {
-                File historyDir = new File(getContext().getFilesDir(), "chat_history");
-                if (!historyDir.exists()) {
-                    mainHandler.post(() -> 
-                        Toast.makeText(getContext(), "没有找到历史记录", Toast.LENGTH_SHORT).show()
-                    );
+        loadConversations(false);
+    }
+
+    private void loadConversations(boolean autoSelect) {
+        ApiService service = ApiClient.getApiService(requireContext());
+        service.getChatConversations("all", 100).enqueue(new Callback<ResponseBody>() {
+            @Override
+            public void onResponse(Call<ResponseBody> call, Response<ResponseBody> response) {
+                if (!response.isSuccessful() || response.body() == null) {
+                    if (autoSelect) mainHandler.post(() -> addWelcomeIfEmpty());
                     return;
                 }
-                File[] historyFiles = historyDir.listFiles((dir, name) -> name.endsWith(".json"));
-                if (historyFiles == null || historyFiles.length == 0) {
-                    mainHandler.post(() -> 
-                        Toast.makeText(getContext(), "没有历史记录文件", Toast.LENGTH_SHORT).show()
-                    );
-                    return;
+                try {
+                    String raw = response.body().string();
+                    JSONObject root = new JSONObject(raw);
+                    JSONArray items = root.optJSONArray("conversations");
+                    List<String> ids = new ArrayList<>();
+                    List<String> labels = new ArrayList<>();
+                    if (items != null) {
+                        for (int i = 0; i < items.length(); i++) {
+                            JSONObject item = items.optJSONObject(i);
+                            if (item == null) continue;
+                            String id = item.optString("conversation_id", "").trim();
+                            if (id.isEmpty()) continue;
+                            String title = item.optString("title", id).trim();
+                            String workspace = item.optString("workspace_name", "").trim();
+                            ids.add(id);
+                            labels.add(workspace.isEmpty() ? title : title + " · " + workspace);
+                        }
+                    }
+                    if (autoSelect && currentConversationId != null
+                            && !currentConversationId.trim().isEmpty()
+                            && !ids.contains(currentConversationId)) {
+                        // The current conversation is still valid even if it has no
+                        // records yet; don't overwrite it just because the list is empty.
+                    } else if (autoSelect && (currentConversationId == null || currentConversationId.trim().isEmpty())
+                            && !ids.isEmpty()) {
+                        currentConversationId = ids.get(0);
+                        currentConversationTitle = labels.get(0);
+                        rememberConversation(currentConversationId, currentConversationTitle);
+                        mainHandler.post(() -> {
+                            titleText.setText(currentConversationTitle);
+                            loadServerHistory();
+                        });
+                    }
+                    if (!ids.isEmpty()) {
+                        if (!autoSelect) {
+                            mainHandler.post(() -> {
+                                new AlertDialog.Builder(requireContext())
+                                    .setTitle("选择会话")
+                                    .setItems(labels.toArray(new String[0]), (dialog, which) -> {
+                                        currentConversationId = ids.get(which);
+                                        currentConversationTitle = labels.get(which);
+                                        titleText.setText(currentConversationTitle);
+                                        rememberConversation(currentConversationId, currentConversationTitle);
+                                        loadServerHistory();
+                                    })
+                                    .setNegativeButton("取消", null)
+                                    .show();
+                            });
+                        }
+                    } else if (autoSelect) {
+                        mainHandler.post(() -> addWelcomeIfEmpty());
+                    }
+                } catch (Exception ignored) {
+                    if (autoSelect) mainHandler.post(() -> addWelcomeIfEmpty());
                 }
-                Arrays.sort(historyFiles, (f1, f2) -> f2.getName().compareTo(f1.getName()));
-                
-                String[] dateOptions = new String[historyFiles.length];
-                for (int i = 0; i < historyFiles.length; i++) {
-                    String fileName = historyFiles[i].getName();
-                    String date = fileName.substring(0, fileName.length() - 5);
-                    dateOptions[i] = date;
-                }
-                
-                mainHandler.post(() -> {
-                    new AlertDialog.Builder(getContext())
-                        .setTitle("选择历史记录")
-                        .setItems(dateOptions, (dialog, which) -> {
-                            String selectedDate = dateOptions[which];
-                            loadHistoryByDate(selectedDate);
-                        })
-                        .setNegativeButton("取消", null)
-                        .show();
-                });
-            } catch (Exception e) {
-                e.printStackTrace();
-                mainHandler.post(() -> 
-                    Toast.makeText(getContext(), "加载历史记录列表失败", Toast.LENGTH_SHORT).show()
-                );
+            }
+
+            @Override
+            public void onFailure(Call<ResponseBody> call, Throwable t) {
+                if (autoSelect) mainHandler.post(() -> addWelcomeIfEmpty());
             }
         });
     }
-    
-    // 新增：按日期加载历史记录
+
+    private void loadServerHistory() {
+        String cid = currentConversationId == null ? "" : currentConversationId.trim();
+        if (cid.isEmpty()) cid = DEFAULT_CONVERSATION_ID;
+        final String conversationId = cid;
+        ApiService service = ApiClient.getApiService(requireContext());
+        service.getChatHistory(conversationId).enqueue(new Callback<ResponseBody>() {
+            @Override
+            public void onResponse(Call<ResponseBody> call, Response<ResponseBody> response) {
+                if (!response.isSuccessful() || response.body() == null) {
+                    mainHandler.post(HomeFragment.this::addWelcomeIfEmpty);
+                    return;
+                }
+                try {
+                    JSONObject root = new JSONObject(response.body().string());
+                    JSONArray history = root.optJSONArray("history");
+                    List<ChatMessage> messages = new ArrayList<>();
+                    if (history != null) {
+                        for (int i = 0; i < history.length(); i++) {
+                            JSONObject row = history.optJSONObject(i);
+                            if (row == null) continue;
+                            String user = row.optString("user", "").trim();
+                            String assistant = row.optString("assistant", "").trim();
+                            if (!user.isEmpty()) messages.add(new ChatMessage(user, "user"));
+                            if (!assistant.isEmpty()) messages.add(new ChatMessage(assistant, "ai"));
+                        }
+                    }
+                    mainHandler.post(() -> {
+                        chatAdapter.clearMessages();
+                        if (messages.isEmpty()) {
+                            chatAdapter.addMessage(new ChatMessage(getString(R.string.chat_welcome), "ai"));
+                        } else {
+                            for (ChatMessage message : messages) chatAdapter.addMessage(message);
+                            chatRecyclerView.smoothScrollToPosition(chatAdapter.getItemCount() - 1);
+                        }
+                    });
+                } catch (Exception e) {
+                    mainHandler.post(HomeFragment.this::addWelcomeIfEmpty);
+                }
+            }
+
+            @Override
+            public void onFailure(Call<ResponseBody> call, Throwable t) {
+                mainHandler.post(HomeFragment.this::addWelcomeIfEmpty);
+            }
+        });
+    }
+
+    private void addWelcomeIfEmpty() {
+        if (chatAdapter.getItemCount() == 0) {
+            chatAdapter.addMessage(new ChatMessage(getString(R.string.chat_welcome), "ai"));
+        }
+    }
+
+    private void clearServerConversation() {
+        String cid = currentConversationId == null ? "" : currentConversationId.trim();
+        if (cid.isEmpty()) cid = DEFAULT_CONVERSATION_ID;
+        ApiService service = ApiClient.getApiService(requireContext());
+        service.clearChatConversation(cid).enqueue(new Callback<ResponseBody>() {
+            @Override
+            public void onResponse(Call<ResponseBody> call, Response<ResponseBody> response) {
+                mainHandler.post(() -> {
+                    if (!response.isSuccessful()) {
+                        Toast.makeText(getContext(), NetworkError.fromResponse(response), Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    chatAdapter.clearMessages();
+                    chatAdapter.addMessage(new ChatMessage(getString(R.string.chat_welcome), "ai"));
+                    Toast.makeText(getContext(), "当前会话已清空", Toast.LENGTH_SHORT).show();
+                });
+            }
+
+            @Override
+            public void onFailure(Call<ResponseBody> call, Throwable t) {
+                mainHandler.post(() -> Toast.makeText(getContext(), NetworkError.fromThrowable(t), Toast.LENGTH_SHORT).show());
+            }
+        });
+    }
+
+    private void createNewConversation() {
+        String cid = "topic-" + UUID.randomUUID().toString().replace("-", "");
+        browseWorkspaceFor(cid, "");
+    }
+
+    private void browseWorkspaceFor(String conversationId, String path) {
+        ApiService service = ApiClient.getApiService(requireContext());
+        service.browseWorkspaceDirectories(path).enqueue(new Callback<ResponseBody>() {
+            @Override
+            public void onResponse(Call<ResponseBody> call, Response<ResponseBody> response) {
+                if (!response.isSuccessful() || response.body() == null) {
+                    mainHandler.post(() -> activateNewConversation(conversationId, "", "新会话"));
+                    return;
+                }
+                try {
+                    JSONObject root = new JSONObject(response.body().string());
+                    String current = root.optString("path", "").trim();
+                    String parent = root.optString("parent", "").trim();
+                    JSONArray dirs = root.optJSONArray("directories");
+                    List<String> names = new ArrayList<>();
+                    List<String> paths = new ArrayList<>();
+                    if (dirs != null) {
+                        for (int i = 0; i < dirs.length(); i++) {
+                            JSONObject dir = dirs.optJSONObject(i);
+                            if (dir == null) continue;
+                            names.add(dir.optString("name", ""));
+                            paths.add(dir.optString("path", ""));
+                        }
+                    }
+                    mainHandler.post(() -> new AlertDialog.Builder(requireContext())
+                        .setTitle(current.isEmpty() ? "选择工作区" : current)
+                        .setItems(names.toArray(new String[0]), (dialog, which) -> browseWorkspaceFor(conversationId, paths.get(which)))
+                        .setPositiveButton("用当前目录", (dialog, which) -> activateNewConversation(conversationId, current, "新会话"))
+                        .setNeutralButton("上一级", (dialog, which) -> {
+                            if (!parent.isEmpty()) browseWorkspaceFor(conversationId, parent);
+                        })
+                        .setNegativeButton("默认目录", (dialog, which) -> activateNewConversation(conversationId, "", "新会话"))
+                        .show());
+                } catch (Exception e) {
+                    mainHandler.post(() -> activateNewConversation(conversationId, "", "新会话"));
+                }
+            }
+
+            @Override
+            public void onFailure(Call<ResponseBody> call, Throwable t) {
+                mainHandler.post(() -> activateNewConversation(conversationId, "", "新会话"));
+            }
+        });
+    }
+
+    private void activateNewConversation(String conversationId, String workspaceDir, String title) {
+        currentConversationId = conversationId;
+        currentConversationTitle = title;
+        rememberConversation(conversationId, title);
+        titleText.setText(title);
+        chatAdapter.clearMessages();
+        chatAdapter.addMessage(new ChatMessage(getString(R.string.chat_welcome), "ai"));
+        if (workspaceDir == null || workspaceDir.trim().isEmpty()) {
+            return;
+        }
+        Map<String, String> body = new HashMap<>();
+        body.put("workspace_dir", workspaceDir);
+        ApiService service = ApiClient.getApiService(requireContext());
+        service.setConversationWorkspace(conversationId, body).enqueue(new Callback<ResponseBody>() {
+            @Override
+            public void onResponse(Call<ResponseBody> call, Response<ResponseBody> response) {
+                if (!response.isSuccessful()) {
+                    mainHandler.post(() -> Toast.makeText(getContext(), "工作区设置失败，将使用默认目录", Toast.LENGTH_SHORT).show());
+                }
+            }
+
+            @Override
+            public void onFailure(Call<ResponseBody> call, Throwable t) {
+                mainHandler.post(() -> Toast.makeText(getContext(), "工作区设置失败，将使用默认目录", Toast.LENGTH_SHORT).show());
+            }
+        });
+    }
+
     private void loadHistoryByDate(String date) {
         executorService.execute(() -> {
             try {
@@ -885,7 +1105,6 @@ private void loadTodayHistoryWithCallback() {
                     ChatMessage welcomeMessage = new ChatMessage(getString(R.string.chat_welcome),  "ai");
                     chatAdapter.addMessage(welcomeMessage);
                     // 保存欢迎消息到历史记录
-                    saveMessageToLocalHistory(welcomeMessage);
                 }
             });
 
@@ -896,7 +1115,6 @@ private void loadTodayHistoryWithCallback() {
                 if (chatAdapter.getItemCount() == 0) {
                     ChatMessage welcomeMessage = new ChatMessage(getString(R.string.chat_welcome), "ai");
                     chatAdapter.addMessage(welcomeMessage);
-                    saveMessageToLocalHistory(welcomeMessage);
                 }
             });
         }
@@ -905,14 +1123,10 @@ private void loadTodayHistoryWithCallback() {
     private void sendMessageToServer(String message) {
         new Thread(() -> {
             try {
-                // 先保存用户消息到历史记录
-                ChatMessage userMessage = new ChatMessage(message, "user");
-                saveMessageToLocalHistory(userMessage);
-                
                 ApiService service = ApiClient.getApiService(requireContext());
                 
-                // 执行异步请求，但不处理响应
-                service.sendMessage(new ChatRequest(message, chatMode, clientId)).enqueue(new Callback<ResponseBody>() {
+                // 会话由服务端保存；手机只负责显示。
+                service.sendMessage(new ChatRequest(message, chatMode, clientId, currentConversationId)).enqueue(new Callback<ResponseBody>() {
                     @Override
                     public void onResponse(Call<ResponseBody> call, Response<ResponseBody> response) {
                         // Chat response is delivered via SSE, so keep the indicator until we receive `type=message`.
@@ -1068,10 +1282,6 @@ private void loadTodayHistoryWithCallback() {
                         // 滚动到底部
                         chatRecyclerView.smoothScrollToPosition(chatAdapter.getItemCount() - 1);
 
-                        // 保存到本地历史记录
-                        if (existingPosition == -1) { // 只有新消息才保存历史记录
-                            saveMessageToLocalHistory(chatAdapter.getMessage(chatAdapter.getItemCount() - 1));
-                        }
                     });
                 }
             });
@@ -1136,7 +1346,6 @@ private void loadTodayHistoryWithCallback() {
                         // 添加AI提醒消息
                         ChatMessage message = new ChatMessage(reminderText, "ai");
                         chatAdapter.addMessage(message);
-                        saveMessageToLocalHistory(message);
 
                         // // 添加两个按钮消息：日程跟踪和已知晓
                         // if (!finalAffair.isEmpty()) {
@@ -1175,9 +1384,6 @@ private void loadTodayHistoryWithCallback() {
                         ChatMessage message = new ChatMessage(messageText, "ai");
                         chatAdapter.addMessage(message);
                         chatRecyclerView.smoothScrollToPosition(chatAdapter.getItemCount() - 1);
-                        
-                        // 保存到本地历史记录
-                        saveMessageToLocalHistory(message);
                         
                         // 显示通知 - 使用截取的内容
                         String notificationText = getNotificationPreview(messageText, 50);
@@ -1248,82 +1454,6 @@ private void loadTodayHistoryWithCallback() {
         intent.putExtra("message", message);
         getContext().startService(intent);
     }
-    
-    // 添加保存消息到本地历史记录的方法
-    private void saveMessageToLocalHistory(ChatMessage message) {
-        executorService.execute(() -> {
-            try {
-                // 获取今天的日期作为文件名
-                SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault());
-                String today = dateFormat.format(new Date());
-                
-                // 构建历史记录文件路径
-                File historyDir = new File(getContext().getFilesDir(), "chat_history");
-                if (!historyDir.exists()) {
-                    historyDir.mkdirs();
-                }
-                
-                File historyFile = new File(historyDir, today + ".json");
-                
-                // 读取现有历史记录
-                JSONArray historyArray = new JSONArray();
-                if (historyFile.exists()) {
-                    try (FileReader reader = new FileReader(historyFile)) {
-                        StringBuilder content = new StringBuilder();
-                        char[] buffer = new char[1024];
-                        int read;
-                        while ((read = reader.read(buffer)) != -1) {
-                            content.append(buffer, 0, read);
-                        }
-                        if (content.length() > 0) {
-                            historyArray = new JSONArray(content.toString());
-                        }
-                    }
-                }
-                
-                // 创建新的消息记录
-                JSONObject messageJson = new JSONObject();
-                // 保存texts列表
-                JSONArray textsArray = new JSONArray();
-                for (String text : message.getTexts()) {
-                    textsArray.put(text);
-                }
-                messageJson.put("texts", textsArray);
-                
-                // 保存messageTypes列表
-                JSONArray messageTypesArray = new JSONArray();
-                for (String messageType : message.getMessageTypes()) {
-                    messageTypesArray.put(messageType);
-                }
-                messageJson.put("messageTypes", messageTypesArray);
-                
-                messageJson.put("role", message.getRole());
-                messageJson.put("bubbleId", message.getBubbleId());
-                messageJson.put("timestamp", System.currentTimeMillis());
-                if (message.getTrackData() != null) {
-                    messageJson.put("trackData", message.getTrackData());
-                }
-                if (message.getScheduleId() != null) {
-                    messageJson.put("scheduleId", message.getScheduleId());
-                }
-                if (message.isHidden()) {
-                    messageJson.put("hidden", true);
-                }
-                
-                // 添加到历史记录
-                historyArray.put(messageJson);
-                
-                // 保存回文件
-                try (FileWriter writer = new FileWriter(historyFile)) {
-                    writer.write(historyArray.toString());
-                }
-                
-            } catch (Exception e) {
-                e.printStackTrace();
-            }
-        });
-    }
-
     
     // 启动定期刷新
     private void startPeriodicRefresh() {

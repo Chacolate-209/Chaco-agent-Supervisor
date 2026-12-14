@@ -105,6 +105,22 @@
                     app:borderWidth="0dp"
                     app:rippleColor="@color/ai_outline_soft" />
 
+                <!-- 新建会话按钮 -->
+                <com.google.android.material.floatingactionbutton.FloatingActionButton
+                    android:id="@+id/newConversationButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="4dp"
+                    android:contentDescription="@string/chat_action_new_conversation"
+                    app:backgroundTint="@color/ai_control_fill"
+                    app:fabCustomSize="40dp"
+                    app:maxImageSize="18dp"
+                    app:srcCompat="@android:drawable/ic_menu_add"
+                    app:tint="@color/ai_on_surface_muted"
+                    app:elevation="0dp"
+                    app:borderWidth="0dp"
+                    app:rippleColor="@color/ai_outline_soft" />
+
                 <!-- 历史记录按钮 -->
                 <com.google.android.material.floatingactionbutton.FloatingActionButton
                     android:id="@+id/historySelectButton"

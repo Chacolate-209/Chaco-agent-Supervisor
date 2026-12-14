@@ -862,6 +862,25 @@ async def list_conversation_scheduled_agents(conversation_id: str):
         if not cid:
             return jsonify({"success": False, "message": "conversation_id is required"}), 400
         agents = conversation_agent_store.list_scheduled_agents(cid)
+        # A persisted "interactive_*" status is only true while this server
+        # still owns a live PTY for that slot.  After a restart (or a closed
+        # terminal) the stale status made the rail say "手动接管" for a dead
+        # session; reconcile it against the live manager.
+        try:
+            from server.app.core_tool.delegate_agent.interactive_terminal import (
+                interactive_terminal_manager,
+            )
+
+            for agent in agents:
+                if not str(agent.get("status") or "").lower().startswith("interactive"):
+                    continue
+                live = interactive_terminal_manager.state(
+                    cid, str(agent.get("agent_slot_id") or "")
+                ).get("state")
+                if live and live != agent.get("status"):
+                    agent["status"] = live
+        except Exception:
+            pass
         return jsonify({"success": True, "conversation_id": cid, "agents": agents}), 200
     except Exception as e:
         logger.error(f"list scheduled agents failed: {e}")
@@ -898,6 +917,17 @@ async def get_conversation_agent_thread(conversation_id: str, agent_slot_id: str
             include_native=include_native and not turn_id,
         )
         thread = conversation_agent_store.get_thread(cid, slot) or thread
+        if str(thread.get("status") or "").lower().startswith("interactive"):
+            try:
+                from server.app.core_tool.delegate_agent.interactive_terminal import (
+                    interactive_terminal_manager,
+                )
+
+                live = interactive_terminal_manager.state(cid, slot).get("state")
+                if live and live != thread.get("status"):
+                    thread = {**thread, "status": live}
+            except Exception:
+                pass
         messages = conversation_agent_store.list_messages(
             cid, slot, limit=max(1, min(limit, 500)), turn_id=turn_id
         )
@@ -1205,6 +1235,45 @@ async def set_conversation_workspace(conversation_id: str):
     except Exception as e:
         logger.error(f"set conversation workspace failed: {e}")
         return jsonify({"success": False, "message": str(e)}), 500
+
+
+@agent_bp.route("/workspace/browse", methods=["GET"])
+async def browse_workspace_directories():
+    """List server-side folders so a phone can pick a conversation workspace."""
+    try:
+        raw = str(request.args.get("path") or "").strip()
+        base = Path(raw).expanduser() if raw else Path.home()
+        if not base.is_absolute():
+            base = (Path.home() / base).resolve()
+        else:
+            base = base.resolve()
+        if not base.is_dir():
+            return jsonify({"success": False, "message": "目录不存在"}), 400
+        directories = []
+        try:
+            children = sorted(
+                (item for item in base.iterdir() if item.is_dir()),
+                key=lambda item: item.name.lower(),
+            )
+        except PermissionError:
+            children = []
+        for item in children[:500]:
+            try:
+                directories.append({"name": item.name, "path": str(item)})
+            except OSError:
+                continue
+        parent = str(base.parent) if base.parent != base else ""
+        return jsonify(
+            {
+                "success": True,
+                "path": str(base),
+                "parent": parent,
+                "directories": directories,
+            }
+        ), 200
+    except Exception as exc:
+        logger.error("browse workspace directories failed: %s", exc)
+        return jsonify({"success": False, "message": str(exc)}), 500
 
 
 @agent_bp.route("/conversations/<conversation_id>/project-capture", methods=["GET"])
