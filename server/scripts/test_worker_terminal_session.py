@@ -22,12 +22,12 @@ def main() -> int:
         root = Path(tmp) / "workspace"
         folder = terminal_session._cli_workspace(root, "codex")
         folder.mkdir(parents=True)
-        terminal_session._ensure_cli_workspace_rules(folder)
-        assert folder == root.resolve() / "temp" / "cli" / "codex"
+        terminal_session._ensure_cli_workspace_rules(folder, "codex")
+        assert folder == root.resolve() / "sessions" / "codex"
         assert (folder / "AGENTS.md").is_file()
         rules = (folder / "CLAUDE.md").read_text(encoding="utf-8")
-        assert "Sibling directories" in rules
-        assert "never modify" in rules
+        assert "Other CLIs keep their files" in rules
+        assert "do not" in rules and "modify" in rules
 
         session = terminal_session.TerminalSession(
             terminal_id="wpty-test",
@@ -51,7 +51,7 @@ def main() -> int:
 
         remembered = manager.resolve("codex", str(root))
         assert remembered is not None and Path(remembered.folder) == folder
-        opencode_folder = root / "sessions" / "opencode" / "session-test"
+        opencode_folder = root / "sessions" / "opencode"
         opencode_folder.mkdir(parents=True)
         history = manager.list_history(str(root))
         by_cli = {item["cli_id"]: item for item in history}

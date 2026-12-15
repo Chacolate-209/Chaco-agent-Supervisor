@@ -862,6 +862,20 @@ async def list_conversation_scheduled_agents(conversation_id: str):
         if not cid:
             return jsonify({"success": False, "message": "conversation_id is required"}), 400
         agents = conversation_agent_store.list_scheduled_agents(cid)
+        try:
+            from server.app.core_tool.delegate_agent.direct_agents import (
+                direct_agent_has_history,
+                is_direct_agent_slot,
+            )
+
+            agents = [
+                agent
+                for agent in agents
+                if not is_direct_agent_slot(agent.get("agent_slot_id"))
+                or direct_agent_has_history(agent)
+            ]
+        except Exception:
+            pass
         # A persisted "interactive_*" status is only true while this server
         # still owns a live PTY for that slot.  After a restart (or a closed
         # terminal) the stale status made the rail say "手动接管" for a dead

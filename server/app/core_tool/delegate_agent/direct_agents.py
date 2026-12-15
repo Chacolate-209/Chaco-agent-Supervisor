@@ -16,12 +16,38 @@ from .agent_threads import conversation_agent_store
 from .providers import normalize_provider_id
 
 
+def is_direct_agent_slot(slot: Any) -> bool:
+    text = str(slot or "")
+    return text.startswith("cli.") and ".u" in text
+
+
+def direct_agent_has_history(agent: Dict[str, Any]) -> bool:
+    """Whether a direct (user-opened) CLI session has anything worth keeping.
+
+    An opened-but-empty terminal is only a transient shell; it must not show up
+    as a session, count toward the three-instance limit, or survive a switch.
+    """
+    if not isinstance(agent, dict):
+        return False
+    if agent.get("native_bound") or str(agent.get("native_session_id") or "").strip():
+        return True
+    try:
+        if int(agent.get("message_count") or 0) > 0:
+            return True
+    except (TypeError, ValueError):
+        pass
+    for key in ("last_turn_id", "last_package_id", "last_task_id", "last_turn_input", "last_task_title"):
+        if str(agent.get(key) or "").strip():
+            return True
+    return False
+
+
 def list_direct_agents(conversation_id: str) -> List[Dict[str, Any]]:
     return [
         agent
         for agent in conversation_agent_store.list_scheduled_agents(conversation_id)
-        if str(agent.get("agent_slot_id") or "").startswith("cli.")
-        and ".u" in str(agent.get("agent_slot_id") or "")
+        if is_direct_agent_slot(agent.get("agent_slot_id"))
+        and direct_agent_has_history(agent)
     ]
 
 
@@ -32,6 +58,29 @@ def create_direct_agent(conversation_id: str, provider: str, display_name: str =
         for agent in conversation_agent_store.list_scheduled_agents(conversation_id)
         if str(agent.get("agent_slot_id") or "").startswith(f"cli.{provider_name}.u")
     ]
+    # Drop empty leftover slots (opened, never typed into) so they neither
+    # occupy the three-session budget nor linger in the rail.  A live terminal
+    # for one of them is left alone.
+    try:
+        from .interactive_terminal import interactive_terminal_manager
+    except Exception:
+        interactive_terminal_manager = None
+    live = [
+        agent
+        for agent in existing
+        if interactive_terminal_manager is not None
+        and interactive_terminal_manager.is_interactive(
+            conversation_id, str(agent.get("agent_slot_id") or "")
+        )
+    ]
+    for agent in list(existing):
+        slot_id = str(agent.get("agent_slot_id") or "")
+        if direct_agent_has_history(agent) or any(
+            str(item.get("agent_slot_id") or "") == slot_id for item in live
+        ):
+            continue
+        conversation_agent_store.delete_thread(conversation_id, slot_id)
+        existing = [item for item in existing if str(item.get("agent_slot_id") or "") != slot_id]
     if len(existing) >= 3:
         raise ValueError("本会话该类型智能体最多 3 个，请先删除一个旧会话")
     slot = f"cli.{provider_name}.u{uuid.uuid4().hex[:6]}"
@@ -196,5 +245,16 @@ def finalize_user_session(conversation_id: str, slot: str, package_id: str) -> N
         metadata["origin"] = "user_direct"
         metadata["updated_at"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
         package_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+        try:
+            _store.update_thread_metadata(
+                conversation_id,
+                slot,
+                last_package_id=pid,
+                last_turn_id=str(turn.get("turn_id") or ""),
+                last_turn_input=(first[:240] if first else ""),
+                last_task_title=(title[:120] if first else str(metadata.get("title") or "")[:120]),
+            )
+        except Exception:
+            pass
     except Exception:
         pass

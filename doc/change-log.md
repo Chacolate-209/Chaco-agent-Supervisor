@@ -2,6 +2,16 @@
 
 ```text
 日期：2026-12-14
+变更：手动 CLI 会话改为按历史存在、交互输入后绑定原生会话、切换回来自动续接
+模块：delegate-agent, frontend-ui
+改动：`direct_agents.py` 新增 `is_direct_agent_slot` / `direct_agent_has_history`（有 native_session_id、消息数、turn/package/任务标题/输入之一才算存在）；`create_direct_agent` 计数前清理未输入且不在运行的旧槽位、只把有历史的会话计入 3 个上限；`finalize_user_session` 回写 `last_package_id`/`last_turn_id`/`last_turn_input`/`last_task_title`。`views/agent.py` 的 `/scheduled-agents/` 过滤掉无历史的直连会话。`interactive_terminal.py` 新增：①`_has_real_user_input` 过滤 xterm.js 对 TUI 查询（DA1/OSC/CPR）的自动回复，避免空打开就被当成输入、建包和绑定；②`_detect_native_session_id` / `_capture_native_session` 在输入后轮询并严格按 `after_mtime` 窗口（无匹配不回落旧文件）探测 claude（按工作区 slug 的项目目录）、codex（校验 rollout 的 cwd）、opencode（sqlite `session_v2` 的 directory/time_created）及其他 provider 会话目录，成功后 `update_native_session_id(source=interactive_tui)`；③`write()` 首次真实输入才建包并写 `last_package_id`；④`close()` 在杀进程前做最后一次捕获，并删除仍未输入的空直连线程。已验证 claude：打开空终端不会进调度列表；输入 `hi` 后绑定 native id；返回再点回卡片后用 `claude --resume` 恢复上下文。
+原因：空打开的直接 CLI 也建线程并占 3 个名额；交互 TUI 从未回写原生会话 id，切换离开时又杀掉 PTY，回来只能起新会话；xterm 自动回复触发了输入标记导致“空会话”也被当成已用。
+验证：浏览器实测 `/intact` → 调度 → 打开 claude 空终端 5 秒后列表为空、thread 无 native/package；输入 `hi` 回车后 `native_session_id=2991085d…` 且出现在列表；返回主管再点该卡片，终端显示上一轮 `hi` 与回复。清理测试线程与测试会话文件后又回到 0 条。
+后续：三个上限仍是每 provider 3 个有历史的直连会话；空打开开关的临时 thread 由 `close()` 清理，异常断连遗留的旧空线程由 `create_direct_agent` 与列表过滤兜底。
+```
+
+```text
+日期：2026-12-14
 变更：调度区点击智能体卡片直接进入接管终端，切换后不再卡在「暂无终端输出」
 模块：frontend-ui, delegate-agent
 改动：`ScheduledAgentThreadPanel` 新增 `interactiveState`（`interactive_ready|interactive_attached`），`canTakeOver` 允许交互态接管；`initialize()` 在不是包记录、且 `selection.direct || freshDirect || interactiveState` 时自动置 `takeover=true`，点击卡片即挂原生 TUI，不再只在「打开 CLI」那条路径自动接管。后端 `GET /scheduled-agents/` 与 `GET /agents/<slot>/thread/` 用 `interactive_terminal_manager.state()` 校正持久化的 `interactive_*` 状态：服务器重启或终端已关闭后显示 idle，不再误报「手动接管」。

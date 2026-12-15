@@ -11,10 +11,14 @@ resolved from the scheduled-agent thread and a provider whitelist here.
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
 import os
+import re
 import secrets
 import shlex
 import shutil
+import sqlite3
 import subprocess
 import time
 import uuid
@@ -25,6 +29,8 @@ from typing import Any, Dict, Optional
 from .agent_threads import conversation_agent_store
 from .config import DelegateAgentConfigStore
 from .adapters.session_probe import deepseek_harness_binary_candidates
+
+logger = logging.getLogger(__name__)
 
 
 _DEFAULT_INTERACTIVE_COMMANDS = {
@@ -70,6 +76,183 @@ def _split_trusted_command(template: str, *, session_id: str) -> list[str]:
     return cleaned
 
 
+_ANSI_CSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+_ANSI_OSC_RE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?")
+
+
+def _has_real_user_input(data: str) -> bool:
+    """Distinguish typed input from xterm.js terminal query replies.
+
+    Terminal emulators auto-answer TUI queries (DA1/OSC/CPR) through the same
+    input socket.  Those escape-only replies must not count as user input or
+    create a direct-session package.
+    """
+    text = str(data or "")
+    if not text:
+        return False
+    cleaned = _ANSI_CSI_RE.sub("", text)
+    cleaned = _ANSI_OSC_RE.sub("", cleaned)
+    cleaned = "".join(ch for ch in cleaned if ch in "\r\n\t" or ord(ch) >= 32)
+    return bool(cleaned.strip()) or "\r" in cleaned or "\n" in cleaned
+
+
+def _workspace_key(value: Any) -> str:
+    try:
+        text = str(Path(str(value or "")).resolve())
+    except Exception:
+        text = str(value or "")
+    return text.replace("\\", "/").rstrip("/").lower()
+
+
+def _claude_project_dirs(workspace_dir: str):
+    """Claude Code stores projects under ~/.claude/projects/<cwd-slug>."""
+    from .adapters import session_probe as sp
+
+    raw = str(Path(str(workspace_dir or "")).resolve())
+    slug = re.sub(r"[^A-Za-z0-9]", "-", raw)
+    dirs = []
+    for home in sp.claude_home_dirs():
+        candidate = Path(home) / "projects" / slug
+        if candidate.is_dir():
+            dirs.append(candidate)
+    return dirs
+
+
+def _detect_codex_session(workspace_dir: str, after_mtime: float) -> str:
+    from .adapters import session_probe as sp
+
+    files = sp._collect_files(
+        list(sp.codex_session_roots()), ["rollout-*.jsonl", "*.jsonl"]
+    )
+    threshold = float(after_mtime or 0.0) - 2.0
+    wanted = _workspace_key(workspace_dir)
+    for path in files[:24]:
+        try:
+            if sp._mtime(path) < threshold:
+                continue
+        except Exception:
+            continue
+        sid = sp._id_from_name(path) or sp._id_from_jsonl(path)
+        if not sid:
+            continue
+        cwd = ""
+        try:
+            with path.open("r", encoding="utf-8", errors="replace") as fh:
+                first = json.loads(fh.readline())
+            if isinstance(first, dict):
+                payload = first.get("payload") if isinstance(first.get("payload"), dict) else {}
+                cwd = str(payload.get("cwd") or first.get("cwd") or "")
+        except Exception:
+            cwd = ""
+        # A session in another working directory belongs to a different
+        # instance; never steal it by mtime alone.
+        if cwd and wanted and _workspace_key(cwd) != wanted:
+            continue
+        return sid
+    return ""
+
+
+def _strict_session_ids(roots, patterns, after_mtime: float) -> list[str]:
+    """Candidate ids from files modified at/after the session start.
+
+    ``detect_session_id_by_mtime`` falls back to all files when none match the
+    time window, which would bind an older session from the same project.
+    """
+    from .adapters import session_probe as sp
+
+    files = sp._collect_files(list(roots or []), list(patterns))
+    threshold = float(after_mtime or 0.0) - 2.0
+    found: list[str] = []
+    for path in files[:32]:
+        try:
+            if sp._mtime(path) < threshold:
+                break
+        except Exception:
+            continue
+        if path.suffix.lower() == ".jsonl":
+            sid = sp._id_from_name(path) or sp._id_from_jsonl(path)
+        else:
+            sid = sp._id_from_name(path) or sp._id_from_json_file(path)
+        if sid and sid not in found:
+            found.append(sid)
+    return found
+
+
+def _detect_claude_session(workspace_dir: str, after_mtime: float) -> str:
+    roots = _claude_project_dirs(workspace_dir)
+    if not roots:
+        return ""
+    ids = _strict_session_ids(roots, ("*.jsonl", "*.json"), after_mtime)
+    return ids[0] if ids else ""
+
+
+def _detect_opencode_session(workspace_dir: str, after_mtime: float) -> str:
+    from .adapters import session_probe as sp
+
+    wanted = _workspace_key(workspace_dir)
+    threshold = (float(after_mtime or 0.0) - 5.0) * 1000.0
+    for root in sp.opencode_home_dirs() or sp.opencode_session_roots():
+        db = Path(root) / "opencode.db"
+        if not db.is_file():
+            continue
+        try:
+            conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+            try:
+                cur = conn.cursor()
+                cur.execute(
+                    "select id, directory, time_created from session_v2 "
+                    "order by time_created desc limit 40"
+                )
+                rows = cur.fetchall()
+            finally:
+                conn.close()
+        except Exception:
+            continue
+        for sid, directory, created in rows:
+            sid_text = str(sid or "").strip()
+            if not sid_text:
+                continue
+            if directory and wanted and _workspace_key(directory) != wanted:
+                continue
+            try:
+                if created and float(created) < threshold:
+                    continue
+            except (TypeError, ValueError):
+                pass
+            return sid_text
+    return ""
+
+
+def _detect_native_session_id(provider: str, workspace_dir: str, after_mtime: float) -> str:
+    prov = _provider_name(provider)
+    try:
+        if prov == "codex":
+            return _detect_codex_session(workspace_dir, after_mtime)
+        if prov == "claude":
+            return _detect_claude_session(workspace_dir, after_mtime)
+        if prov == "opencode":
+            sid = _detect_opencode_session(workspace_dir, after_mtime)
+            if sid:
+                return sid
+        from .adapters import session_probe as sp
+
+        roots_getter = {
+            "deepseek_harness": sp.deepseek_harness_session_roots,
+            "antigravity": sp.antigravity_session_roots,
+            "qwen": sp.qwen_session_roots,
+            "github_copilot": sp.github_copilot_session_roots,
+            "cursor_agent": sp.cursor_agent_session_roots,
+            "kiro": sp.kiro_session_roots,
+            "hermes": sp.hermes_session_roots,
+        }.get(prov)
+        if roots_getter:
+            ids = _strict_session_ids(roots_getter() or [], ("*.jsonl", "*.json"), after_mtime)
+            return ids[0] if ids else ""
+    except Exception:
+        logger.debug("native session probe failed for %s", provider, exc_info=True)
+    return ""
+
+
 @dataclass
 class InteractiveTerminalSession:
     terminal_id: str
@@ -89,6 +272,8 @@ class InteractiveTerminalSession:
     pump_task: Optional[asyncio.Task] = None
     sync_status: bool = True
     package_id: str = ""
+    input_seen: bool = False
+    capture_task: Optional[asyncio.Task] = None
 
     @property
     def alive(self) -> bool:
@@ -267,6 +452,9 @@ class InteractiveTerminalManager:
             existing = self._sessions.get(existing_id)
             if existing and existing.alive:
                 session = existing
+                thread_native = str(thread.get("native_session_id") or "").strip()
+                if thread_native and not session.native_session_id:
+                    session.native_session_id = thread_native
             else:
                 provider, native_session_id, command = self._resolve_command(thread)
                 try:
@@ -316,6 +504,73 @@ class InteractiveTerminalManager:
                 "native_session_id": session.native_session_id,
             }
 
+    async def _capture_native_session(
+        self,
+        session: InteractiveTerminalSession,
+        *,
+        attempts: int = 1,
+        delay: float = 0.0,
+    ) -> None:
+        """Bind the CLI's native session id so a later open resumes it."""
+        if session.native_session_id:
+            return
+        thread = conversation_agent_store.get_thread(
+            session.conversation_id, session.agent_slot_id
+        )
+        if isinstance(thread, dict):
+            existing = str(thread.get("native_session_id") or "").strip()
+            if existing:
+                session.native_session_id = existing
+                return
+        total = max(1, int(attempts or 1))
+        for index in range(total):
+            sid = await asyncio.to_thread(
+                _detect_native_session_id,
+                session.provider,
+                session.cwd,
+                session.created_at,
+            )
+            if sid:
+                try:
+                    conversation_agent_store.update_native_session_id(
+                        session.conversation_id,
+                        session.agent_slot_id,
+                        sid,
+                        source="interactive_tui",
+                    )
+                except ValueError:
+                    return
+                except Exception:
+                    pass
+                session.native_session_id = sid
+                return
+            if index + 1 < total:
+                await asyncio.sleep(max(0.05, float(delay or 0.0)))
+
+    async def _capture_session_loop(self, session: InteractiveTerminalSession) -> None:
+        try:
+            for _ in range(24):
+                if not session.alive or session.closed or session.native_session_id:
+                    return
+                await self._capture_native_session(session)
+                if session.native_session_id:
+                    return
+                await asyncio.sleep(0.8)
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            logger.debug("interactive session id capture failed", exc_info=True)
+
+    def _ensure_capture_loop(self, session: InteractiveTerminalSession) -> None:
+        if not session.input_seen or session.native_session_id:
+            return
+        if session.capture_task is not None and not session.capture_task.done():
+            return
+        try:
+            session.capture_task = asyncio.create_task(self._capture_session_loop(session))
+        except Exception:
+            session.capture_task = None
+
     async def _pump_output(self, session: InteractiveTerminalSession) -> None:
         try:
             while session.alive:
@@ -339,6 +594,11 @@ class InteractiveTerminalManager:
             session.closed = True
             session.attached = False
             await session.queue.put({"type": "exit", "code": session.exit_code})
+            if session.input_seen and not session.native_session_id:
+                try:
+                    await self._capture_native_session(session, attempts=3, delay=0.2)
+                except Exception:
+                    pass
             thread = conversation_agent_store.get_thread(session.conversation_id, session.agent_slot_id) if session.sync_status else None
             if thread and str(thread.get("status") or "").startswith("interactive"):
                 conversation_agent_store.update_thread_status(
@@ -377,6 +637,11 @@ class InteractiveTerminalManager:
             return session
 
     async def detach(self, session: InteractiveTerminalSession) -> None:
+        if session.input_seen and not session.native_session_id:
+            try:
+                await self._capture_native_session(session, attempts=2, delay=0.2)
+            except Exception:
+                pass
         session.attached = False
         if session.alive and session.sync_status:
             conversation_agent_store.update_thread_status(
@@ -385,6 +650,10 @@ class InteractiveTerminalManager:
 
     async def write(self, session: InteractiveTerminalSession, data: str) -> None:
         if session.alive and data:
+            if not _has_real_user_input(data):
+                await asyncio.to_thread(session.process.write, str(data))
+                return
+            session.input_seen = True
             if not session.package_id and ".u" in str(session.agent_slot_id or ""):
                 try:
                     from server.app.core_tool.delegate_agent.direct_agents import (
@@ -396,8 +665,18 @@ class InteractiveTerminalManager:
                         session.conversation_id,
                         session.agent_slot_id,
                     )
+                    if session.package_id:
+                        try:
+                            conversation_agent_store.update_thread_metadata(
+                                session.conversation_id,
+                                session.agent_slot_id,
+                                last_package_id=session.package_id,
+                            )
+                        except Exception:
+                            pass
                 except Exception:
                     session.package_id = ""
+            self._ensure_capture_loop(session)
             await asyncio.to_thread(session.process.write, str(data))
 
     async def resize(self, session: InteractiveTerminalSession, rows: int, cols: int) -> None:
@@ -449,8 +728,32 @@ class InteractiveTerminalManager:
         session = self._sessions.get(terminal_id)
         if not session:
             return False
+        if session.capture_task is not None and not session.capture_task.done():
+            session.capture_task.cancel()
+        if session.alive and session.input_seen and not session.native_session_id:
+            try:
+                await self._capture_native_session(session, attempts=4, delay=0.3)
+            except Exception:
+                pass
         if session.alive:
             await self._terminate_process_tree(session)
+        if session.sync_status:
+            try:
+                from server.app.core_tool.delegate_agent.direct_agents import (
+                    direct_agent_has_history,
+                    is_direct_agent_slot,
+                )
+
+                if is_direct_agent_slot(session.agent_slot_id):
+                    thread = conversation_agent_store.get_thread(
+                        session.conversation_id, session.agent_slot_id
+                    )
+                    if thread is not None and not direct_agent_has_history(thread):
+                        conversation_agent_store.delete_thread(
+                            session.conversation_id, session.agent_slot_id
+                        )
+            except Exception:
+                pass
         return True
 
     async def close_all(self) -> None:
