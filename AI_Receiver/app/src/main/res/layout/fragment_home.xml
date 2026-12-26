@@ -47,7 +47,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="sans-serif-medium"
-                    android:text="@string/chat_mode_standard"
+                    android:text="@string/tab_chat"
                     android:textColor="@color/ai_on_surface"
                     android:textSize="16sp" />
 
@@ -88,22 +88,6 @@
                 app:layout_constraintBottom_toBottomOf="parent"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintTop_toTopOf="parent">
-
-                <!-- 模式切换按钮 -->
-                <com.google.android.material.floatingactionbutton.FloatingActionButton
-                    android:id="@+id/modeToggleButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="4dp"
-                    android:contentDescription="@string/chat_action_switch_mode"
-                    app:backgroundTint="@color/ai_surface"
-                    app:fabCustomSize="40dp"
-                    app:maxImageSize="18dp"
-                    app:srcCompat="@android:drawable/ic_menu_edit"
-                    app:tint="@color/ai_on_surface_muted"
-                    app:elevation="0dp"
-                    app:borderWidth="0dp"
-                    app:rippleColor="@color/ai_outline_soft" />
 
                 <!-- 新建会话按钮 -->
                 <com.google.android.material.floatingactionbutton.FloatingActionButton
@@ -247,7 +231,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:background="@drawable/home_input_field_bg"
-                android:hint="@string/chat_input_hint_standard"
+                android:hint="@string/chat_input_hint_task"
                 android:inputType="textMultiLine"
                 android:maxLines="5"
                 android:minHeight="44dp"

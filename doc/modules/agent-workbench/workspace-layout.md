@@ -13,7 +13,7 @@
 | 主管 | `data/chaco/supervisor` | Intact 主管调用的 Toolkit、全部本机 CLI、讨论组、直接追问和原生终端共用 |
 | 角色 | `data/chaco/agent/<role_id>` | 同一角色的全部任务、对话和获准 CLI 共用；切换 CLI 不换目录 |
 
-主管根目录包含 `materials/`、`work/`、`results/`。每次调度的任务说明、请求快照和报告模板放在 `_tasks/<task_id>/`；它是任务记录目录，不是新的执行工作区。
+主管根目录包含 `materials/`、`work/`、`results/`。每次调度的任务说明、请求快照和报告模板放在 `.chaco/tasks/<task_id>/`；它是任务记录目录，不是新的执行工作区。
 
 每个角色根目录包含 `materials/`、`work/`、`results/`、`skills/`、`ROLE.md`、`PREFERENCES.md` 和 `WORK_LOG.jsonl`。任务模块只描述任务，不保存或切换工作目录。
 
@@ -39,4 +39,3 @@
 下列内容不是旧工作区实现，因此没有随本次清理删除：
 
 - `data/external_agents/config.json` 的 provider 默认 `workdir`：主管和角色调用时会覆盖，独立调用仍可能使用。
-

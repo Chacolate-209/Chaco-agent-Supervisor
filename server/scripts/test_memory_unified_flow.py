@@ -45,29 +45,15 @@ def test_profile_priority_and_time() -> None:
     assert plan2.time_scope == "today", plan2.time_scope
 
 
-def test_core_profile_excludes_project_review() -> None:
-    agent = KnowledgeAgent.__new__(KnowledgeAgent)
-    row = {
-        "memory_id": "project-risk",
-        "id": 1,
-        "text": "项目A 的风险：不要动生产库",
-        "memory_role": "constraint",
-        "subject": "用户",
-        "status": "confirmed",
-        "source_type": "project_review",
-        "evidence_origin": "manual",
-        "relevance_score": 0.9,
-    }
-    with patch(
-        "server.app.core_tool.knowledge_agent.agent.db_manager.list_semantic_facts",
-        return_value=[row],
-    ):
-        with patch(
-            "server.app.core_tool.knowledge_agent.agent.db_manager.query_semantic_facts",
-            return_value=[row],
-        ):
-            got = agent._retrieve_core_memory(query="生产库")
-    assert got == [], got
+def test_global_constraints_exclude_project_review() -> None:
+    from server.app.core_tool.core import context_scout
+
+    with patch.object(context_scout.db_manager, "list_semantic_facts", return_value=[]) as list_facts:
+        constraints = context_scout._global_preference_constraints()
+    assert constraints == [], constraints
+    kwargs = list_facts.call_args.kwargs
+    assert "project_review" in kwargs["exclude_source_types"], kwargs
+    assert "preference" in kwargs["memory_domains"], kwargs
 
 
 def test_source_eval_does_not_apply_memory() -> None:
@@ -87,14 +73,16 @@ def test_source_eval_does_not_apply_memory() -> None:
     assert "memory" not in payload["association"]["scores"], payload
 
 
-def test_generic_acceptance_is_marked() -> None:
+def test_missing_acceptance_is_not_inferred() -> None:
     package = merge_confirmed_task_package(
         {"title": "交付", "user_goal": "生成一份报告"},
         fallback_query="生成一份报告",
     )
-    assert package.get("success_criteria_source") == "generic_fallback", package
+    assert not package.get("requirements"), package
+    assert not package.get("deliverables"), package
+    assert not package.get("success_criteria"), package
     markdown = render_task_markdown("pkg-1", package)
-    assert "通用兜底" in markdown, markdown
+    assert "验收标准" not in markdown, markdown
 
 
 def test_experience_alias_matches_cut_clip() -> None:
@@ -105,9 +93,9 @@ def test_experience_alias_matches_cut_clip() -> None:
 
 def main() -> None:
     test_profile_priority_and_time()
-    test_core_profile_excludes_project_review()
+    test_global_constraints_exclude_project_review()
     test_source_eval_does_not_apply_memory()
-    test_generic_acceptance_is_marked()
+    test_missing_acceptance_is_not_inferred()
     test_experience_alias_matches_cut_clip()
     print("unified memory flow regression tests passed")
 

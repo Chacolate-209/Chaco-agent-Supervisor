@@ -2670,7 +2670,7 @@ async def desktop_panel_delete_workspace_files():
         workspace = _desktop_panel_workspace()
     except ValueError as exc:
         return jsonify({"success": False, "error": str(exc)}), 400
-    trash_root = workspace / ".chaco-trash"
+    trash_root = workspace / ".chaco" / "trash"
     deleted: List[str] = []
     failed: List[Dict[str, str]] = []
     for raw in paths:

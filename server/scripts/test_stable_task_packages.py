@@ -129,6 +129,35 @@ def test_package_reuses_contract_and_appends_turns(tmp_path: Path) -> None:
     assert metadata["contract"]["title"] == contract["title"]
 
 
+def test_package_outputs_are_workspace_files_not_package_files(tmp_path: Path) -> None:
+    store = StableTaskPackageStore()
+    workspace = tmp_path / "project"
+    turn = store.open_turn(
+        workspace_dir=workspace,
+        conversation_id="conv-output",
+        query="产出交付物",
+        contract={"title": "产物位置测试"},
+    )
+    assert Path(turn["task_dir"]).parent == workspace / ".chaco" / "tasks"
+    assert not (workspace / "_tasks").exists()
+    assert ".chaco" in str(turn["protocol_skill_path"])
+    assert not (workspace / "skills").exists()
+    package_output = Path(turn["task_dir"]) / "inside-package.md"
+    workspace_output = workspace / "deliverable.md"
+    package_output.write_text("management-only", encoding="utf-8")
+    workspace_output.write_text("real-output", encoding="utf-8")
+    store.finalize_turn(
+        package_dir=turn["task_dir"],
+        turn_id=turn["turn_id"],
+        status="completed",
+        result_payload={"message": "完成"},
+        files=[str(package_output), str(workspace_output)],
+    )
+
+    snapshot = store.audit_snapshot(str(workspace), turn["package_id"], "conv-output")
+    assert set(snapshot["artifact_versions"]) == {"deliverable.md"}
+
+
 def test_package_state_recovers_audit_and_materials(tmp_path: Path) -> None:
     store = StableTaskPackageStore()
     workspace = tmp_path / "project"
@@ -160,8 +189,12 @@ def test_package_state_recovers_audit_and_materials(tmp_path: Path) -> None:
     finish(open_turn("B"))
     source.write_text("new", encoding="utf-8")
     a2 = open_turn("回到 A 补齐来源", package_id=pid, files=[source, handout])
-    assert "缺数据来源" in Path(a2["task_path"]).read_text(encoding="utf-8")
     assert "handout.md" in Path(a2["task_path"]).read_text(encoding="utf-8")
+    audit_state = json.loads(
+        (Path(a["task_dir"]) / "package.json").read_text(encoding="utf-8")
+    )["package_state"]["audit"]
+    assert audit_state["status"] == "needs_fix"
+    assert audit_state["issues"][0]["problem"] == "缺数据来源"
     assert Path(a["gathered_files"][0]["dest"]).read_text(encoding="utf-8") == "old"
     assert Path(a2["gathered_files"][0]["dest"]).read_text(encoding="utf-8") == "new"
     assert Path(a2["gathered_files"][1]["dest"]) == handout
@@ -183,7 +216,13 @@ def test_package_state_recovers_audit_and_materials(tmp_path: Path) -> None:
     assert store.record_audit(str(workspace), pid, "conv-a", snapshot, {"audit_id": "review-2", "status": "pass"})
     handout.write_text("changed", encoding="utf-8")
     a3 = open_turn("回到 A 检查文件", package_id=pid)
-    assert "待复核" in Path(a3["task_path"]).read_text(encoding="utf-8")
+    task_markdown = Path(a3["task_path"]).read_text(encoding="utf-8")
+    assert "最近审计" not in task_markdown
+    assert "待复核" not in task_markdown
+    audit_state = json.loads(
+        (Path(a["task_dir"]) / "package.json").read_text(encoding="utf-8")
+    )["package_state"]["audit"]
+    assert audit_state["stale"] is True
     assert (Path(a["task_dir"]) / "turns" / a["turn_id"] / "audits" / "review-1.json").is_file()
 
 
@@ -364,6 +403,130 @@ def test_one_cli_thread_survives_package_switches(tmp_path: Path) -> None:
     invalidated = store.get_thread("conv-session", "cli.codex")
     assert invalidated and not invalidated["native_session_id"]
     assert invalidated["native_session_history"][-1]["native_session_id"] == "native-session-1"
+
+
+def test_recent_packages_keep_last_five_in_window(tmp_path: Path) -> None:
+    store = ConversationAgentStore(root=tmp_path / "conversations")
+    thread, _ = store.get_or_create_thread(
+        conversation_id="conv-recent",
+        agent_slot_id="cli.codex",
+        kind="cli",
+        provider_name="codex",
+    )
+    from server.app.core_tool import project_memory
+
+    original_sync = project_memory.project_memory_service.sync_task_record
+    project_memory.project_memory_service.sync_task_record = lambda *_a, **_k: None
+    try:
+        for index, package_id in enumerate(
+            ("pkg-a", "pkg-b", "pkg-c", "pkg-d", "pkg-e", "pkg-f", "pkg-b", "pkg-g")
+        ):
+            store.create_task_package_record(
+                conversation_id="conv-recent",
+                task_id=f"turn-{index}",
+                package_id=package_id,
+                turn_id=f"turn-{index}",
+                agent_slot_id="cli.codex",
+                thread_id=thread["thread_id"],
+                confirmed_task_package={"title": package_id, "user_goal": package_id},
+            )
+    finally:
+        project_memory.project_memory_service.sync_task_record = original_sync
+    after = store.get_thread("conv-recent", "cli.codex") or {}
+    assert [item["package_id"] for item in after["recent_packages"]] == [
+        "pkg-g",
+        "pkg-b",
+        "pkg-f",
+        "pkg-e",
+        "pkg-d",
+    ]
+
+
+def test_recent_package_window_keeps_repeated_package_old_entry(tmp_path: Path) -> None:
+    store = ConversationAgentStore(root=tmp_path / "conversations")
+    thread, _ = store.get_or_create_thread(
+        conversation_id="conv-window",
+        agent_slot_id="cli.codex",
+        kind="cli",
+        provider_name="codex",
+    )
+    from server.app.core_tool import project_memory
+
+    original_sync = project_memory.project_memory_service.sync_task_record
+    project_memory.project_memory_service.sync_task_record = lambda *_a, **_k: None
+    try:
+        packages = ["pkg-a"] + ["pkg-b"] * 7
+        for index, package_id in enumerate(packages):
+            store.create_task_package_record(
+                conversation_id="conv-window",
+                task_id=f"turn-{index}",
+                package_id=package_id,
+                turn_id=f"turn-{index}",
+                agent_slot_id="cli.codex",
+                thread_id=thread["thread_id"],
+                confirmed_task_package={"title": package_id, "user_goal": package_id},
+            )
+        after_eight = store.get_thread("conv-window", "cli.codex") or {}
+        assert [item["package_id"] for item in after_eight["recent_packages"]] == [
+            "pkg-b",
+            "pkg-a",
+        ]
+        store.create_task_package_record(
+            conversation_id="conv-window",
+            task_id="turn-9",
+            package_id="pkg-b",
+            turn_id="turn-9",
+            agent_slot_id="cli.codex",
+            thread_id=thread["thread_id"],
+            confirmed_task_package={"title": "pkg-b", "user_goal": "pkg-b"},
+        )
+    finally:
+        project_memory.project_memory_service.sync_task_record = original_sync
+    after_nine = store.get_thread("conv-window", "cli.codex") or {}
+    assert [item["package_id"] for item in after_nine["recent_packages"]] == ["pkg-b"]
+
+
+def test_acquire_cli_thread_prefers_package_history(tmp_path: Path) -> None:
+    store = ConversationAgentStore(root=tmp_path / "conversations")
+    slots = ("cli.codex.a", "cli.codex.b", "cli.codex.c")
+    threads = {}
+    for slot in slots:
+        thread, _ = store.get_or_create_thread(
+            conversation_id="conv-pick",
+            agent_slot_id=slot,
+            kind="cli",
+            provider_name="codex",
+        )
+        threads[slot] = thread
+    store.update_native_session_id("conv-pick", "cli.codex.a", "native-a")
+    from server.app.core_tool import project_memory
+
+    original_sync = project_memory.project_memory_service.sync_task_record
+    project_memory.project_memory_service.sync_task_record = lambda *_a, **_k: None
+    try:
+        for slot, package_id in zip(slots, ("pkg-a", "pkg-b", "pkg-c")):
+            store.create_task_package_record(
+                conversation_id="conv-pick",
+                task_id=f"turn-{package_id}",
+                package_id=package_id,
+                turn_id=f"turn-{package_id}",
+                agent_slot_id=slot,
+                thread_id=threads[slot]["thread_id"],
+                confirmed_task_package={"title": package_id, "user_goal": package_id},
+            )
+    finally:
+        project_memory.project_memory_service.sync_task_record = original_sync
+
+    picked, reused = store.acquire_cli_thread(
+        conversation_id="conv-pick",
+        provider_name="codex",
+        max_concurrent=3,
+        initial_status="running",
+        package_id="pkg-a",
+    )
+    assert reused is True
+    assert picked["agent_slot_id"] == "cli.codex.a"
+    assert picked["native_session_id"] == "native-a"
 
 
 def test_multiple_provider_instances_and_package_binding(tmp_path: Path) -> None:
@@ -551,6 +714,12 @@ def main() -> None:
         test_package_rejects_parallel_turns(Path(tmp))
     with tempfile.TemporaryDirectory() as tmp:
         test_one_cli_thread_survives_package_switches(Path(tmp))
+    with tempfile.TemporaryDirectory() as tmp:
+        test_recent_packages_keep_last_five_in_window(Path(tmp))
+    with tempfile.TemporaryDirectory() as tmp:
+        test_recent_package_window_keeps_repeated_package_old_entry(Path(tmp))
+    with tempfile.TemporaryDirectory() as tmp:
+        test_acquire_cli_thread_prefers_package_history(Path(tmp))
     with tempfile.TemporaryDirectory() as tmp:
         test_multiple_provider_instances_and_package_binding(Path(tmp))
     test_codex_resume_uses_stdin_without_add_dir()

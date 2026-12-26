@@ -39,17 +39,20 @@ class ActionInvariantMixin:
 
     def _get_recent_route_execution_state(self) -> Dict[str, Any]:
         recent_tool_name = ""
+        recent_tool_operation = ""
         recent_tool_success = None
         for item in reversed(self.think_pool):
             candidate_tool = str(item.get("tool") or "").strip()
             if not candidate_tool:
                 continue
             recent_tool_name = candidate_tool
+            recent_tool_operation = str(item.get("operation") or "")
             if "success" in item:
                 recent_tool_success = bool(item.get("success"))
             break
         return {
             "recent_tool_name": recent_tool_name,
+            "recent_tool_operation": recent_tool_operation,
             "recent_tool_success": recent_tool_success,
         }
 
@@ -101,6 +104,8 @@ class ActionInvariantMixin:
         """Do not invoke a calendar write until its trigger time is concrete."""
         if current_tool not in _SCHEDULE_TOOLS:
             return None
+        if signals.operation == "read":
+            return None
         query = "\n".join(
             part
             for part in (str(getattr(self, "current_user_input", "") or "").strip(), signals.query)
@@ -139,6 +144,9 @@ class ActionInvariantMixin:
             tool_name in _SCHEDULE_TOOLS
             and signals.recent_tool_name in _SCHEDULE_TOOLS
             and signals.recent_tool_success is True
+            and (signals.operation == "read") == (
+                self._get_recent_route_execution_state()["recent_tool_operation"] == "read"
+            )
         ):
             return self._build_guardrail_decision(
                 "final_answer",

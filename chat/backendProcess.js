@@ -1,6 +1,7 @@
 const fs = require('fs')
 const http = require('http')
 const net = require('net')
+const { randomBytes } = require('crypto')
 const path = require('path')
 const { spawn, spawnSync } = require('child_process')
 
@@ -10,6 +11,7 @@ const MAX_PORT_PROBE_ATTEMPTS = Number(process.env.CHACO_SERVER_PORT_PROBE_ATTEM
 const HEALTH_PATH = '/api/system/health'
 const HEALTH_TIMEOUT_MS = 90_000
 const HEALTH_POLL_INTERVAL_MS = 700
+const voicePanelToken = randomBytes(32).toString('hex')
 
 const state = {
   child: null,
@@ -353,6 +355,7 @@ function buildDesktopEnv(paths, runtime, host, port) {
 
   const runtimeValues = {
     CHACO_DESKTOP_MODE: 'true',
+    CHACO_VOICE_PANEL_TOKEN: voicePanelToken,
     CHACO_SERVER_HOST: host,
     CHACO_SERVER_PORT: String(port),
     CHACO_PROJECT_ROOT: paths.projectRoot,
@@ -744,6 +747,7 @@ function getBackendState() {
 }
 
 module.exports = {
+  voicePanelToken,
   getBackendState,
   startBackend,
   stopBackend,

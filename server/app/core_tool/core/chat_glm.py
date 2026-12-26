@@ -3,19 +3,10 @@ import queue
 import threading
 import time as _time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
-from server.app.core_tool.core.chat_llm import Chat_llm
-from server.app.core_tool.core.main_manager.history_manager import history_manager
-from server.app.core_tool.core.main_manager.memory_identity import (
-    get_memory_owner_session_id,
-    normalize_conversation_id,
-)
+from server.app.core_tool.core.main_manager.memory_identity import normalize_conversation_id
 from server.app.core_tool.core.message_cache import message_cache_manager
 from server.app.core_tool.core.system_state import system_state
 from server.app.core_tool.core.task_processor import task_processor
-from server.app.prompt.main_prompt import get_basic_chat_prompt_text
-from server.app.prompt.chat_expression_config import is_expression_mood_enabled
 
 # TaskProcessor is stateful (think_pool/data_manager). Serialize runs per process.
 _task_processor_lock = threading.Lock()
@@ -224,323 +215,58 @@ def _run_task_processor(
         threading.Thread(target=_clear_output, daemon=True).start()
 def give_chat(
     say_text,
-    type=0,
     client_type=None,
     client_id=None,
     conversation_id=None,
     message_meta=None,
 ):
+    """Submit every conversation message to the task processor queue."""
     if client_id is None:
         client_id = str(uuid.uuid4())
     if client_type is None:
         client_type = "web"
-    try:
-        normalized_type = int(type or 0)
-    except (TypeError, ValueError):
-        normalized_type = 0
-    effective_type = normalized_type
-    task_status = ""
-    task_error = ""
     normalized_conversation_id = normalize_conversation_id(conversation_id)
     cache_key = f"{client_type}_{client_id}"
     message_cache_manager.add_message(
         cache_key,
         {"role": "user", "content": say_text, "type": "message"},
     )
+    message_cache_manager.add_message(
+        cache_key,
+        {"role": "system", "content": "正在规划任务...", "type": "system"},
+    )
 
-    content = ""
-    memory_refs = []
-    if effective_type == 0:
-        system_state.activate("running")
-        direct_result = Create_Content(
-            say_text,
-            cache_key=cache_key,
-            conversation_id=normalized_conversation_id,
-            return_details=True,
-        )
-        if isinstance(direct_result, dict):
-            content = str(direct_result.get("content") or "")
-            memory_refs = list(direct_result.get("memory_refs") or [])
-        else:
-            content = str(direct_result or "")
-        system_state.deactivate("running")
-        system_state.activate("output")
-        message_cache_manager.add_message(
-            cache_key,
-            {
-                "role": "assistant",
-                "content": content,
-                "type": "message",
-                "memory_refs": memory_refs,
-            },
-        )
-
-        def _clear_chat_output() -> None:
-            _time.sleep(3.6)
-            system_state.deactivate("output")
-
-        threading.Thread(target=_clear_chat_output, daemon=True).start()
+    submit_result = task_processor_dispatch_queue.submit(
+        user_text=say_text,
+        cache_key=cache_key,
+        conversation_id=normalized_conversation_id,
+        message_meta=message_meta,
+    )
+    task_status = str(submit_result.get("status") or "")
+    task_error = str(submit_result.get("error") or "")
+    if submit_result.get("accepted"):
+        try:
+            message_cache_manager.add_message(
+                cache_key,
+                {
+                    "type": "status",
+                    "status": "task_queued",
+                    "queued_tasks": submit_result.get("queued_tasks"),
+                },
+            )
+        except Exception:
+            pass
     else:
-        message_cache_manager.add_message(
-            cache_key,
-            {"role": "system", "content": "正在规划任务...", "type": "system"},
-        )
-        submit_result = task_processor_dispatch_queue.submit(
-            user_text=say_text,
-            cache_key=cache_key,
-            conversation_id=normalized_conversation_id,
-            message_meta=message_meta,
-        )
-        task_status = str(submit_result.get("status") or "")
-        task_error = str(submit_result.get("error") or "")
-        if submit_result.get("accepted"):
-            try:
-                message_cache_manager.add_message(
-                    cache_key,
-                    {
-                        "type": "status",
-                        "status": "task_queued",
-                        "queued_tasks": submit_result.get("queued_tasks"),
-                    },
-                )
-            except Exception:
-                pass
-        else:
-            _handle_task_submission_rejected(cache_key, task_error)
-
-    if content:
-        history_manager.add_dialogue(
-            say_text,
-            content,
-            session_id=get_memory_owner_session_id(),
-            client_type=client_type,
-            conversation_id=normalized_conversation_id,
-            memory_refs=memory_refs,
-        )
+        _handle_task_submission_rejected(cache_key, task_error)
 
     response = {
-        "content": content,
+        "content": "",
         "client_id": client_id,
         "client_type": client_type,
         "conversation_id": normalized_conversation_id,
-        "memory_refs": memory_refs,
+        "memory_refs": [],
+        "task_status": task_status or "unknown",
     }
-    if effective_type != 0:
-        response["task_status"] = task_status or "unknown"
-        if task_error:
-            response["task_error"] = task_error
+    if task_error:
+        response["task_error"] = task_error
     return response
-
-
-def send_message_to_floating_window(
-    say_text,
-    client_type="floating_window",
-    *,
-    chat_mode=1,
-    conversation_id=None,
-):
-    try:
-        normalized_chat_mode = int(chat_mode or 0)
-    except (TypeError, ValueError):
-        normalized_chat_mode = 0
-
-    result = give_chat(
-        say_text,
-        type=normalized_chat_mode,
-        client_type=client_type,
-        client_id="0",
-        conversation_id=conversation_id,
-    )
-
-    if normalized_chat_mode != 0 and str(result.get("task_status") or "").strip() == "rejected":
-        return {
-            "status": "error",
-            "message": "任务队列繁忙，请稍后重试",
-            "client_type": client_type,
-            "chat_mode": normalized_chat_mode,
-            "task_status": result.get("task_status", "rejected"),
-            "task_error": result.get("task_error", ""),
-            "conversation_id": result.get("conversation_id"),
-        }
-
-    response = {
-        "status": "success",
-        "message": "消息已发送" if normalized_chat_mode == 0 else "任务已加入处理队列",
-        "client_type": client_type,
-        "chat_mode": normalized_chat_mode,
-        "client_id": result.get("client_id", "0"),
-        "conversation_id": result.get("conversation_id"),
-        "content": result.get("content", ""),
-    }
-    if normalized_chat_mode != 0:
-        response["task_status"] = result.get("task_status", "queued")
-        if result.get("task_error"):
-            response["task_error"] = result.get("task_error")
-    return response
-
-
-def Create_Content(
-    user_input,
-    cache_key="create_content_default",
-    conversation_id=None,
-    *,
-    return_details=False,
-):
-    """Unified chat entrypoint using memory_brief + recent shared conversation."""
-    _t_total = _time.time()
-    _timings = {}
-
-    del cache_key
-
-    owner_session_id = get_memory_owner_session_id()
-    conversation_id = normalize_conversation_id(conversation_id)
-    date_str = datetime.now().strftime("%Y-%m-%d")
-    mood_prompt_text = ""
-    if is_expression_mood_enabled():
-        try:
-            from server.app.core_tool.core.main_manager.MoodSystem import mood_system
-
-            mood_state = mood_system.get_current_state() or {}
-            mood_info = mood_state.get("mood_state") if isinstance(mood_state.get("mood_state"), dict) else {}
-            mood_examples = [
-                str(item or "").strip()
-                for item in (mood_info.get("examples") or [])
-                if str(item or "").strip()
-            ][:2]
-            example_text = (
-                "\n- 语气参考（只学习表达倾向，不要逐句照抄）：" + "；".join(mood_examples)
-                if mood_examples else ""
-            )
-            mood_prompt_text = (
-                "**当前心理状态:**\n"
-                f"- 心情状态: {mood_info.get('name', '平静')}\n"
-                f"- 状态描述: {mood_info.get('prompt', '')}{example_text}\n"
-            )
-        except Exception:
-            mood_prompt_text = ""
-
-    from server.app.core_tool.core.main_manager.session_entity_extractor import (
-        session_entity_extractor,
-    )
-
-    session_entity_extractor.add_user_message(conversation_id, user_input)
-
-    def _task_memory_brief():
-        t0 = _time.time()
-        try:
-            from server.app.core_tool.knowledge_agent.service import (
-                run_text as run_knowledge_text,
-            )
-
-            result = run_knowledge_text(
-                user_input,
-                top_k=8,
-                session_id=owner_session_id,
-                conversation_id=conversation_id,
-            )
-        except Exception as exc:
-            print(f"Create_Content memory brief failed: {exc}")
-            result = {
-                "success": False,
-                "message": "",
-                "result": {
-                    "summary": "",
-                    "memory_brief": "",
-                    "results_count": 0,
-                },
-            }
-        _timings["memory_brief"] = round(_time.time() - t0, 3)
-        return result
-
-    def _task_history_fetch():
-        t0 = _time.time()
-        turns = max(6, min(15, int(os.getenv("CHACO_HISTORY_TURNS", "12"))))
-        result = history_manager.get_recent_dialogues(
-            limit=turns,
-            session_id=owner_session_id,
-            conversation_id=conversation_id,
-        )
-        _timings["recent_history"] = round(_time.time() - t0, 3)
-        return result
-
-    _t_parallel = _time.time()
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        future_memory = executor.submit(_task_memory_brief)
-        future_history = executor.submit(_task_history_fetch)
-        memory_result = future_memory.result()
-        recent_dialogues = future_history.result()
-    _timings["parallel_total"] = round(_time.time() - _t_parallel, 3)
-
-    result_payload = memory_result.get("result") or {}
-    memory_brief = str(result_payload.get("memory_brief") or "").strip()
-    injected_memory_items = [
-        item
-        for item in (result_payload.get("retrieved_items") or [])
-        if isinstance(item, dict)
-        and str(item.get("text") or "").strip()
-        and str(item.get("text") or "").strip() in memory_brief
-    ]
-    memory_refs = task_processor._normalize_memory_reference_items(injected_memory_items)
-    memory_ref = ""
-    if memory_brief:
-        memory_ref = f"""
-**Memory Brief**
-{memory_brief}
-"""
-
-    try:
-        from server.app.core_tool.core.main_manager.conversation_memory import (
-            conversation_memory_store,
-        )
-
-        conversation_memory = conversation_memory_store.render_context(conversation_id)
-    except Exception:
-        conversation_memory = ""
-    conversation_memory_ref = f"\n{conversation_memory}\n" if conversation_memory else ""
-
-    full_prompt = f"""当前时间: {date_str}
-{mood_prompt_text}
-{get_basic_chat_prompt_text()}
-{memory_ref}
-{conversation_memory_ref}
-"""
-
-    full_history = ""
-    if recent_dialogues:
-        # Same hard cap as the supervisor path: keep the newest turns that fit
-        # the char budget, never overflow the model window.
-        budget = max(600, int(os.getenv("CHACO_HISTORY_BUDGET_CHARS", "3000")))
-        kept = []
-        used = 0
-        for dialogue in reversed(recent_dialogues):
-            text = str(dialogue or "")
-            if kept and used + len(text) > budget:
-                break
-            kept.append(text)
-            used += len(text)
-        kept.reverse()
-        full_history += "\n最近会话参考:\n"
-        for dialogue in kept:
-            full_history += f"{dialogue}\n"
-
-    _t_llm = _time.time()
-    content = Chat_llm(message=user_input, prompt=full_prompt, history=full_history)
-    _timings["llm_generate"] = round(_time.time() - _t_llm, 3)
-
-    try:
-        session_entity_extractor.add_assistant_message(conversation_id, content)
-    except Exception:
-        pass
-
-    _timings["total"] = round(_time.time() - _t_total, 3)
-    print(f"\n[Create_Content timing] input: {str(user_input)[:30]}...")
-    for step, cost in _timings.items():
-        print(f"  {step}: {cost}s")
-    print()
-
-    if return_details:
-        return {
-            "content": content,
-            "memory_refs": memory_refs,
-        }
-    return content

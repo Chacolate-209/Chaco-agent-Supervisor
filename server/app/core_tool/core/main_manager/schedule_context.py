@@ -281,23 +281,40 @@ def _workspace_files(origin_conversation_id: str, since: datetime) -> List[Dict[
 def _default_conversation(limit: int = 8) -> Dict[str, Any]:
     """The home conversation: the one place the wake module is attached to.
 
-    The wake reads it read-only and writes only pushed messages back into the
-    same memory file, so there is exactly one short-term memory for both.
+    The wake reads the home conversation's default note (stored in the shared
+    file area), its compressed-context summary, and the separate internal
+    wake-push log so later wakes can recall what was pushed.
     """
     try:
         from .memory_identity import SHARED_CONVERSATION_ID
     except Exception:
         return {}
     memory = ""
+    compressed_context = ""
+    pushes = ""
     try:
-        from .conversation_memory import conversation_memory_store
+        from server.app.core_tool.core.supervisor_library import read_conversation_note
 
-        memory = conversation_memory_store.render_context(SHARED_CONVERSATION_ID)
+        memory = read_conversation_note(SHARED_CONVERSATION_ID, max_chars=12000)
     except Exception:
         memory = ""
+    try:
+        from .context_compression import context_compression_store
+
+        compressed_context = context_compression_store.render_context(SHARED_CONVERSATION_ID)
+    except Exception:
+        compressed_context = ""
+    try:
+        from .wake_push_log import wake_push_log
+
+        pushes = wake_push_log.render_context(SHARED_CONVERSATION_ID)
+    except Exception:
+        pushes = ""
     return {
         "conversation_id": SHARED_CONVERSATION_ID,
         "memory": memory,
+        "compressed_context": compressed_context,
+        "pushes": pushes,
         "recent": _recent_conversations(SHARED_CONVERSATION_ID, limit=limit),
     }
 

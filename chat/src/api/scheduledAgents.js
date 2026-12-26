@@ -77,3 +77,33 @@ export const setConversationProjectCapture = (conversationId, enabled) =>
 
 export const createDirectAgent = (conversationId, payload = {}) =>
   api.post(`/agent/conversations/${encodeURIComponent(conversationId)}/direct-agents`, payload, { suppressErrorToast: true })
+
+export const getConversationMeeting = (conversationId) =>
+  api.get(`/agent/conversations/${encodeURIComponent(conversationId)}/meeting/`)
+
+export const createMeetingSupervisorDraft = (conversationId, topic) =>
+  api.post(
+    `/agent/conversations/${encodeURIComponent(conversationId)}/meeting/supervisor-draft/`,
+    { topic },
+    { timeout: 120000 }
+  )
+
+export const runConversationMeeting = (conversationId, payload = {}) =>
+  api.post(
+    `/agent/conversations/${encodeURIComponent(conversationId)}/meeting/run/`,
+    payload
+  )
+
+export const startNewConversationMeeting = (conversationId) =>
+  api.post(`/agent/conversations/${encodeURIComponent(conversationId)}/meeting/new/`, {})
+
+export const getConversationMeetingRecord = (conversationId, recordId) =>
+  api.get(
+    `/agent/conversations/${encodeURIComponent(conversationId)}/meeting/records/${encodeURIComponent(recordId)}/`
+  )
+
+export const restoreConversationMeetingRecord = (conversationId, recordId) =>
+  api.post(
+    `/agent/conversations/${encodeURIComponent(conversationId)}/meeting/records/${encodeURIComponent(recordId)}/restore/`,
+    {}
+  )

@@ -3,6 +3,8 @@ import asyncio
 import json
 import logging
 import uuid
+import time
+from datetime import datetime
 from pathlib import Path
 
 from server.app.core_tool.agent_workbench import agent_workbench_service
@@ -901,6 +903,111 @@ async def list_conversation_scheduled_agents(conversation_id: str):
         return jsonify({"success": False, "message": str(e)}), 500
 
 
+@agent_bp.route("/conversations/<conversation_id>/desktop-pets", methods=["GET"])
+async def list_conversation_desktop_pets(conversation_id: str):
+    from server.app.core_tool.delegate_agent.agent_threads import conversation_agent_store
+    from server.app.core_tool.delegate_agent.cli_events import cli_run_event_store
+    from server.app.core_tool.delegate_agent.providers import LOCAL_CLI_PROVIDERS, normalize_provider_id, provider_label
+    from server.app.core_tool.delegate_agent.run_controller import cli_run_controller
+
+    agents = conversation_agent_store.list_scheduled_agents(conversation_id, include_internal=True)
+    running = {"running", "starting", "queued", "recovering", "continuing"}
+    awaiting = {"needs_user_input", "waiting_decision"}
+    failed = {"failed", "error", "interrupted"}
+    attention_labels = {"needs_user_input": "input", "waiting_decision": "decision"}
+    pets = {}
+    completions = {}
+    attention = {}
+    seen_modes = set()
+    now = time.time()
+    since = now - 60
+
+    def priority(row):
+        if str(row["status"]).lower() not in running:
+            return 2
+        return 0 if str(row["agent_slot_id"] or "").startswith("cli.") else 1
+
+    # The store already orders by recency, which breaks ties within each group.
+    for agent in sorted(agents, key=priority):
+        provider = normalize_provider_id(agent["provider_name"])
+        slot = str(agent["agent_slot_id"] or "")
+        if provider not in LOCAL_CLI_PROVIDERS:
+            continue
+        if agent["kind"] == "audit_transcript" and agent["cli_run_id"]:
+            mode = "audit"
+        elif agent["kind"] != "cli":
+            continue
+        elif slot.startswith("cli.") and (agent["cli_run_id"] or agent["last_task_id"]):
+            mode = "execute"
+        elif slot == f"consultant.{provider}" and agent["message_count"]:
+            mode = "consult"
+        else:
+            continue
+        pet = {
+            "provider": provider,
+            "label": provider_label(provider),
+            "slot": slot,
+            "mode": mode,
+            "status": agent["status"],
+            "taskId": agent["last_task_id"] if mode == "execute" else "",
+            "runId": agent["cli_run_id"],
+        }
+        pets.setdefault(provider, pet)
+        # A different thread for this CLI may be the pet's current click target.
+        try:
+            updated_at = datetime.fromisoformat(str(agent["updated_at"])).timestamp()
+        except (TypeError, ValueError):
+            continue
+        status = str(agent["status"]).lower()
+        mode_key = (provider, mode)
+        if mode_key not in seen_modes:
+            seen_modes.add(mode_key)
+            # Thread status only records success or failure for a completed CLI
+            # process. Its run state can distinguish a question from a failure.
+            run = {}
+            if mode == "execute" and pet["runId"] and status in failed | awaiting | {"completed"}:
+                try:
+                    run = cli_run_controller.get(pet["runId"])
+                except ValueError:
+                    pass
+            outcome = str(run.get("attention_status") or run.get("failure_code") or "").lower()
+            if run.get("status") == "cancelled":
+                status = "cancelled"
+            elif outcome in awaiting:
+                status = outcome
+            attention_at = run.get("finished_at") or updated_at
+            kind = attention_labels.get(status, "failed")
+            if status in awaiting or (status in failed and attention_at >= since):
+                rank = (kind != "failed", attention_at)
+                if provider not in attention or rank > attention[provider][0]:
+                    attention[provider] = (rank, {
+                        **pet, "status": status, "kind": kind, "timestamp": attention_at,
+                    })
+        if updated_at < since:
+            continue
+        for run_id in dict.fromkeys([agent["cli_run_id"], *agent["cli_run_ids"]]):
+            if not run_id or run_id in completions or (run_id == pet["runId"] and status in awaiting):
+                continue
+            event = cli_run_event_store.recent_completion(run_id, since=since)
+            if not event:
+                continue
+            excerpt = " ".join(str(event.get("text") or "").split())
+            if not excerpt:
+                continue
+            completions[run_id] = {
+                "id": run_id,
+                "provider": provider,
+                "timestamp": event["timestamp"],
+                "text": excerpt[:96].rstrip() + ("…" if len(excerpt) > 96 else ""),
+            }
+    return jsonify({
+        "pets": list(pets.values()),
+        "completions": list(completions.values()),
+        "attention": [notice for _, notice in attention.values()],
+        "celebration": cli_run_event_store.recent_pet_celebration(conversation_id),
+    })
+
+
 @agent_bp.route("/conversations/<conversation_id>/agents/<path:agent_slot_id>/thread", methods=["GET"])
 @agent_bp.route("/conversations/<conversation_id>/agents/<path:agent_slot_id>/thread/", methods=["GET"])
 async def get_conversation_agent_thread(conversation_id: str, agent_slot_id: str):
@@ -1397,10 +1504,13 @@ async def delete_conversation_task_package(conversation_id: str, package_id: str
             return jsonify({"success": False, "message": "package not found"}), 404
         disk = record.get("disk") if isinstance(record.get("disk"), dict) else {}
         task_dir = Path(str(disk.get("task_dir") or "")).expanduser().resolve()
-        if not task_dir.name or task_dir.parent.name != "_tasks":
+        if not task_dir.name or task_dir.parent.name != "tasks" or task_dir.parent.parent.name != ".chaco":
             return jsonify({"success": False, "message": "package workspace is invalid"}), 409
+        workspace_dir = str(disk.get("workspace_dir") or "").strip()
+        if not workspace_dir:
+            workspace_dir = str(task_dir.parent.parent.parent)
         deleted = stable_task_package_store.delete_package(
-            workspace_dir=task_dir.parent.parent,
+            workspace_dir=workspace_dir,
             package_id=pid,
             conversation_id=cid,
         )
@@ -1471,3 +1581,122 @@ async def restore_conversation_task_package(conversation_id: str, package_id: st
     except Exception as e:
         logger.error(f"restore task package failed: {e}")
         return jsonify({"success": False, "message": str(e)}), 500
+
+
+# ---------------------------------------------------------------------------
+# Conversation meeting group chat (read-only inquiry, separate from dispatch)
+# ---------------------------------------------------------------------------
+
+@agent_bp.route("/conversations/<conversation_id>/meeting/", methods=["GET"])
+@agent_bp.route("/conversations/<conversation_id>/meeting", methods=["GET"])
+async def get_conversation_meeting(conversation_id: str):
+    try:
+        from server.app.core_tool.delegate_agent.meeting import get_meeting_state
+
+        data = await asyncio.to_thread(get_meeting_state, conversation_id)
+        return jsonify({"success": True, **data}), 200
+    except Exception as exc:
+        status = int(getattr(exc, "status_code", 500) or 500)
+        if status >= 500:
+            logger.error("get conversation meeting failed: %s", exc)
+        return jsonify({"success": False, "message": str(exc)}), status
+
+
+@agent_bp.route("/conversations/<conversation_id>/meeting/supervisor-draft", methods=["POST"])
+@agent_bp.route("/conversations/<conversation_id>/meeting/supervisor-draft/", methods=["POST"])
+async def create_conversation_meeting_draft(conversation_id: str):
+    try:
+        from server.app.core_tool.delegate_agent.meeting import create_supervisor_draft
+
+        payload = await request.get_json(silent=True) or {}
+        draft = await asyncio.to_thread(
+            create_supervisor_draft,
+            conversation_id,
+            str(payload.get("topic") or ""),
+        )
+        return jsonify({"success": True, "draft": draft}), 200
+    except Exception as exc:
+        status = int(getattr(exc, "status_code", 500) or 500)
+        if status >= 500:
+            logger.error("create meeting draft failed: %s", exc)
+        return jsonify({"success": False, "message": str(exc)}), status
+
+
+@agent_bp.route("/conversations/<conversation_id>/meeting/run", methods=["POST"])
+@agent_bp.route("/conversations/<conversation_id>/meeting/run/", methods=["POST"])
+async def run_conversation_meeting(conversation_id: str):
+    try:
+        from server.app.core_tool.delegate_agent.meeting import run_meeting
+
+        payload = await request.get_json(silent=True) or {}
+        slots = payload.get("agent_slot_ids")
+        if not isinstance(slots, list):
+            slots = []
+        meeting = await asyncio.to_thread(
+            run_meeting,
+            conversation_id,
+            str(payload.get("topic") or ""),
+            slots,
+            use_draft=bool(payload.get("use_draft")),
+        )
+        return jsonify({"success": True, "meeting": meeting}), 200
+    except Exception as exc:
+        status = int(getattr(exc, "status_code", 500) or 500)
+        if status >= 500:
+            logger.error("run meeting failed: %s", exc)
+        return jsonify({"success": False, "message": str(exc)}), status
+
+
+@agent_bp.route("/conversations/<conversation_id>/meeting/new", methods=["POST"])
+@agent_bp.route("/conversations/<conversation_id>/meeting/new/", methods=["POST"])
+async def start_new_conversation_meeting(conversation_id: str):
+    try:
+        from server.app.core_tool.delegate_agent.meeting import start_new_meeting
+
+        data = await asyncio.to_thread(start_new_meeting, conversation_id)
+        return jsonify({"success": True, **data}), 200
+    except Exception as exc:
+        status = int(getattr(exc, "status_code", 500) or 500)
+        if status >= 500:
+            logger.error("new meeting failed: %s", exc)
+        return jsonify({"success": False, "message": str(exc)}), status
+
+
+@agent_bp.route(
+    "/conversations/<conversation_id>/meeting/records/<record_id>/", methods=["GET"]
+)
+@agent_bp.route(
+    "/conversations/<conversation_id>/meeting/records/<record_id>", methods=["GET"]
+)
+async def get_conversation_meeting_record(conversation_id: str, record_id: str):
+    try:
+        from server.app.core_tool.delegate_agent.meeting import get_record
+
+        record = await asyncio.to_thread(get_record, conversation_id, record_id)
+        return jsonify({"success": True, "record": record}), 200
+    except Exception as exc:
+        status = int(getattr(exc, "status_code", 500) or 500)
+        if status >= 500:
+            logger.error("get meeting record failed: %s", exc)
+        return jsonify({"success": False, "message": str(exc)}), status
+
+
+@agent_bp.route(
+    "/conversations/<conversation_id>/meeting/records/<record_id>/restore/",
+    methods=["POST"],
+)
+@agent_bp.route(
+    "/conversations/<conversation_id>/meeting/records/<record_id>/restore",
+    methods=["POST"],
+)
+async def restore_conversation_meeting_record(conversation_id: str, record_id: str):
+    try:
+        from server.app.core_tool.delegate_agent.meeting import restore_record
+
+        data = await asyncio.to_thread(restore_record, conversation_id, record_id)
+        return jsonify({"success": True, **data}), 200
+    except Exception as exc:
+        status = int(getattr(exc, "status_code", 500) or 500)
+        if status >= 500:
+            logger.error("restore meeting record failed: %s", exc)
+        return jsonify({"success": False, "message": str(exc)}), status

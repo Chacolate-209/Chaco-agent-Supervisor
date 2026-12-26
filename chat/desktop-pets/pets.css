@@ -1,0 +1,276 @@
+html, body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+  user-select: none;
+}
+
+.pet {
+  position: absolute;
+  left: 0;
+  bottom: 4px;
+  width: 76px;
+  height: 68px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+  transform-origin: center bottom;
+  color: #f5f8fc;
+  font: 600 10px/14px 'Segoe UI', sans-serif;
+  --accent: #729fbc;
+}
+
+.pet:active { cursor: grabbing; }
+.pet[data-held="true"] { transform: rotate(-6deg) scale(.94, 1.04); z-index: 2; }
+.pet[data-provider="claude"] { --accent: #cc8b6c; }
+.pet[data-provider="deepseek_harness"] { --accent: #656cce; }
+.pet[data-provider="opencode"] { --accent: #658f79; }
+.pet[data-provider="antigravity"] { --accent: #bf9a63; }
+.pet[data-provider="qwen"] { --accent: #a77ab8; }
+.pet[data-provider="hermes"] { --accent: #ad8d63; }
+
+.robot {
+  position: absolute;
+  top: 3px;
+  left: 18px;
+  width: 40px;
+  height: 43px;
+}
+
+.antenna, .head, .eyes, .foot, .label { position: absolute; }
+
+.antenna {
+  height: 9px;
+  width: 3px;
+  left: 18px;
+  border-radius: 3px;
+  background: #324d66;
+}
+
+.antenna::before {
+  content: '';
+  position: absolute;
+  left: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.pet[data-running="true"] .antenna::before { background: #6bd3ff; box-shadow: 0 0 5px #3da8f4; }
+.pet[data-error="true"] .antenna::before { background: #ec976f; }
+
+.head {
+  inset: 8px 0 5px;
+  border: 2px solid #283b4d;
+  border-radius: 11px 11px 9px 9px;
+  background: linear-gradient(#fff, #b9c9d6);
+  box-shadow: inset 0 -4px var(--accent);
+}
+
+.eyes {
+  top: 14px;
+  left: 7px;
+  width: 26px;
+  height: 11px;
+  border-radius: 5px;
+  direction: ltr;
+  background: #283b4d;
+}
+
+.eyes::before, .eyes::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 3px;
+  width: 4px;
+  height: 5px;
+  border-radius: 2px;
+  background: #d8f4ff;
+}
+
+.eyes::after { left: 16px; }
+.pet[data-direction="left"] .eyes { left: 4px; }
+.pet[data-direction="right"] .eyes { left: 10px; }
+
+.foot {
+  bottom: 1px;
+  left: 6px;
+  width: 11px;
+  height: 7px;
+  border-radius: 4px;
+  background: #3f596f;
+}
+
+.foot + .foot { left: 23px; }
+.pet[data-walking="true"] .foot { animation: step .44s ease-in-out infinite alternate; }
+.pet[data-walking="true"] .foot + .foot { animation-delay: -.44s; }
+@keyframes step { to { transform: translateY(-3px); } }
+
+.pet[data-has-mascot="true"] .robot { display: none; }
+
+.mascot {
+  display: none;
+  position: absolute;
+  inset: 0 4px 15px;
+  transform-origin: 50% 100%;
+  pointer-events: none;
+}
+
+.pet[data-has-mascot="true"] .mascot { display: block; }
+.pet[data-direction="left"] .mascot { scale: -1 1; }
+.pet[data-walking="true"]:where(:not([data-frame])) .mascot { animation: mascot-step .22s ease-in-out infinite alternate; }
+@keyframes mascot-step { to { transform: translateY(-2px) rotate(1.5deg); } }
+
+.mascot img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center bottom;
+}
+
+.mascot-motion {
+  display: none;
+  position: absolute;
+  top: 0;
+  left: 50%;
+  height: 100%;
+  aspect-ratio: 224 / 192;
+  translate: -50% 0;
+  background-repeat: no-repeat;
+  background-size: 400% 200%;
+}
+
+.pet[data-frame] .mascot-motion { display: block; }
+.pet[data-frame] .mascot > img { display: none; }
+.mascot > .mascot-gesture { display: none; }
+.pet[data-has-gesture="true"][data-gesture]:not([data-gesture=""]) .mascot > :not(.mascot-gesture) { display: none; }
+.pet[data-has-gesture="true"][data-gesture]:not([data-gesture=""]) .mascot > .mascot-gesture { display: block; }
+.pet[data-gesture="gpt"] .mascot-gesture { animation: pet-stretch .85s ease-in-out; }
+.pet[data-gesture="claude"] .mascot-gesture { animation: pet-clap .28s ease-in-out 3; }
+.pet[data-gesture="gemini"] .mascot-gesture { animation: pet-clap .42s ease-in-out; }
+.pet[data-gesture="qwen"] .mascot-gesture { animation: pet-bow .85s ease-in-out; }
+.pet[data-gesture="grok"] .mascot-gesture { animation: pet-stretch .65s ease-out; }
+.pet[data-gesture="opencode"] .mascot-gesture { animation: pet-bow .6s ease-in-out; }
+.pet[data-gesture="deepseek"] .mascot-gesture { animation: pet-clap .42s ease-in-out 2; }
+.mascot-gesture { transform-origin: center bottom; }
+@keyframes pet-stretch { 45% { transform: scale(.98, 1.04); } }
+@keyframes pet-clap { 50% { transform: scale(1.04, .97); } }
+@keyframes pet-bow { 50% { transform: rotate(4deg) scale(.99, .96); } }
+
+.mascot-blink { visibility: hidden; }
+.mascot--blinking > img:first-child { animation: mascot-eyes-open 5s step-end infinite; }
+.mascot--blinking > .mascot-blink { animation: mascot-eyes-closed 5s step-end infinite; }
+@keyframes mascot-eyes-open { 93% { visibility: hidden; } 97% { visibility: visible; } }
+@keyframes mascot-eyes-closed { 93% { visibility: visible; } 97% { visibility: hidden; } }
+
+.pet-reaction {
+  position: absolute;
+  top: 1px;
+  right: 3px;
+  color: #ffd37d;
+  text-shadow: 0 1px 2px #333246;
+  font: 700 13px/1 'Segoe UI Symbol', sans-serif;
+  pointer-events: none;
+}
+
+.robot { transform-origin: center bottom; }
+.pet[data-pose="rest"]:where(:not([data-frame])) :is(.mascot, .robot) {
+  transform: scaleY(.87) rotate(-4deg);
+  animation: pet-settle .8s ease-in-out;
+}
+.pet[data-pose="rest"] .pet-reaction { color: #c5ddff; }
+.pet[data-pose="pat"] .pet-reaction { color: #ff9cba; }
+.pet[data-pose="pat"] :is(.mascot, .robot) { animation: pet-pat .75s ease-in-out; }
+.pet[data-pose="greet"] :is(.mascot, .robot) { animation: pet-hop .8s ease-in-out; }
+.pet[data-pose="celebrate"] :is(.mascot, .robot) { animation: pet-hop .49s ease-in-out 2; }
+.pet[data-pose="pat"] .mascot--blinking > img:first-child { animation: none; visibility: hidden; }
+.pet[data-pose="pat"] .mascot--blinking > .mascot-blink { animation: none; visibility: visible; }
+
+@keyframes pet-pat {
+  30% { transform: scale(1.06, .9) rotate(-4deg); }
+  68% { transform: scale(.98, 1.02) rotate(3deg); }
+}
+
+@keyframes pet-hop {
+  18%, 75% { transform: scale(1.08, .9); }
+  48% { transform: translateY(-7px) scale(.97, 1.02); }
+}
+
+@keyframes pet-settle {
+  0% { transform: scale(1); }
+  32% { transform: scale(.98, 1.06) rotate(3deg); }
+  75% { transform: scale(1.04, .84) rotate(-5deg); }
+}
+
+.pet[data-has-mascot="true"][data-running="true"] .label::before,
+.pet[data-has-mascot="true"][data-error="true"] .label::before {
+  content: '';
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-right: 3px;
+  vertical-align: 1px;
+  border-radius: 50%;
+  background: #6bd3ff;
+}
+.pet[data-has-mascot="true"][data-error="true"] .label::before { background: #ec976f; }
+
+.label {
+  inset: auto 2px 3px;
+  padding: 1px 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 5px;
+  background: #283b4d;
+}
+
+.pet-result {
+  position: absolute;
+  box-sizing: border-box;
+  width: min(222px, calc(100vw - 12px));
+  padding: 8px 11px;
+  border: 1px solid #9eb5ca;
+  border-radius: 13px;
+  background: #f5f9ff;
+  box-shadow: inset 0 -2px 0 #dbe8f5;
+  color: #243b52;
+  font: 600 12px/1.55 'Segoe UI', sans-serif;
+  text-align: left;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  cursor: pointer;
+}
+
+.pet-attention {
+  position: absolute;
+  z-index: 3;
+  width: 23px;
+  height: 23px;
+  padding: 0;
+  border: 1px solid #6f552b;
+  border-radius: 6px;
+  background: #ffe4a4;
+  box-shadow: inset 0 0 0 1px #fff3ce;
+  color: #47341c;
+  font: 750 15px/20px 'Segoe UI', sans-serif;
+  cursor: pointer;
+}
+.pet-attention[data-kind="failed"] {
+  background: #ffd0b8;
+  border-color: #783e2c;
+  color: #702715;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pet[data-walking="true"] .mascot,
+  .pet[data-walking="true"] .foot,
+  .pet[data-pose] :is(.mascot, .robot) { animation: none; }
+}

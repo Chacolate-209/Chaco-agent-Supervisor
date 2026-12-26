@@ -68,6 +68,57 @@
                     </div>
                   </div>
 
+                  <div v-if="llmVendorPrefix" class="llm-vendor-card">
+                    <div class="llm-vendor-head">
+                      <div>
+                        <div class="llm-vendor-title">接口厂商</div>
+                        <p class="llm-vendor-desc">点厂商自动填 Base URL 并拉取模型；API Key 填在下方字段，保存后生效。</p>
+                      </div>
+                      <button
+                        class="llm-vendor-refresh"
+                        type="button"
+                        :disabled="llmVendorLoading || !llmSelected[activeBaseSection]"
+                        @click="reloadVendorModels"
+                      >
+                        {{ llmVendorLoading ? '拉取中…' : '拉取模型' }}
+                      </button>
+                    </div>
+                    <div class="llm-vendor-chips">
+                      <button
+                        v-for="vendor in llmVendors"
+                        :key="vendor.id"
+                        type="button"
+                        class="llm-chip"
+                        :class="{
+                          active: llmSelected[activeBaseSection] === vendor.id,
+                          plan: vendor.kind === 'plan'
+                        }"
+                        @click="chooseVendor(vendor)"
+                      >
+                        {{ vendor.label }}
+                        <span v-if="vendor.kind === 'plan'" class="llm-chip-tag">套餐</span>
+                      </button>
+                    </div>
+                    <p v-if="activeVendor" class="llm-vendor-hint">
+                      {{ activeVendor.hint }}
+                      <a v-if="activeVendor.keyUrl" :href="activeVendor.keyUrl" target="_blank" rel="noreferrer">获取 API Key</a>
+                    </p>
+                    <p v-if="llmVendorNotice[activeBaseSection]" class="llm-vendor-note">{{ llmVendorNotice[activeBaseSection] }}</p>
+                    <div v-if="llmVendorModelList.length" class="llm-model-list">
+                      <button
+                        v-for="model in llmVendorModelList"
+                        :key="model.id"
+                        type="button"
+                        class="llm-model-chip"
+                        :class="{ active: baseForm[`${llmVendorPrefix}_MODEL_NAME`] === model.id }"
+                        :title="model.name && model.name !== model.id ? model.name : model.id"
+                        @click="pickVendorModel(model)"
+                      >
+                        {{ model.id }}
+                      </button>
+                    </div>
+                  </div>
+
                   <div v-if="activeSection.fields.length === 0 && !activeSectionGuide" class="base-empty">
                     <p>选择左侧分区后可编辑对应字段。</p>
                     <p>当前可管理 {{ baseTotalFieldCount }} 项系统参数。</p>
@@ -269,6 +320,10 @@
             
               </section>
 
+              <section v-else-if="activeTab === 'chat' && activeBaseSection === 'chat-voice'" class="base-panel">
+                <VoiceChatSettings />
+              </section>
+
               <section v-else-if="activeTab === 'chat'" class="base-panel base-panel--flush">
                 <ChatExpressionSettings />
               </section>
@@ -370,6 +425,7 @@ import { useRoute, useRouter } from 'vue-router'
 import DesktopMigrationPanel from '@/components/settings/DesktopMigrationPanel.vue'
 import PortableDataBackupPanel from '@/components/settings/PortableDataBackupPanel.vue'
 import ChatExpressionSettings from '@/components/settings/ChatExpressionSettings.vue'
+import VoiceChatSettings from '@/components/settings/VoiceChatSettings.vue'
 import HelperDevicesPanel from '@/components/HelperDevicesPanel.vue'
 import {
   changeDownloadPassword,
@@ -377,8 +433,10 @@ import {
   exportSystemSettings,
   getChatExpressionConfig,
   getDesktopReadiness,
+  fetchLlmVendorModels,
   getPortableDataBackupStatus,
   getSystemSettings,
+  listLlmVendors,
   importPortableDataBackup,
   importSystemSettings,
   saveChatExpressionConfig,
@@ -401,7 +459,8 @@ const tabs = [
 const MODULE_SECTIONS = {
   chat: [
     { key: 'chat-profile', title: '聊天设置', desc: '称呼、自我指代与基础偏好' },
-    { key: 'chat-expression', title: '表述提示词', desc: '聊天语气与表达规则' }
+    { key: 'chat-expression', title: '表述提示词', desc: '聊天语气与表达规则' },
+    { key: 'chat-voice', title: '语音对话', desc: '安装和管理本机语音插件' }
   ],
   cli: [
     { key: 'cli-agents', title: 'CLI 智能体', desc: '登记本机 CLI 与执行模型' }
@@ -539,6 +598,104 @@ auxiliaryFields.forEach((field) => {
   baseForm[field.name] = field.type === 'bool' ? false : ''
 })
 
+const llmPrefixBySection = {
+  keys: 'SYSTEM_LLM',
+  tool_llm: 'TOOL_LLM',
+  vision_llm: 'VISION_LLM'
+}
+const llmVendors = ref([])
+const llmSelected = reactive({})
+const llmVendorModels = reactive({})
+const llmVendorNotice = reactive({})
+const llmVendorLoading = ref(false)
+const llmVendorPrefix = computed(() => llmPrefixBySection[activeBaseSection.value] || '')
+const activeVendor = computed(() => llmVendors.value.find((item) => item.id === llmSelected[activeBaseSection.value]) || null)
+const llmVendorModelList = computed(() => llmVendorModels[activeBaseSection.value] || [])
+const normalizeBaseUrl = (value) => String(value || '').trim().replace(/\/+$/, '').toLowerCase()
+const vendorHostOf = (value) => {
+  try {
+    return new URL(value).host
+  } catch (_err) {
+    return ''
+  }
+}
+
+const detectVendorForSection = (sectionKey) => {
+  const prefix = llmPrefixBySection[sectionKey]
+  if (!prefix) return
+  const url = normalizeBaseUrl(baseForm[`${prefix}_BASE_URL`])
+  if (!url) return
+  let matched = llmVendors.value.find((item) => item.baseUrl && normalizeBaseUrl(item.baseUrl) === url)
+  if (!matched) {
+    const sameHost = llmVendors.value.filter((item) => item.baseUrl && vendorHostOf(item.baseUrl) === vendorHostOf(url))
+    matched =
+      sameHost.find((item) => normalizeBaseUrl(item.baseUrl).startsWith(url)) ||
+      sameHost.find((item) => url.startsWith(normalizeBaseUrl(item.baseUrl))) ||
+      (sameHost.length === 1 ? sameHost[0] : null)
+  }
+  if (matched) llmSelected[sectionKey] = matched.id
+}
+const loadLlmVendors = async () => {
+  try {
+    const response = await listLlmVendors()
+    const data = response?.data ?? response
+    llmVendors.value = Array.isArray(data?.vendors) ? data.vendors : []
+    Object.keys(llmPrefixBySection).forEach(detectVendorForSection)
+  } catch (err) {
+    console.error('load llm vendors failed', err)
+  }
+}
+const fetchVendorModelsFor = async (sectionKey) => {
+  const prefix = llmPrefixBySection[sectionKey]
+  const vendor = llmVendors.value.find((item) => item.id === llmSelected[sectionKey])
+  if (!prefix || !vendor) return
+  llmVendorLoading.value = true
+  llmVendorNotice[sectionKey] = ''
+  try {
+    const response = await fetchLlmVendorModels({
+      vendor: vendor.id,
+      apiKey: String(baseForm[`${prefix}_API_KEY`] || '').trim(),
+      baseUrl: String(baseForm[`${prefix}_BASE_URL`] || vendor.baseUrl || '').trim()
+    })
+    const data = response?.data ?? response
+    const models = Array.isArray(data?.models) ? data.models : []
+    llmVendorModels[sectionKey] = models
+    if (data?.source === 'fallback') {
+      llmVendorNotice[sectionKey] = `实时拉取失败，显示 ${models.length} 个常用模型${data.warning ? `（${data.warning}）` : ''}`
+    } else if (data?.source === 'live') {
+      llmVendorNotice[sectionKey] = `已拉取 ${models.length} 个可用模型`
+    } else {
+      llmVendorNotice[sectionKey] = '该厂商没有模型清单，直接填模型名'
+    }
+  } catch (err) {
+    llmVendorNotice[sectionKey] = '拉取模型失败，检查 Base URL 或 API Key 后重试'
+    console.error('fetch llm vendor models failed', err)
+  } finally {
+    llmVendorLoading.value = false
+  }
+}
+const chooseVendor = async (vendor) => {
+  const sectionKey = activeBaseSection.value
+  const prefix = llmPrefixBySection[sectionKey]
+  if (!prefix || !vendor) return
+  llmSelected[sectionKey] = vendor.id
+  llmVendorNotice[sectionKey] = ''
+  if (vendor.baseUrl) {
+    baseForm[`${prefix}_BASE_URL`] = vendor.baseUrl
+  }
+  await fetchVendorModelsFor(sectionKey)
+}
+const reloadVendorModels = async () => {
+  await fetchVendorModelsFor(activeBaseSection.value)
+}
+const pickVendorModel = (model) => {
+  const prefix = llmPrefixBySection[activeBaseSection.value]
+  if (prefix && model?.id) baseForm[`${prefix}_MODEL_NAME`] = model.id
+}
+const detectAllVendors = () => {
+  Object.keys(llmPrefixBySection).forEach(detectVendorForSection)
+}
+
 const activeSection = computed(() => {
   const found = baseSections.find((item) => item.key === activeBaseSection.value)
   return found || baseSections[0]
@@ -654,6 +811,7 @@ const applyBaseValues = (values) => {
         baseForm[field.name] = raw == null ? '' : String(raw)
       }
   })
+  detectAllVendors()
 }
 
 const collectBaseValues = () => {
@@ -941,7 +1099,7 @@ const importSettingsPayload = async (payload) => {
 }
 
 onMounted(async () => {
-  await Promise.all([loadBaseSettings(), refreshDesktopReadiness(), loadBackupStatus(), loadChatSettings()])
+  await Promise.all([loadBaseSettings(), refreshDesktopReadiness(), loadBackupStatus(), loadChatSettings(), loadLlmVendors()])
 })
 </script>
 
@@ -2850,4 +3008,167 @@ onMounted(async () => {
     grid-template-columns: 1fr;
   }
 }
+.llm-vendor-card {
+  border-radius: 0;
+  border: 1px solid rgba(var(--command-gold-rgb), 0.3);
+  background: rgba(255, 255, 255, 0.42);
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  color: var(--command-ink);
+}
+
+.llm-vendor-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.llm-vendor-title {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--command-ink);
+}
+
+.llm-vendor-desc {
+  margin-top: 3px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--command-ink-soft);
+}
+
+.llm-vendor-refresh {
+  flex-shrink: 0;
+  padding: 5px 12px;
+  border-radius: 0;
+  border: 1px solid rgba(var(--command-gold-rgb), 0.45);
+  background: rgba(255, 255, 255, 0.55);
+  color: var(--command-blue-dark);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.llm-vendor-refresh:hover:not(:disabled) {
+  border-color: var(--command-blue);
+  background: rgba(var(--command-blue-rgb), 0.08);
+}
+
+.llm-vendor-refresh:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.llm-vendor-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.llm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 0;
+  border: 1px solid rgba(var(--command-blue-rgb), 0.32);
+  background: rgba(255, 255, 255, 0.45);
+  color: var(--command-ink);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.llm-chip:hover {
+  border-color: var(--command-blue);
+  background: rgba(var(--command-blue-rgb), 0.08);
+  color: var(--command-blue-dark);
+}
+
+.llm-chip.active {
+  border-color: var(--command-blue);
+  background: rgba(var(--command-blue-rgb), 0.14);
+  color: var(--command-blue-dark);
+  box-shadow: inset 0 -2px 0 var(--command-blue);
+}
+
+.llm-chip.plan:not(.active) {
+  border-color: rgba(var(--command-gold-rgb), 0.55);
+  background: rgba(var(--command-gold-rgb), 0.08);
+  color: var(--command-gold-dark);
+}
+
+.llm-chip-tag {
+  padding: 1px 6px;
+  border-radius: 0;
+  background: rgba(var(--command-gold-rgb), 0.18);
+  color: var(--command-gold-dark);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.llm-chip.active .llm-chip-tag {
+  background: rgba(var(--command-blue-rgb), 0.18);
+  color: var(--command-blue-dark);
+}
+
+.llm-vendor-hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--command-ink-soft);
+}
+
+.llm-vendor-hint a {
+  margin-left: 6px;
+  color: var(--command-blue-dark);
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.llm-vendor-note {
+  margin: 0;
+  font-size: 11px;
+  color: var(--command-ink-soft);
+}
+
+.llm-model-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 128px;
+  overflow-y: auto;
+  padding: 1px;
+}
+
+.llm-model-chip {
+  padding: 3px 9px;
+  border-radius: 0;
+  border: 1px solid rgba(var(--command-gold-rgb), 0.26);
+  background: rgba(255, 255, 255, 0.5);
+  color: var(--command-ink);
+  font-size: 11px;
+  font-family: Consolas, 'Courier New', monospace;
+  cursor: pointer;
+}
+
+.llm-model-chip:hover {
+  border-color: var(--command-blue);
+  color: var(--command-blue-dark);
+}
+
+.llm-model-chip.active {
+  background: rgba(var(--command-blue-rgb), 0.14);
+  border-color: var(--command-blue);
+  color: var(--command-blue-dark);
+  font-weight: 700;
+}
+
 </style>
+

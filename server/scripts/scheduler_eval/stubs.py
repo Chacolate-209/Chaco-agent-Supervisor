@@ -245,14 +245,6 @@ def _write_placeholder_artifact(
         name = f"deliverable-{index}.md"
         body = "# 评测桩产物\n\n本轮执行由评测桩完成，用于让任务包具备可核对的产物条目。\n"
         (root / name).write_text(body, encoding="utf-8")
-        # The supervisor reads the package directory, not the workspace root.
-        for match in re.findall(r"_tasks[/\\][\w.\-]+", str(prompt or "")):
-            package_dir = root / match.replace("\\", "/")
-            try:
-                package_dir.mkdir(parents=True, exist_ok=True)
-                (package_dir / name).write_text(body, encoding="utf-8")
-            except Exception:
-                continue
         return name
     except Exception:
         return ""

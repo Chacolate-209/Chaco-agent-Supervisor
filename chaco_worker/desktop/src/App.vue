@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { Announcer, type AnnouncerEvent } from "./announcer";
+import VoiceChatPanel from "./VoiceChatPanel.vue";
 import workerPersonaPortrait from "./assets/worker-persona-portrait-v1.png";
 import workerPersonaFocused from "./assets/worker-persona-focused-v1.png";
 import workerPersonaThinking from "./assets/worker-persona-thinking-v1.png";
@@ -22,7 +23,7 @@ import workerPersonaSmug from "./assets/worker-persona-smug-v1.png";
 
 declare const __PANEL_MODE__: "host" | "worker";
 
-type Tab = "schedule" | "tools" | "files" | "transfer" | "shortcuts" | "agent" | "settings";
+type Tab = "schedule" | "tools" | "files" | "transfer" | "shortcuts" | "agent" | "settings" | "voice";
 type ShortcutKind = "application" | "folder" | "file";
 type PersonaMood = "idle" | "focused" | "thinking" | "cheerful";
 type ExpressionMood = Exclude<PersonaMood, "idle">;
@@ -33,7 +34,7 @@ type MotionFrame = "idle-glance" | "focused-glance" | "thinking-glance" | "ackno
 type PersonaDisplayFrame = PersonaMood | MotionFrame | `${ExpressionMood}-transition` | "idle-blink-half" | "idle-blink-closed";
 type CaptureMode = "ask" | "translate";
 type RegionPoint = { x: number; y: number };
-type PanelBootstrap = { api_url?: string; token?: string; docked?: boolean };
+type PanelBootstrap = { api_url?: string; token?: string; voice_url?: string; voice_token?: string; voice_open_url?: string; docked?: boolean };
 type PanelFile = { path: string; name: string; size?: number; modified_at?: string; category?: string; source_label?: string };
 type MasterRole = { id: string; name: string; cli_provider?: string; duties?: string; schedule_enabled?: boolean };
 type LocalAgent = { id: string; name: string; kind: "cli"; available: boolean; launchable: boolean; executable: boolean; default: boolean; status: string; binary?: string; local_execution_enabled?: boolean };
@@ -180,7 +181,7 @@ const activePersonaFrame = computed<PersonaDisplayFrame>(() => {
   return personaMood.value;
 });
 
-const tabLabel = computed(() => ({ schedule: "日程", tools: "工具", files: "仓库", transfer: "传输", shortcuts: "快捷", agent: "Agent", settings: "设置" })[tab.value]);
+const tabLabel = computed(() => ({ schedule: "日程", tools: "工具", files: "仓库", transfer: "传输", shortcuts: "快捷", agent: "Agent", settings: "设置", voice: "语音对话" })[tab.value]);
 const agenda = computed(() => Array.isArray(master.value.agenda) ? master.value.agenda as Array<Record<string, string>> : []);
 const hostFiles = computed(() => Array.isArray(master.value.host_files) ? master.value.host_files as Array<Record<string, unknown>> : []);
 const jobs = computed(() => Array.isArray(worker.value.jobs) ? worker.value.jobs as Array<Record<string, unknown>> : []);
@@ -192,6 +193,47 @@ const defaultCli = computed(() => String(worker.value.default_cli || ""));
 const masterCliAllowed = computed(() => worker.value.allow_master_cli === true);
 const masterStatus = computed(() => !connected.value ? "LINK // OFFLINE" : master.value.success === true ? "UPLINK // SYNCED" : "UPLINK // WAITING");
 const hostMode = computed(() => __PANEL_MODE__ === "host");
+const voiceUrl = computed(() => {
+  try {
+    const url = new URL(bootstrap.value.voice_url || (hostMode.value ? bootstrap.value.api_url || "" : ""));
+    return ["http:", "https:"].includes(url.protocol) && ["localhost", "127.0.0.1"].includes(url.hostname)
+      ? url.origin : "";
+  } catch {
+    return "";
+  }
+});
+const voiceToken = computed(() => bootstrap.value.voice_token || (hostMode.value ? bootstrap.value.token : "") || "");
+const voiceAvailable = ref(false);
+watch([expanded, voiceUrl, voiceToken], ([open, url, token], _, onCleanup) => {
+  if (!open || !url || !token) {
+    voiceAvailable.value = false;
+    return;
+  }
+  const controller = new AbortController();
+  let checking = false;
+  const refreshVoice = async () => {
+    if (checking) return;
+    checking = true;
+    try {
+      const response = await fetch(url + "/api/voice-chat/panel/status", {
+        headers: { Authorization: "Bearer " + token },
+        signal: controller.signal,
+      });
+      const status = response.ok ? await response.json() : null;
+      if (!controller.signal.aborted) voiceAvailable.value = status?.gpu_available === true;
+    } catch {
+      if (!controller.signal.aborted) voiceAvailable.value = false;
+    } finally {
+      checking = false;
+    }
+  };
+  void refreshVoice();
+  const timer = window.setInterval(refreshVoice, 10000);
+  onCleanup(() => {
+    controller.abort();
+    window.clearInterval(timer);
+  });
+});
 const workerOnlyTabs: Tab[] = ["transfer", "agent", "settings"];
 const hostOnlyTabs: Tab[] = ["files"];
 const regionSelection = computed(() => {
@@ -483,6 +525,7 @@ function configureAnnouncer() {
   announcer.configure({ enabled: settings.value.announcerEnabled, volume: settings.value.announcerVolume });
 }
 function announce(event: AnnouncerEvent) {
+  if (tab.value === "voice") return;
   announcer.play(event);
 }
 async function saveAnnouncerPreferences() {
@@ -586,6 +629,7 @@ function triggerInteraction(signal: VisualSignal, action?: PersonaAction, durati
   if (action) playPersonaAction(action);
 }
 function isTabAllowed(next: Tab) {
+  if (next === "voice") return voiceAvailable.value;
   if (hostMode.value) return !workerOnlyTabs.includes(next);
   return !hostOnlyTabs.includes(next);
 }
@@ -604,6 +648,7 @@ function setTab(next: Exclude<Tab, "settings">) {
     transfer: ["download", "scan"],
     shortcuts: ["wake", "acknowledge"],
     agent: ["agent", "thinking"],
+    voice: ["wake", "acknowledge"],
   };
   const [signal, action] = feedback[next];
   triggerInteraction(signal, action, 1_050);
@@ -1756,9 +1801,24 @@ watch([tab, notice], () => { if (!isCaptureOverlay) void fitNativeWindow(); }, {
         </div>
 
         <div v-else class="option-body">
-          <nav aria-label="桌面面板选项"><button :class="{ active: tab === 'schedule' }" title="日程" aria-label="日程" @click="setTab('schedule')">◷</button><button v-if="hostMode" :class="{ active: tab === 'files' }" title="文件仓库" aria-label="文件仓库" @click="setTab('files')">▤</button><button v-if="!hostMode" :class="{ active: tab === 'transfer' }" title="传输" aria-label="传输" @click="setTab('transfer')">⇄</button><button :class="{ active: tab === 'shortcuts' }" title="快捷入口" aria-label="快捷入口" @click="setTab('shortcuts')">⌘</button><button v-if="!hostMode" :class="{ active: tab === 'agent' }" title="Agent" aria-label="Agent" @click="setTab('agent')">✦</button><button :class="{ active: tab === 'tools' }" title="工具" aria-label="工具" @click="setTab('tools')">◈</button></nav>
+          <nav aria-label="桌面面板选项">
+            <button :class="{ active: tab === 'schedule' }" title="日程" aria-label="日程" @click="setTab('schedule')">◷</button>
+            <button v-if="hostMode" :class="{ active: tab === 'files' }" title="文件仓库" aria-label="文件仓库" @click="setTab('files')">▤</button>
+            <button v-if="!hostMode" :class="{ active: tab === 'transfer' }" title="传输" aria-label="传输" @click="setTab('transfer')">⇄</button>
+            <button :class="{ active: tab === 'shortcuts' }" title="快捷入口" aria-label="快捷入口" @click="setTab('shortcuts')">⌘</button>
+            <button v-if="!hostMode" :class="{ active: tab === 'agent' }" title="Agent" aria-label="Agent" @click="setTab('agent')">✦</button>
+            <button v-if="voiceAvailable" :class="{ active: tab === 'voice' }" title="语音对话" aria-label="语音对话" @click="setTab('voice')">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+                <rect x="9" y="2" width="6" height="13" rx="3" />
+                <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8" />
+              </svg>
+            </button>
+            <button :class="{ active: tab === 'tools' }" title="工具" aria-label="工具" @click="setTab('tools')">◈</button>
+          </nav>
           <div class="card-list" :class="{ 'shortcut-scroll': tab === 'shortcuts' }">
-            <template v-if="tab === 'schedule'">
+            <VoiceChatPanel v-if="tab === 'voice' && voiceUrl && voiceToken && !dockedToHost"
+              :url="voiceUrl" :token="voiceToken" :open-url="bootstrap.voice_open_url" @silence="announcer.stop()" />
+            <template v-else-if="tab === 'schedule'">
               <article v-for="item in agenda" :key="item.id || item.time" class="status-card schedule-card"><time>{{ displayTime(item.time) }}</time><div><strong>{{ item.title }}</strong><small>{{ item.priority || "normal" }} · {{ item.action || "reminder" }}</small></div><span class="card-mark">◆</span></article>
               <p v-if="!agenda.length" class="empty-card">暂无日程</p>
             </template>

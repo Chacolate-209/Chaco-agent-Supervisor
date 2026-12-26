@@ -41,7 +41,7 @@ data/chaco/agent/<agent_id>/
   materials/
   work/
   results/
-  _tasks/
+  .chaco/tasks/
 ```
 
 同一角色的所有 CLI 共用目录但保留各自 native session。主管的所有调用统一使用 `data/chaco/supervisor/`。

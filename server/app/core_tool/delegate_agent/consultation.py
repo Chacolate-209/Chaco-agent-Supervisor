@@ -10,6 +10,7 @@ import copy
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextvars import copy_context
 import shutil
 import threading
 import uuid
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from .agent_threads import MAX_CONCURRENT_CLI_PER_PROVIDER, conversation_agent_store
+from .cli_events import cli_run_event_store
 from .cli_install import detect_cli_installs
 from .external import DEFAULT_PROVIDER_ORDER, normalize_provider_name, run_local_external
 from .providers import LOCAL_CLI_PROVIDERS
@@ -24,6 +26,7 @@ from .local_provider_session import resolve_provider_session_strategy
 from .native_session import provider_session_creation_guard
 from .provider_skills import build_provider_skill_profiles
 from .token_usage import token_usage_manager
+from server.app.core_tool.core.chaco_workspace import system_root, system_skills_root
 
 
 CONSULTATION_PROVIDERS = tuple(LOCAL_CLI_PROVIDERS)
@@ -213,7 +216,7 @@ def _prepare_consultant_assets(
     source = Path(__file__).resolve().parent / "skills" / CONSULTANT_SKILL_ID / "SKILL.md"
     if not source.is_file():
         raise FileNotFoundError(f"consultant skill is missing: {source}")
-    skill_path = workspace / "skills" / CONSULTANT_SKILL_ID / "SKILL.md"
+    skill_path = system_skills_root(workspace, create=True) / CONSULTANT_SKILL_ID / "SKILL.md"
     skill_path.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, skill_path)
 
@@ -277,7 +280,7 @@ def _prepare_consultant_assets(
                 "recent_special_abilities": _recent_special_abilities(provider, task_text),
             }
         )
-    catalog_path = workspace / "CAPABILITIES.json"
+    catalog_path = system_root(workspace, create=True) / "CAPABILITIES.json"
     _atomic_json(
         catalog_path,
         {
@@ -302,7 +305,7 @@ def _recent_special_abilities(provider: str, task_text: str = "") -> List[str]:
 
 def _capability_instruction() -> str:
     return (
-        "本次是能力咨询。在五段之后另起一行，只写本任务能用、其他 CLI 不一定有的"
+        "在简短答复后另起一行，只写本任务相关的专用"
         "插件/工具能力（例如电脑控制、图像生成、3D 绘制）；没有就写 []。\n"
         "不要写读写文件、运行命令、网页搜索这类所有 CLI 都有的通用能力。\n"
         "每条用「工具名：不超过 30 字的说明」，最多 5 条。最后一行必须是可解析的 JSON：\n"
@@ -372,8 +375,7 @@ def _consultation_prompt(
                 "本次可能是方案比较（大家一起出主意），也可能是主管在确认你是否能接这个任务"
                 "（例如某个 CLI 配了对应插件/Skill）。两种情况都重点写：你会怎么做、"
                 "适合承担哪部分、需要什么输入。",
-                "按「结论 / 方案要点 / 适合承担 / 需要的输入 / 关键限制」五段写，"
-                "不要写风险清单、工期、报价、完整实施方案或协议 JSON；总长度不超过 1200 个中文字符。",
+                "直接说明建议、能接哪部分和缺什么，最多约 600 字。",
                 *capability_block,
                 "如果任务信息不足，只列出会改变方案的关键问题，不要自行补全。",
                 "",
@@ -402,8 +404,7 @@ def _consultation_prompt(
             "本次问题：",
             str(task or "").strip(),
             "",
-            "按「结论 / 方案要点 / 适合承担 / 需要的输入 / 关键限制」五段写；"
-            "不复述任务，不展开完整实施过程，总长度不超过 1200 个中文字符。",
+            "直接回答问题，只补充会影响决策的依据或输入，最多约 600 字。",
             *capability_block,
         ]
     ).strip()
@@ -579,6 +580,7 @@ def run_bidding(
     with ThreadPoolExecutor(max_workers=len(candidates), thread_name_prefix="chaco-bid") as pool:
         future_map = {
             pool.submit(
+                copy_context().run,
                 run_consultation,
                 task=str(task or "").strip(),
                 request={
@@ -768,6 +770,14 @@ def run_consultation(
             consultation_slot,
             "running",
         )
+        cli_run_event_store.start(
+            consultation_id, scope="intact_consult", provider=provider,
+            metadata={"conversation_id": consultation_conversation_id, "agent_slot_id": consultation_slot},
+        )
+        conversation_agent_store.update_cli_run_id(
+            consultation_conversation_id, consultation_slot, consultation_id,
+        )
+        on_output = cli_run_event_store.sink(consultation_id)
         try:
             with provider_session_creation_guard(
                 provider,
@@ -778,6 +788,7 @@ def run_consultation(
                     prompt=prompt,
                     providers={provider: config},
                     session_state=session_state,
+                    on_output=on_output,
                 )
         except Exception as exc:
             conversation_agent_store.update_thread_status(
@@ -785,6 +796,7 @@ def run_consultation(
                 consultation_slot,
                 "failed",
             )
+            cli_run_event_store.lifecycle(consultation_id, "error", text="咨询调用失败", status="failed")
             return {
                 "success": False,
                 "message": f"当前咨询调用失败：{exc}",
@@ -814,6 +826,7 @@ def run_consultation(
                         prompt=prompt,
                         providers={provider: config},
                         session_state=retry_state,
+                        on_output=on_output,
                     )
                 raw = dict(raw or {})
                 invalid_reason = ""
@@ -859,10 +872,18 @@ def run_consultation(
                     "consult_kind": consult_kind,
                 },
             )
+        attention_status = str(result_payload.get("status") or "").lower()
+        consultation_status = "active" if opinion.get("success") else "failed"
+        if attention_status == "needs_user_input":
+            consultation_status = attention_status
         conversation_agent_store.update_thread_status(
             consultation_conversation_id,
             consultation_slot,
-            "active" if opinion.get("success") else "failed",
+            consultation_status,
+        )
+        cli_run_event_store.lifecycle(
+            consultation_id, "final", text=str(opinion.get("content") or "咨询已结束"),
+            status="completed" if opinion.get("success") else "failed",
         )
         special_abilities = _extract_special_abilities(opinion.get("content") or "")
         if consult_kind == "capability" and opinion.get("success") and special_abilities:

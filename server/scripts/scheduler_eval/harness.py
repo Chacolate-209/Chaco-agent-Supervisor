@@ -80,7 +80,7 @@ def reset_materials(state: Path, files: Dict[str, str]) -> Path:
 
 def read_packages(workspace: Path) -> List[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
-    tasks_root = workspace / "_tasks"
+    tasks_root = workspace / ".chaco" / "tasks"
     if not tasks_root.is_dir():
         return rows
     for package_dir in sorted(tasks_root.iterdir()):

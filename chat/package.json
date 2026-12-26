@@ -58,7 +58,8 @@
       "package.json",
       "electron.js",
       "backendProcess.js",
-      "preload.js"
+      "preload.js",
+      "desktop-pets/**/*"
     ],
     "extraResources": [
       {

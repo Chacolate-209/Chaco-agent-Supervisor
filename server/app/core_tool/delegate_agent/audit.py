@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from .agent_threads import conversation_agent_store
+from .cli_events import cli_run_event_store
 from .cli_install import detect_cli_installs
 from .consultation import (
     _configured_binary_available,
@@ -207,6 +208,20 @@ def run_audit(
             "strategy": strategy,
             "provider_workdir": str(module_workspace) if provider == "deepseek_harness" else "",
         }
+        # The shared auditor's native session stays internal. Give this
+        # conversation its own pointer to the output of this audit only.
+        desktop_slot = f"desktop-audit.{provider}"
+        conversation_agent_store.get_or_create_thread(
+            conversation_id=conversation_id, agent_slot_id=desktop_slot,
+            kind="audit_transcript", provider_name=provider, display_name="审计",
+        )
+        conversation_agent_store.update_thread_metadata(conversation_id, desktop_slot, visibility="internal")
+        cli_run_event_store.start(
+            audit_id, scope="intact_audit", provider=provider,
+            metadata={"conversation_id": conversation_id, "agent_slot_id": desktop_slot},
+        )
+        conversation_agent_store.update_cli_run_id(conversation_id, desktop_slot, audit_id)
+        conversation_agent_store.update_thread_status(conversation_id, desktop_slot, "running")
         try:
             with provider_session_creation_guard(provider, native_session_id=session_state["native_session_id"]):
                 resolved, raw = run_local_external(
@@ -214,8 +229,11 @@ def run_audit(
                     prompt=prompt,
                     providers={provider: config},
                     session_state=session_state,
+                    on_output=cli_run_event_store.sink(audit_id),
                 )
         except Exception as exc:
+            conversation_agent_store.update_thread_status(conversation_id, desktop_slot, "failed")
+            cli_run_event_store.lifecycle(audit_id, "error", text="审计调用失败", status="failed")
             return {
                 "success": False,
                 "message": f"审计调用失败：{exc}",
@@ -223,18 +241,26 @@ def run_audit(
                 "source": "delegate_agent.audit",
                 "result": {"operation": "audit", "error": str(exc)[:300]},
             }
+        raw = dict(raw or {})
+        opinion = _normalize_opinion(resolved or provider, raw)
+        parsed = _parse_audit(str(opinion.get("content") or ""))
+        status = str(parsed.get("status") or "unknown").strip().lower()
+        message = str(parsed.get("summary") or opinion.get("content") or raw.get("message") or "").strip()
+        success = bool(opinion.get("success")) and status in _AUDIT_STATUSES
+        conversation_agent_store.update_thread_status(
+            conversation_id, desktop_slot, "completed" if success else "failed",
+        )
+        cli_run_event_store.lifecycle(
+            audit_id, "final" if success else "error", text=message or "审计已结束",
+            status="completed" if success else "failed",
+        )
 
-    raw = dict(raw or {})
     if _invalid_session_reason(raw):
         conversation_agent_store.invalidate_native_session(
             audit_conversation,
             AUDITOR_SLOT,
             reason="audit session invalid",
         )
-    opinion = _normalize_opinion(resolved or provider, raw)
-    parsed = _parse_audit(str(opinion.get("content") or ""))
-    status = str(parsed.get("status") or "unknown").strip().lower()
-    message = str(parsed.get("summary") or opinion.get("content") or raw.get("message") or "").strip()
     token_usage_manager.record_result(
         result=raw,
         run_id=audit_id,
@@ -245,7 +271,7 @@ def run_audit(
         conversation_id=str(context.get("conversation_id") or ""),
     )
     return {
-        "success": bool(opinion.get("success")) and status in _AUDIT_STATUSES,
+        "success": success,
         "message": message[:8000],
         "steps": [],
         "source": "delegate_agent.audit",

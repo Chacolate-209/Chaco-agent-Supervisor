@@ -15,7 +15,6 @@ if str(REPO_ROOT) not in sys.path:
 from server.app.core_tool.core.global_params import DATABASE_DIR
 from server.app.core_tool.core.main_manager.session_entity_extractor import WorkingMemoryManager
 from server.app.core_tool.core.tinydb_util import DatabaseManager
-from server.app.core_tool.knowledge_agent import agent as knowledge_agent_module
 from server.app.core_tool.knowledge_agent.agent import KnowledgeAgent
 
 
@@ -170,16 +169,19 @@ def test_batch_merge_preserves_trusted_fact_metadata() -> None:
         temp.close()
 
 
-def test_virtual_core_profile_only_uses_confirmed_facts() -> None:
+def test_global_constraints_only_use_confirmed_facts() -> None:
+    from server.app.core_tool.core import context_scout
+
     temp = TempMemoryDb()
-    original_db = knowledge_agent_module.db_manager
+    original_db = context_scout.db_manager
     try:
         temp.manager.upsert_semantic_fact(
             {
                 "subject": "用户",
                 "predicate": "执行约束",
                 "value": "发送消息前必须确认",
-                "memory_role": "constraint",
+                "memory_domain": "preference",
+                "subcategory": "constraint",
                 "status": "confirmed",
                 "evidence_origin": "manual",
             }
@@ -189,17 +191,17 @@ def test_virtual_core_profile_only_uses_confirmed_facts() -> None:
                 "subject": "用户",
                 "predicate": "颜色偏好",
                 "value": "喜欢紫色",
-                "memory_role": "preference",
+                "memory_domain": "preference",
+                "subcategory": "preference",
                 "status": "proposed",
                 "evidence_origin": "user",
             }
         )
-        knowledge_agent_module.db_manager = temp.manager
-        core = KnowledgeAgent._retrieve_core_memory()
-        assert [item["structured_data"]["predicate"] for item in core] == ["执行约束"], core
-        assert core[0]["structured_data"]["core_profile"] is True
+        context_scout.db_manager = temp.manager
+        constraints = context_scout._global_preference_constraints()
+        assert len(constraints) == 1 and "发送消息前必须确认" in constraints[0]["content"], constraints
     finally:
-        knowledge_agent_module.db_manager = original_db
+        context_scout.db_manager = original_db
         temp.close()
 
 
@@ -251,7 +253,7 @@ def main() -> None:
     test_untrusted_evidence_is_only_a_weak_candidate()
     test_repeat_observation_preserves_valid_start()
     test_batch_merge_preserves_trusted_fact_metadata()
-    test_virtual_core_profile_only_uses_confirmed_facts()
+    test_global_constraints_only_use_confirmed_facts()
     test_retrieved_memory_ids_only_include_semantic_facts()
     test_debounced_flush_runs_off_the_calling_thread()
     print("memory safety pipeline tests passed")

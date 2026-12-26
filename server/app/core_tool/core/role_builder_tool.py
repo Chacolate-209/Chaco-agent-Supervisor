@@ -383,7 +383,7 @@ def _read_legacy_role_documents(workspace: str, conversation_id: str, package_id
     ):
         raise ValueError("CLI 尚未成功完成本次起草。")
     root = Path(workspace).resolve()
-    return _read_documents(root / "_tasks" / package_id / "turns" / turn_id)
+    return _read_documents(root / ".chaco" / "tasks" / package_id / "turns" / turn_id)
 
 
 def author_role(draft_key: str, *, store: Optional[RoleDraftStore] = None) -> Dict[str, Any]:
@@ -647,4 +647,3 @@ def run(
             "workbench_route": "/multi-agent",
         },
     }
-

@@ -40,3 +40,8 @@ export const saveChatExpressionConfig = (config = {}) =>
 /** Change the local password used to confirm file downloads (no login session). */
 export const changeDownloadPassword = (payload = {}) =>
   api.post('/user/download-password', payload, { timeout: 30000 })
+
+export const listLlmVendors = () => api.get('/user/llm-vendors')
+
+export const fetchLlmVendorModels = (payload = {}) =>
+  api.post('/user/llm-vendors/models', payload, { timeout: 30000 })

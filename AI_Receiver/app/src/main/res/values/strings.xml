@@ -21,23 +21,14 @@
     <string name="todo">TODO</string>
     <string name="send_message_desc">发送</string>
     <string name="mic_icon_description">麦克风图标</string>
-    <string name="chat_mode_standard">纯对话</string>
-    <string name="chat_mode_task">任务模式</string>
     <string name="chat_status_connecting">正在连接主机</string>
     <string name="chat_status_connected">主机已连接</string>
     <string name="chat_status_waiting">等待主机</string>
-    <string name="chat_action_switch_mode">切换对话模式</string>
     <string name="chat_action_history">切换会话</string>
     <string name="chat_action_new_conversation">新建会话</string>
     <string name="chat_action_clear">清空当前会话</string>
         <string name="chat_assistant_avatar">Chaco 助手头像</string>
     <string name="chat_assistant_identity">Chaco · 助手</string>
-    <string name="chat_input_hint_standard">输入消息，或直接交代一个任务…</string>
     <string name="chat_input_hint_task">描述目标、材料和期望结果…</string>
     <string name="chat_welcome">你好，我是 Chaco。可以和我讨论问题，也可以直接交代一个任务。</string>
-    <string name="chat_mode_dialog_task_title">已切换到任务模式</string>
-    <string name="chat_mode_dialog_task_message">接下来的消息会作为任务处理，适合交代目标、材料和期望结果。</string>
-    <string name="chat_mode_dialog_chat_title">已切换到纯对话</string>
-    <string name="chat_mode_dialog_chat_message">接下来的消息会作为普通对话处理，适合讨论、解释和自由交流。</string>
-    <string name="chat_mode_dialog_confirm">知道了</string>
 </resources>

@@ -11,9 +11,9 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from .adapters.session_probe import extract_uuid_session_id
+from server.app.core_tool.core.chaco_workspace import native_session_fallback_path
 
 NATIVE_SESSION_FILENAME = "native_session.json"
-WORKSPACE_FALLBACK_FILENAME = ".chaco_native_session.json"
 
 _SESSION_ID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
@@ -51,7 +51,7 @@ def thread_native_session_path(thread_dir: Path | str) -> Path:
 
 
 def workspace_native_session_path(workspace_dir: Path | str) -> Path:
-    return Path(workspace_dir) / WORKSPACE_FALLBACK_FILENAME
+    return native_session_fallback_path(workspace_dir)
 
 
 def _normalize_session_id(value: Any) -> str:
@@ -201,7 +201,7 @@ def handshake_prompt_section(
                 "A native session id is already bound for this Chaco thread. Keep using the same CLI session.",
                 "If the bound id is wrong or expired, overwrite the JSON file below with the current session id.",
                 f"- Preferred file: `{thread_file or '(thread dir native_session.json)'}`",
-                f"- Fallback file: `{workspace_file or '(workspace .chaco_native_session.json)'}`",
+                f"- Fallback file: `{workspace_file or '(workspace .chaco/system/native_session.json)'}`",
             ]
         )
     example = {
@@ -217,7 +217,7 @@ def handshake_prompt_section(
             "",
             "Write this UTF-8 JSON object to ONE of these paths (prefer the first):",
             f"1. `{thread_file or 'THREAD_DIR/native_session.json'}`",
-            f"2. `{workspace_file or 'WORKSPACE_DIR/.chaco_native_session.json'}`",
+            f"2. `{workspace_file or 'WORKSPACE_DIR/.chaco/system/native_session.json'}`",
             "",
             "```json",
             json.dumps(example, ensure_ascii=False, indent=2),

@@ -55,10 +55,10 @@ data/chaco/agent/<agent_id>/
   materials/       # 用户资料，只读输入
   work/            # 草稿、脚本、中间产物
   results/         # 最终交付
-  _tasks/          # 系统任务包和审计记录
+  .chaco/tasks/    # 系统任务包和审计记录
 ```
 
-角色协调器和所有 worker 的 cwd 都是同一角色根目录。默认可读角色目录，写入只允许 `work/` 与 `results/`；任务包记录写入 `_tasks/`。主管模式使用同样结构但根目录固定为 `data/chaco/supervisor/`。
+角色协调器和所有 worker 的 cwd 都是同一角色根目录。默认可读角色目录，写入只允许 `work/` 与 `results/`；任务包记录写入 `.chaco/tasks/`。主管模式使用同样结构但根目录固定为 `data/chaco/supervisor/`。
 
 ## 页面
 

@@ -7,9 +7,27 @@ import ScheduleNoticeBar from '@/components/ScheduleNoticeBar.vue'
 import { loadStickerRegistry } from '@/composables/useMessageFormat'
 import { useDesktopWindow } from '@/composables/useDesktopWindow'
 import { pushScheduleNotice } from '@/stores/scheduleNotice'
+import { desktopPetBridge, desktopPetConversations, desktopPetTarget } from '@/stores/desktopPets'
 
 const route = useRoute()
 const router = useRouter()
+let unsubscribeDesktopPets
+
+onMounted(() => {
+  if (!desktopPetBridge) return
+  unsubscribeDesktopPets = desktopPetBridge.onOpenTerminal(async (pet) => {
+    desktopPetTarget.value = pet
+    if (router.currentRoute.value.name !== 'intact') await router.push({ name: 'intact' })
+  })
+})
+
+watch(() => route.name, (name) => {
+  if (!desktopPetBridge || !name) return
+  desktopPetBridge.setConversations(name === 'login' ? [] : desktopPetConversations.value)
+    .catch((error) => console.warn('桌宠状态同步失败', error))
+}, { immediate: true })
+
+onUnmounted(() => unsubscribeDesktopPets?.())
 
 const {
   isElectronDesktop,

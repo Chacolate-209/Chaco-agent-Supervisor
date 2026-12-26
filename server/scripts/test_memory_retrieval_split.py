@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 import tempfile
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,6 +16,7 @@ from server.app.core_tool.core.main_manager.session_entity_extractor import (
 )
 from server.app.core_tool.core.tinydb_util import DatabaseManager
 from server.app.core_tool.knowledge_agent import time_data, query_planner
+from server.app.core_tool.knowledge_agent.agent import KnowledgeAgent, MemoryQueryPlan
 
 
 def test_subcategory_payload() -> None:
@@ -42,6 +44,66 @@ def test_subcategory_payload() -> None:
     )
     if preference.get("subcategory") != "preference":
         raise AssertionError(f"preference default subcategory missing: {preference!r}")
+
+
+def test_agent_hints_are_soft_and_not_time_filtered() -> None:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
+        manager = DatabaseManager(
+            str(Path(temp_dir) / "facts.json"),
+            vector_sync_enabled=False,
+        )
+        old_time = (datetime.now() - timedelta(days=60)).replace(microsecond=0).isoformat()
+        manager.upsert_semantic_fact(
+            {
+                "subject": "用户",
+                "predicate": "报告语言",
+                "value": "以后报告都用中文",
+                "text": "用户要求以后报告都用中文。",
+                "memory_domain": "preference",
+                "subcategory": "constraint",
+                "status": "confirmed",
+                "evidence_level": "confirmed",
+                "evidence_origin": "manual",
+                "observed_at": old_time,
+                "valid_at": old_time,
+            }
+        )
+
+        agent = KnowledgeAgent(memory_db=manager)
+        # Both hints are deliberately wrong, and the old time scope would have
+        # dropped a 60-day-old fact.  The fact must still be retrievable because
+        # categories/time are no longer hard filters in memory_search.
+        plan = MemoryQueryPlan(
+            intent="fact_recall",
+            time_scope="last_month",
+            domains=["preference"],
+            subcategories=["preference"],
+            top_k=8,
+        )
+        items = agent._retrieve_semantic_memory("报告语言", plan)
+        fact_items = [
+            item for item in items
+            if item.get("source_layer") == "semantic" and "报告" in str(item.get("text") or "")
+        ]
+        if not fact_items:
+            raise AssertionError(f"soft hints/time scope removed a valid fact: {items!r}")
+
+        hint_plan = MemoryQueryPlan(
+            intent="fact_recall",
+            domains=["preference"],
+            subcategories=["constraint"],
+        )
+        matching_bonus = KnowledgeAgent._plan_hint_bonus(
+            {"memory_domain": "preference", "subcategory": "constraint"}, hint_plan
+        )
+        mismatched_bonus = KnowledgeAgent._plan_hint_bonus(
+            {"memory_domain": "preference", "subcategory": "constraint"},
+            MemoryQueryPlan(intent="fact_recall", domains=["preference"], subcategories=["preference"]),
+        )
+        if matching_bonus <= mismatched_bonus:
+            raise AssertionError(
+                f"hint bonus should rank matching categories higher: {matching_bonus} vs {mismatched_bonus}"
+            )
 
 
 def test_fact_filters() -> None:
@@ -120,18 +182,28 @@ def test_fact_filters() -> None:
 
 
 def test_time_query() -> None:
-    materials = {
-        "account": {
-            "records_by_date": {
-                "2026-11-26": [
-                    {"time": "2026-11-26T09:30:00", "amount": 18, "direction": "expense", "category": "早餐"}
-                ]
-            }
-        },
-        "schedule": {"items_by_date": {}},
-        "diet": {"items_by_date": {}},
-        "location": {"items_by_date": {}},
+    account_materials = {
+        "records_by_date": {
+            "2026-11-26": [
+                {"time": "2026-11-26T09:30:00", "amount": 18, "direction": "expense", "category": "早餐"}
+            ]
+        }
     }
+    schedule_materials = {
+        "items_by_date": {
+            "2026-11-26": [
+                {"id": "s1", "affairs": "项目组会", "status": "done", "completed_at": "2026-11-26T10:00:00"}
+            ]
+        }
+    }
+    location_materials = {
+        "items_by_date": {
+            "2026-11-26": [
+                {"id": "l1", "name": "图书馆", "timestamp": "2026-11-26T14:00:00"}
+            ]
+        }
+    }
+    diet_rows = [{"name": "牛肉面", "time": "12:00:00", "meal_type": "午餐"}]
     dialogues = [
         {
             "id": 1,
@@ -150,24 +222,107 @@ def test_time_query() -> None:
             "assistant_response": "记下了。",
         },
     ]
-    with patch.object(time_data, "collect_time_event_materials", return_value=materials), patch.object(
-        time_data.history_manager, "get_daily_records_by_date", return_value=dialogues
+    def fake_dialogues(day, *, session_id=None, conversation_id=None):
+        rows = [dict(row) for row in dialogues]
+        if conversation_id is not None:
+            rows = [row for row in rows if row.get("conversation_id") == conversation_id]
+        return rows
+
+    with (
+        patch.object(time_data, "collect_account_material", return_value=account_materials),
+        patch.object(time_data, "collect_schedule_material", return_value=schedule_materials),
+        patch.object(time_data, "collect_location_material", return_value=location_materials),
+        patch.object(time_data, "get_diet_records", return_value=diet_rows),
+        patch.object(time_data.history_manager, "get_daily_records_by_date", side_effect=fake_dialogues),
     ):
         result = time_data.search_time_data(date_text="2026-11-26")
-    if result.get("structured_count") != 1 or result.get("dialogue_count") != 2:
-        raise AssertionError(f"time query counts wrong: {result!r}")
-    if {row.get("conversation_id") for row in result["records"] if row.get("source") == "dialogue"} != {
-        "conv-a",
-        "conv-b",
-    }:
-        raise AssertionError(f"cross-conversation dialogue missing: {result!r}")
+    counts = result.get("kind_counts") or {}
+    if counts != {"account": 1, "schedule": 1, "diet": 1, "location": 1, "dialogue": 2}:
+        raise AssertionError(f"time query kind counts wrong: {result!r}")
+    if result.get("structured_count") != 4 or result.get("dialogue_count") != 2:
+        raise AssertionError(f"time query aggregate counts wrong: {result!r}")
+    diet = [row for row in result["records"] if row.get("kind") == "diet"]
+    if len(diet) != 1 or diet[0].get("time") != "2026-11-26 12:00:00":
+        raise AssertionError(f"diet time normalization wrong: {diet!r}")
 
-    with patch.object(time_data, "collect_time_event_materials", return_value=materials), patch.object(
-        time_data.history_manager, "get_daily_records_by_date", return_value=dialogues
+    with (
+        patch.object(time_data, "collect_account_material", return_value=account_materials),
+        patch.object(time_data, "collect_schedule_material", return_value=schedule_materials),
+        patch.object(time_data, "collect_location_material", return_value=location_materials),
+        patch.object(time_data, "get_diet_records", return_value=diet_rows),
+        patch.object(time_data.history_manager, "get_daily_records_by_date", side_effect=fake_dialogues),
     ):
-        filtered = time_data.search_time_data(date_text="2026-11-26", query="图书馆")
-    if len(filtered.get("records") or []) != 1:
-        raise AssertionError(f"time query filter failed: {filtered!r}")
+        filtered = time_data.search_time_data(date_text="2026-11-26", keywords=["图书馆"])
+        clock_filtered = time_data.search_time_data(date_text="2026-11-26", clock="12:00")
+        kind_filtered = time_data.search_time_data(date_text="2026-11-26", kinds=["account"])
+    if {row.get("kind") for row in filtered.get("records") or []} != {"dialogue", "location"}:
+        raise AssertionError(f"keyword filter failed: {filtered!r}")
+    if len(clock_filtered.get("records") or []) != 1 or clock_filtered["records"][0].get("kind") != "diet":
+        raise AssertionError(f"clock filter failed: {clock_filtered!r}")
+    if len(kind_filtered.get("records") or []) != 1 or kind_filtered["records"][0].get("kind") != "account":
+        raise AssertionError(f"kind filter failed: {kind_filtered!r}")
+
+    with (
+        patch.object(time_data, "collect_account_material", return_value=account_materials),
+        patch.object(time_data, "collect_schedule_material", return_value=schedule_materials),
+        patch.object(time_data, "collect_location_material", return_value=location_materials),
+        patch.object(time_data, "get_diet_records", return_value=diet_rows),
+        patch.object(time_data.history_manager, "get_daily_records_by_date", side_effect=fake_dialogues),
+    ):
+        cross = time_data.search_time_data(date_text="2026-11-26", kinds=["dialogue"])
+        current = time_data.search_time_data(
+            date_text="2026-11-26", kinds=["dialogue"], conversation_id="conv-a"
+        )
+    if {row.get("conversation_id") for row in cross["records"]} != {"conv-a", "conv-b"}:
+        raise AssertionError(f"cross-conversation dialogue missing: {cross!r}")
+    if {row.get("conversation_id") for row in current["records"]} != {"conv-a"}:
+        raise AssertionError(f"conversation-scoped dialogue wrong: {current!r}")
+
+
+def test_date_parsing() -> None:
+    today = date.today()
+    found = time_data.resolve_range_text("11月25日")
+    if found != (date(today.year, 11, 25), date(today.year, 11, 25)):
+        raise AssertionError(f"Chinese month/day parse failed: {found!r}")
+    found = time_data.resolve_range_text("2026年11月25日")
+    if found != (date(2026, 11, 25), date(2026, 11, 25)):
+        raise AssertionError(f"Chinese full date parse failed: {found!r}")
+    monday = today - timedelta(days=today.weekday())
+    friday = monday - timedelta(days=7) + timedelta(days=4)
+    found = time_data.resolve_range_text("上周五")
+    if found != (friday, friday):
+        raise AssertionError(f"weekday parse failed: {found!r}")
+    found = time_data.resolve_range_text("最近一周")
+    if found != (today - timedelta(days=6), today):
+        raise AssertionError(f"bounded recent parse failed: {found!r}")
+    found = time_data.resolve_range_text("近三天")
+    if found != (today - timedelta(days=2), today):
+        raise AssertionError(f"near-days parse failed: {found!r}")
+    try:
+        time_data.resolve_range_text("最近", strict=True)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("vague range should not be treated as a concrete range")
+
+
+def test_timeline_scope_rules() -> None:
+    cases = [
+        ("昨天组会说了什么", "", "all"),
+        ("上周五的组会怎么安排", "", "all"),
+        ("最近一周的组会", "", "all"),
+        ("最近组会怎么安排", "", "current"),
+        ("最近组会怎么安排", "2026-11-25", "current"),
+        ("组会怎么安排", "2026-11-25", "all"),
+        ("所有会话里最近说过什么", "", "all"),
+        ("当前会话里昨天说了什么", "", "current"),
+    ]
+    for question, range_text, expected in cases:
+        scope, reason = query_planner.infer_timeline_scope(question, range_text)
+        if scope != expected:
+            raise AssertionError(
+                f"scope mismatch for {question!r}/{range_text!r}: {scope} ({reason}) != {expected}"
+            )
 
 
 def test_query_planner() -> None:
@@ -194,22 +349,32 @@ def test_query_planner() -> None:
             "start_date": "2026-11-25",
             "end_date": "2026-11-25",
             "subqueries": [
-                {"query": "组会", "sources": ["dialogue"]},
-                {"query": "日程", "sources": ["structured"]},
+                {"keywords": ["组会"], "kinds": ["dialogue"], "clock": ""},
+                {"keywords": ["账目"], "kinds": [], "clock": ""},
+                {"keywords": [], "kinds": [], "clock": "15:30"},
             ],
         },
     ):
-        plan = query_planner.plan_timeline_query("昨天组会说了什么，日程呢", range_text="昨天")
+        plan = query_planner.plan_timeline_query("昨天组会说了什么，账目和下午三点呢", range_text="昨天")
     if plan.start_date.isoformat() != "2026-11-25" or plan.end_date.isoformat() != "2026-11-25":
         raise AssertionError(f"timeline planner range wrong: {plan!r}")
-    if [item.sources for item in plan.subqueries] != [["dialogue"], ["structured"]]:
-        raise AssertionError(f"timeline planner sources wrong: {plan!r}")
+    if plan.scope != "all":
+        raise AssertionError(f"timeline planner scope wrong: {plan!r}")
+    if plan.subqueries[0].keywords != ["组会"] or plan.subqueries[0].kinds != ["dialogue"]:
+        raise AssertionError(f"timeline planner keyword/kind wrong: {plan.subqueries!r}")
+    if plan.subqueries[1].keywords != [] or plan.subqueries[1].kinds != ["account"]:
+        raise AssertionError(f"category keyword was not moved to kinds: {plan.subqueries!r}")
+    if plan.subqueries[2].clock != "15:30":
+        raise AssertionError(f"timeline planner clock wrong: {plan.subqueries!r}")
 
 
 def main() -> None:
     test_subcategory_payload()
+    test_agent_hints_are_soft_and_not_time_filtered()
     test_fact_filters()
     test_time_query()
+    test_date_parsing()
+    test_timeline_scope_rules()
     test_query_planner()
     print("memory retrieval split tests passed")
 

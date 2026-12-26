@@ -931,7 +931,19 @@ class ScheduleScheduler:
         parts.append(_WAKE_ENVELOPE_NOTE.format(goal=goal))
         parts.append(f"这是这条唤醒链的第 {depth + 1} 次。")
         parts.append(f"计划目标：{goal}")
-        parts.append(f"最新上下文：{json.dumps(context, ensure_ascii=False)}")
+        # The supervisor prompt already auto-injects the home note, compressed
+        # context, push log and recent history for the current conversation.
+        # Keep them out of this JSON so an execute wake does not receive the
+        # same material twice with different truncation limits.
+        query_context = dict(context)
+        default_conversation = dict(query_context.get("default_conversation") or {})
+        for key in ("memory", "compressed_context", "pushes", "recent"):
+            default_conversation.pop(key, None)
+        if default_conversation:
+            query_context["default_conversation"] = default_conversation
+        else:
+            query_context.pop("default_conversation", None)
+        parts.append(f"最新上下文：{json.dumps(query_context, ensure_ascii=False)}")
         return "\n\n".join(parts)
 
     @staticmethod
@@ -945,7 +957,13 @@ class ScheduleScheduler:
         payload = {
             "这次唤醒要汇报的目标": goal,
             "现在": context.get("now"),
-            "默认会话记忆": (context.get("default_conversation") or {}).get("memory") or "",
+            "默认会话笔记（主管 AI 维护，不代表用户确认）": (
+                context.get("default_conversation") or {}
+            ).get("memory") or "",
+            "较早对话压缩摘要": (context.get("default_conversation") or {}).get("compressed_context") or "",
+            "主页最近推送记录（系统记录，不代表用户确认）": (
+                context.get("default_conversation") or {}
+            ).get("pushes") or "",
             "默认会话最近对话": (context.get("default_conversation") or {}).get("recent") or [],
             "上次唤醒": context.get("last_run"),
             "日程": {
@@ -1218,12 +1236,12 @@ class ScheduleScheduler:
         except Exception:
             logger.warning("schedule push failed", exc_info=True)
         try:
-            # One short-term memory for both: what was pushed becomes part of
-            # the home conversation's memory, so a later wake can recall it.
-            from .conversation_memory import conversation_memory_store
+            # What was pushed is recorded separately from the model-maintained
+            # shared note, so a later save of that note cannot erase it.
+            from .wake_push_log import wake_push_log
             from .memory_identity import SHARED_CONVERSATION_ID
 
-            conversation_memory_store.remember_push(SHARED_CONVERSATION_ID, text[:120])
+            wake_push_log.append(SHARED_CONVERSATION_ID, text[:120])
         except Exception:
             logger.warning("schedule push memory write failed", exc_info=True)
         if target:

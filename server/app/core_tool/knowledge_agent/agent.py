@@ -50,8 +50,11 @@ MEMORY_STOP_BIGRAMS = {
 @dataclass
 class MemoryQueryPlan:
     intent: str
+    # Informational only: memory_search never hard-filters facts by time.
     time_scope: str = ""
     predicates: List[str] = field(default_factory=list)
+    # Planner categories are ranking hints.  They are deliberately not passed
+    # to fact queries as filters because a wrong guess would hide valid facts.
     domains: List[str] = field(default_factory=list)
     subcategories: List[str] = field(default_factory=list)
     target_layers: List[str] = field(default_factory=list)
@@ -877,19 +880,21 @@ class KnowledgeAgent:
         return summary
 
     @staticmethod
-    def _row_matches_plan(row: Dict[str, Any], plan: MemoryQueryPlan) -> bool:
+    def _plan_hint_bonus(row: Dict[str, Any], plan: MemoryQueryPlan) -> float:
+        """Planner categories are soft ranking hints, never hard filters."""
         if not plan.domains and not plan.subcategories:
-            return True
+            return 0.0
         domain = normalize_domain(row.get("memory_domain"))
         subcategory = normalize_subcategory(
             row.get("subcategory") or row.get("memory_role"),
             domain=domain,
         )
-        if plan.domains and domain not in plan.domains:
-            return False
-        if plan.subcategories and subcategory not in plan.subcategories:
-            return False
-        return True
+        bonus = 0.0
+        if plan.domains and domain in plan.domains:
+            bonus += 0.05
+        if plan.subcategories and subcategory in plan.subcategories:
+            bonus += 0.05
+        return bonus
 
     def _retrieve_semantic_memory(
         self,
@@ -902,8 +907,6 @@ class KnowledgeAgent:
         matched_fact_ids: set[int] = set()
 
         def append_fact(row: Dict[str, Any], *, score_bonus: float = 0.0) -> None:
-            if not self._row_matches_plan(row, plan):
-                return
             fact_key = str(row.get("id") or row.get("normalized_key") or row.get("text") or "").strip()
             if not fact_key or fact_key in seen_fact_keys:
                 return
@@ -911,7 +914,12 @@ class KnowledgeAgent:
             # relevance_score is the single shared semantic scale.  Do not add a
             # second resolution/status/evidence layer here: that made Scout and
             # Full Retrieval rank the same candidate differently.
-            score = min(1.0, float(row.get("relevance_score") or 0.0) + score_bonus)
+            score = min(
+                1.0,
+                float(row.get("relevance_score") or 0.0)
+                + score_bonus
+                + self._plan_hint_bonus(row, plan),
+            )
             if score >= 0.23 or self._overlap_score(query, str(row.get("text") or "")) >= 0.06:
                 try:
                     matched_fact_ids.add(int(row.get("id")))
@@ -937,9 +945,6 @@ class KnowledgeAgent:
                 query,
                 top_k=max(plan.top_k * 3, 10),
                 predicates=plan.predicates,
-                domains=plan.domains,
-                subcategories=plan.subcategories,
-                time_scope=plan.time_scope,
             )
         except Exception as exc:
             logger.debug("semantic fact search failed", exc_info=exc)
@@ -1075,9 +1080,6 @@ class KnowledgeAgent:
                     top_k=max(plan.top_k * 2, 8),
                     predicates=plan.predicates,
                     query_text=query,
-                    domains=plan.domains,
-                    subcategories=plan.subcategories,
-                    time_scope=plan.time_scope,
                 )
             except Exception as exc:
                 logger.debug("entity-linked semantic fact search failed", exc_info=exc)
@@ -1095,9 +1097,6 @@ class KnowledgeAgent:
                     top_k=max(plan.top_k, 6),
                     predicates=None,
                     query_text=query,
-                    domains=plan.domains,
-                    subcategories=plan.subcategories,
-                    time_scope=plan.time_scope,
                 )
             except Exception as exc:
                 logger.debug("related-entity fact expansion failed", exc_info=exc)

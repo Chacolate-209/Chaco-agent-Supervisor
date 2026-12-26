@@ -473,19 +473,13 @@
             <div v-else-if="activeExpressionTab === 'modes'" class="expression-stack">
               <article class="expression-card expression-card--wide">
                 <div class="expression-card__head">
-                  <h3>聊天模式</h3>
-                  <p>区分普通聊天和主动发起聊天时的语气规则。</p>
+                  <h3>主动聊天</h3>
+                  <p>定时主动发起聊天时的语气规则。</p>
                 </div>
-                <div class="expression-two-col">
-                  <label class="expression-field">
-                    <span>日常对话</span>
-                    <textarea v-model="chatExpressionEditor.chat_modes.basic" rows="10"></textarea>
-                  </label>
-                  <label class="expression-field">
-                    <span>主动对话</span>
-                    <textarea v-model="chatExpressionEditor.chat_modes.proactive" rows="10"></textarea>
-                  </label>
-                </div>
+                <label class="expression-field">
+                  <span>主动对话</span>
+                  <textarea v-model="chatExpressionEditor.chat_modes.proactive" rows="10"></textarea>
+                </label>
               </article>
             </div>
 
@@ -681,7 +675,7 @@ const configSectionOptions = [
 ]
 const expressionTabOptions = [
   { key: 'persona', label: '主体人设' },
-  { key: 'modes', label: '聊天模式' },
+  { key: 'modes', label: '主动聊天' },
   { key: 'moods', label: '情绪状态' },
   { key: 'json', label: '原始 JSON' }
 ]
@@ -1050,7 +1044,6 @@ const buildExpressionEditorState = (config) => {
       core: String(payload.base_persona?.core || '')
     },
     chat_modes: {
-      basic: String(payload.chat_modes?.basic || ''),
       proactive: String(payload.chat_modes?.proactive || '')
     },
     mood_states: moodStates

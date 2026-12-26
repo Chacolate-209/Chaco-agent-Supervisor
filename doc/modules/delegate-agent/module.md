@@ -96,14 +96,14 @@ message_cache: peer_<request_id> | 本机 Provider 队列状态 | local_provider
 data/peer_agents/registry.json | 远程节点注册表 | PeerRegistryStore | 已存在
 data/workspace/peer_imports/ | 远程导入资料 | peer-resource | 已实现
 data/peer_agents/resource_cache.json | 资源票据、远程查询和导入记录 | peer-resource | 可清理缓存
-data/chaco/supervisor/_tasks/<package_id>/ | 稳定任务包 | StableTaskPackageStore | 完整合同、当前增量和逐轮审计
+<会话工作区>/.chaco/tasks/<package_id>/ | 稳定任务包 | StableTaskPackageStore | 完整合同、当前增量和逐轮审计
 ```
 
 ## 2026-10-29 任务包状态
 
 ```text
 项目 | 当前实现
-任务包目录 | data/chaco/supervisor/_tasks/<package_id>/
+任务包目录 | <会话工作区>/.chaco/tasks/<package_id>/
 完整任务 | TASK.md（同包后续轮次不重写）
 当前增量 | CURRENT_TURN.md（每轮原子替换）
 逐轮审计 | turns/<turn_id>/{request.json,result.json,artifacts.json}
@@ -112,7 +112,7 @@ data/chaco/supervisor/_tasks/<package_id>/ | 稳定任务包 | StableTaskPackage
 资料块正文 | materials/context/<turn_id>/block-<id>.md
 资料块清单 | materials/context/<turn_id>/manifest.json
 消费回执 | materials/context/<turn_id>/usage.json（只记录实际采用的 block ID）
-强制协议 | workspace/skills/chaco-delegation-protocol/SKILL.md
+强制协议 | <会话工作区>/.chaco/system/skills/chaco-delegation-protocol/SKILL.md
 ```
 
 约束：

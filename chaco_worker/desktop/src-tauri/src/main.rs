@@ -135,6 +135,9 @@ struct ShortcutStore {
 struct PanelBootstrap {
     api_url: String,
     token: String,
+    voice_url: String,
+    voice_token: String,
+    voice_open_url: String,
     docked: bool,
 }
 
@@ -984,6 +987,9 @@ fn panel_bootstrap(app: AppHandle) -> PanelBootstrap {
     PanelBootstrap {
         api_url: std::env::var("CHACO_DESKTOP_PANEL_URL").unwrap_or_default().trim().trim_end_matches('/').to_string(),
         token: std::env::var("CHACO_DESKTOP_PANEL_TOKEN").unwrap_or_default(),
+        voice_url: std::env::var("CHACO_VOICE_PANEL_URL").unwrap_or_default(),
+        voice_token: std::env::var("CHACO_VOICE_PANEL_TOKEN").unwrap_or_default(),
+        voice_open_url: std::env::var("CHACO_VOICE_OPEN_URL").unwrap_or_default(),
         docked: app.state::<HostDockState>().docked.load(Ordering::SeqCst),
     }
 }
@@ -1111,6 +1117,7 @@ fn show_worker_panel(app: &AppHandle) {
 fn toggle_worker_panel(app: &AppHandle) {
     let Some(window) = app.get_webview_window("worker-float") else { return; };
     if window.is_visible().unwrap_or(false) {
+        let _ = window.emit("panel-hidden", ());
         let _ = window.hide();
     } else {
         show_worker_panel(app);
@@ -1684,6 +1691,9 @@ fn main() {
                 match event {
                     WindowEvent::CloseRequested { api, .. } => {
                         api.prevent_close();
+                        if let Some(panel) = window.app_handle().get_webview_window("worker-float") {
+                            let _ = panel.emit("panel-hidden", ());
+                        }
                         let _ = window.hide();
                     }
                     WindowEvent::Moved(position) => {

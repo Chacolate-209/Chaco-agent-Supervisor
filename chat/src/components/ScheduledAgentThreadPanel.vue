@@ -65,6 +65,7 @@ const props = defineProps({
   selection: { type: Object, required: true }
 })
 defineEmits(['back'])
+defineExpose({ openFromDesktopPet })
 
 const agent = props.selection.agent || {}
 const backButton = ref(null)
@@ -76,6 +77,7 @@ const thread = ref({})
 const messages = ref([])
 const events = ref([])
 const takeover = ref(false)
+const autoTakeoverPending = ref(Boolean(props.selection.fromDesktopPet && props.selection.allowTakeover && !props.selection.fromAttention))
 const loading = ref(true)
 const error = ref('')
 let loadVersion = 0
@@ -84,22 +86,36 @@ let poll = null
 const freshDirect = computed(() => !turnId.value && /\.u[0-9a-f]{6}$/.test(slot.value))
 const provider = computed(() => thread.value.provider_name || agent.provider_name || agent.kind || 'cli')
 const title = computed(() => props.selection.title || agent.last_task_title || agent.display_name || 'CLI 终端')
-const runId = computed(() => thread.value.cli_run_id || '')
-const status = computed(() => thread.value.status || agent.status || '')
+const runId = computed(() => props.selection.pinnedRunId || thread.value.cli_run_id || '')
+const status = computed(() => (props.selection.fromAttention ? agent.status : thread.value.status) || agent.status || '')
 const running = computed(() => ['running', 'starting', 'queued'].includes(status.value))
 const interactiveState = computed(() => ['interactive_ready', 'interactive_attached'].includes(String(status.value || '').toLowerCase()))
 const statusText = (state) => ({
   running: '运行中', starting: '启动中', queued: '排队中', completed: '已完成',
-  completed_with_warnings: '完成（有警告）', waiting_decision: '待决策', failed: '失败',
+  completed_with_warnings: '完成（有警告）', waiting_decision: '待决策', needs_user_input: '需要输入', failed: '失败',
   error: '失败', cancelled: '已取消', interrupted: '已中断', recovered: '已恢复',
   interactive_attached: '手动接管', interactive_ready: '手动接管'
 })[state] || '就绪'
 const statusLabel = computed(() => takeover.value ? '手动接管' : statusText(status.value))
 const canTakeOver = computed(() =>
-  !props.selection.packageId && !loading.value && thread.value.kind === 'cli' && !running.value &&
-  (freshDirect.value || interactiveState.value ||
+  props.selection.allowTakeover !== false && !props.selection.packageId &&
+  !loading.value && thread.value.kind === 'cli' && !running.value &&
+  (freshDirect.value || (interactiveState.value && (!attemptId.value || thread.value.current_attempt)) ||
     (thread.value.native_bound && (thread.value.current_attempt || !turnId.value)))
 )
+
+function openFromDesktopPet() {
+  if (takeover.value) return
+  if (canTakeOver.value) takeover.value = true
+  else autoTakeoverPending.value = true
+}
+
+watch(canTakeOver, (ready) => {
+  if (ready && autoTakeoverPending.value) {
+    autoTakeoverPending.value = false
+    openFromDesktopPet()
+  }
+})
 
 async function refresh() {
   if (!slot.value) return
@@ -158,11 +174,22 @@ async function initialize() {
     return
   }
   await refresh()
+  const historyPackageId = props.selection.historyPackageId
+  if (historyPackageId && attemptId.value) {
+    try {
+      const response = await getTaskPackage(props.conversationId, historyPackageId)
+      const data = response?.data || response || {}
+      const turns = (data.package?.turns || []).filter(item => item.task_id && item.agent_slot_id)
+      if (turns.some(item => item.task_id === attemptId.value)) attempts.value = turns
+    } catch {
+      // The current CLI transcript remains available if package history cannot be loaded.
+    }
+  }
   // A direct CLI session (fresh or already interactive) has no transcript to
   // show; entering takeover is the only useful view.  Previously only the
   // "打开 CLI" path passed selection.direct, so clicking an agent card fell
   // back to an empty transcript ("暂无终端输出").
-  if (canTakeOver.value && (props.selection.direct || freshDirect.value || interactiveState.value)) {
+  if (!props.selection.fromAttention && canTakeOver.value && (props.selection.direct || freshDirect.value || interactiveState.value)) {
     takeover.value = true
   }
 }

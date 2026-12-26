@@ -13,6 +13,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   fs: {
     readTextFile: (filePath) => ipcRenderer.invoke('fs:read-text-file', filePath)
   },
+  desktopPets: {
+    setConversations: (ids) => ipcRenderer.invoke('desktop-pets:set-conversations', ids),
+    onOpenTerminal(callback) {
+      const handler = (_event, pet) => callback(pet)
+      ipcRenderer.on('desktop-pets:open-terminal', handler)
+      return () => ipcRenderer.removeListener('desktop-pets:open-terminal', handler)
+    }
+  },
   workerDock: {
     initialize: (rect) => ipcRenderer.invoke('worker-dock:initialize', rect),
     updateAnchor: (rect) => ipcRenderer.invoke('worker-dock:update-anchor', rect),

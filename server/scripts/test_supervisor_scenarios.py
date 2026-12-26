@@ -78,7 +78,7 @@ def _scenario_environment():
 
 def _packages_in(workspace: Path):
     rows = []
-    tasks_root = workspace / "_tasks"
+    tasks_root = workspace / ".chaco" / "tasks"
     if not tasks_root.is_dir():
         return rows
     for package_dir in sorted(tasks_root.iterdir()):
@@ -241,7 +241,7 @@ def test_ppt_and_speech_can_share_one_package() -> None:
         )
         assert_true(bool(metadata.get("turns")), "package has no turn record")
         assert_true(
-            packages[0]["dir"].parent == workspace / "_tasks",
+            packages[0]["dir"].parent == workspace / ".chaco" / "tasks",
             f"package is not under the conversation workspace: {packages[0]['dir']}",
         )
         assert_true(not captured[0]["request"].get("package_id"), "a new package must not carry package_id")

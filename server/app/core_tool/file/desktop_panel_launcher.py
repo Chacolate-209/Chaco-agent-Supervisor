@@ -81,6 +81,7 @@ def launch(*, base_url: str) -> dict[str, Any]:
             {
                 "CHACO_DESKTOP_PANEL_URL": str(base_url).rstrip("/"),
                 "CHACO_DESKTOP_PANEL_TOKEN": token,
+                "CHACO_VOICE_OPEN_URL": f"{str(base_url).rstrip('/')}/intact?homeConversation=1",
             }
         )
         _process = subprocess.Popen(

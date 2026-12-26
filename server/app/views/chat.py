@@ -131,9 +131,12 @@ async def get_today_history():
         conversation_id = request.args.get('conversation_id')
         if conversation_id:
             normalized_conversation_id = normalize_conversation_id(conversation_id)
+            after_id = request.args.get('after_id', type=int)
             records = history_manager.get_conversation_records(
                 normalized_conversation_id,
                 session_id=get_memory_owner_session_id(),
+                after_id=after_id,
+                limit=100 if after_id is not None else None,
             )
             history = [
                 {
@@ -143,6 +146,7 @@ async def get_today_history():
                     'memory_refs': r.get('memory_refs') or [],
                     'timestamp': r['timestamp'],
                     'conversation_id': r['conversation_id'],
+                    'client_type': r['client_type'],
                 }
                 for r in records
             ]
@@ -177,7 +181,7 @@ async def get_today_history():
 
 @mod.route('/conversation/<conversation_id>/clear', methods=['POST'])
 async def clear_conversation(conversation_id):
-    """Clear the home conversation's context; its memory and schedules stay."""
+    """Clear the home conversation's context; its shared note and schedules stay."""
     normalized = normalize_conversation_id(conversation_id)
     try:
         deleted = history_manager.clear_conversation(normalized)
@@ -196,13 +200,13 @@ async def clear_conversation(conversation_id):
         except Exception:
             pass
         try:
-            from server.app.core_tool.core.main_manager.conversation_memory import (
-                conversation_memory_store,
+            from server.app.core_tool.core.main_manager.context_compression import (
+                context_compression_store,
             )
 
-            # The dialogue the fold cursor pointed at no longer exists; the
-            # memory entries themselves are deliberately preserved.
-            conversation_memory_store.reset_fold_cursor(normalized)
+            # The dialogue the compressed context described is gone.  The
+            # model-maintained shared note file is deliberately preserved.
+            context_compression_store.clear(normalized)
         except Exception:
             pass
         return jsonify(
@@ -293,6 +297,12 @@ async def purge_conversations():
             history_manager.clear_conversation(cid)
         except Exception:
             pass
+        try:
+            from server.app.core_tool.core.supervisor_library import delete_conversation_note
+
+            delete_conversation_note(cid)
+        except Exception:
+            pass
         for path in (
             get_data_path() / "conversations" / cid,
             get_data_path() / "workspaces" / cid,
@@ -349,7 +359,6 @@ async def chat():
     """Web 端发送消息入口"""
     request_data = await request.json
     text = request_data.get('prompt') or request_data.get('message')
-    chat_mode = request_data.get('chat_mode', request_data.get('chatMode', 0))
     client_id = request_data.get('client_id')
     conversation_id = request_data.get('conversation_id')
     client_type = _normalize_chat_client_type(request_data.get('client_type'), 'web')
@@ -367,7 +376,6 @@ async def chat():
         response = await run_interactive_call(
             give_chat,
             say_text=str(text),
-            type=chat_mode,
             client_type=client_type,
             client_id=client_id,
             conversation_id=conversation_id,
@@ -388,13 +396,11 @@ async def send_message():
     """手机端发送消息入口"""
     try:
         data = await request.json
-        chat_type = data.get('chatMode', 0)
         client_id = data.get('client_id')
         conversation_id = data.get('conversation_id')
         response = await run_interactive_call(
             give_chat,
             say_text=data['message'],
-            type=chat_type,
             client_type='mobile',
             client_id=client_id,
             conversation_id=conversation_id,
@@ -435,7 +441,7 @@ def _pending_questions(conversation_id: str) -> list[dict]:
     workspace = _conversation_workspace(conversation_id)
     if not workspace:
         return []
-    tasks_root = Path(workspace) / "_tasks"
+    tasks_root = Path(workspace) / ".chaco" / "tasks"
     if not tasks_root.is_dir():
         return []
     rows: list[dict] = []
@@ -487,7 +493,6 @@ async def post_decision():
         response = await run_interactive_call(
             give_chat,
             say_text=text,
-            type=1,
             client_type='web',
             client_id=client_id,
             conversation_id=conversation_id,

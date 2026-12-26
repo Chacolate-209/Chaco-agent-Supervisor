@@ -21,10 +21,13 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from server.app.core_tool.core.global_params import DATA_PATH
+from server.app.core_tool.core.chaco_workspace import tasks_root as conversation_tasks_root
 from .providers import LOCAL_CLI_PROVIDERS, normalize_provider_id, provider_label
 
 
 MAX_CONCURRENT_CLI_PER_PROVIDER = 3
+RECENT_PACKAGE_WINDOW = 8
+RECENT_PACKAGE_LIMIT = 5
 
 
 class CliProviderConcurrencyLimitError(RuntimeError):
@@ -33,6 +36,48 @@ class CliProviderConcurrencyLimitError(RuntimeError):
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _thread_package_seq(thread: Dict[str, Any], package_id: str) -> int:
+    wanted = str(package_id or "").strip()
+    if not wanted:
+        return 0
+    for item in thread.get("recent_packages") or []:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("package_id") or "").strip() == wanted:
+            return int(item.get("seq") or 0)
+    return 0
+
+
+def _remember_thread_package(thread: Dict[str, Any], package_id: str, turn_id: str) -> None:
+    """Record one package execution within the recent window, keeping five packages."""
+    wanted = str(package_id or "").strip()
+    if not wanted:
+        return
+    sequence = int(thread.get("package_execution_seq") or 0) + 1
+    entries: List[Dict[str, Any]] = [
+        dict(item)
+        for item in (thread.get("recent_packages") or [])
+        if isinstance(item, dict)
+        and str(item.get("package_id") or "").strip() != wanted
+        and int(item.get("seq") or 0) > 0
+    ]
+    entries.append(
+        {
+            "package_id": wanted,
+            "turn_id": str(turn_id or "").strip(),
+            "seq": sequence,
+            "executed_at": _utc_now(),
+        }
+    )
+    # Keep packages from the last eight executions, then still cap the stored
+    # package list at five unique packages.
+    cutoff = sequence - RECENT_PACKAGE_WINDOW
+    entries = [item for item in entries if int(item.get("seq") or 0) > cutoff]
+    entries.sort(key=lambda item: int(item.get("seq") or 0), reverse=True)
+    thread["recent_packages"] = entries[:RECENT_PACKAGE_LIMIT]
+    thread["package_execution_seq"] = sequence
 
 
 def _safe_id(value: str) -> str:
@@ -275,6 +320,8 @@ class ConversationAgentStore:
                 "updated_at": _utc_now(),
                 "message_count": 0,
                 "last_package_id": "",
+                "recent_packages": [],
+                "package_execution_seq": 0,
                 "last_turn_id": "",
                 "last_task_title": "",
                 "cli_run_id": "",
@@ -292,10 +339,13 @@ class ConversationAgentStore:
         display_name: str = "",
         max_concurrent: int = MAX_CONCURRENT_CLI_PER_PROVIDER,
         initial_status: str = "running",
+        package_id: str = "",
     ) -> Tuple[Dict[str, Any], bool]:
         """Pick a CLI instance for a new task package.
 
-        Below the concurrency limit a fresh instance is created (sessions stay
+        If a package is given and an idle instance executed that package within
+        its recent execution window, prefer it and keep its native session.  Below
+        the concurrency limit a fresh instance is created (sessions stay
         isolated).  At the limit an idle instance is shared instead of failing:
         the package files carry the durable context, and the second package is
         queued on that thread.  Returns ``(thread, reused)``.
@@ -317,6 +367,29 @@ class ConversationAgentStore:
                     if str(item.get("kind") or "").lower() == "cli"
                     and str(item.get("provider_name") or "").lower() == provider
                 ]
+                wanted_package = str(package_id or "").strip()
+                if wanted_package:
+                    matched = []
+                    for item in existing:
+                        slot = str(item.get("agent_slot_id") or "").strip()
+                        current = self.get_thread(cid, slot) or item
+                        current_status = str(current.get("status") or "").strip().lower()
+                        if current_status == "running" or current_status.startswith("interactive"):
+                            continue
+                        seq = _thread_package_seq(current, wanted_package)
+                        if seq:
+                            matched.append(
+                                (seq, str(current.get("updated_at") or ""), current)
+                            )
+                    if matched:
+                        matched.sort(key=lambda row: (row[0], row[1]), reverse=True)
+                        thread = dict(matched[0][2])
+                        slot = str(thread.get("agent_slot_id") or "").strip()
+                        thread["status"] = str(initial_status or "running").strip() or "running"
+                        thread["shared_across_packages"] = True
+                        thread["updated_at"] = _utc_now()
+                        self._write_json(self._thread_path(cid, slot), thread)
+                        return thread, True
                 # Prefer an idle user-created TUI session before opening a new
                 # instance; the user opened it precisely so it can be reused.
                 user_idle = [
@@ -821,6 +894,7 @@ class ConversationAgentStore:
                 thread["last_task_title"] = title
                 thread["last_turn_input"] = ""
                 thread["cli_run_id"] = ""
+                _remember_thread_package(thread, stable_package_id, stable_turn_id)
                 thread["updated_at"] = _utc_now()
                 self._write_json(self._thread_path(cid, record["agent_slot_id"]), thread)
         if conversation_agent_store.get_project_capture(cid):
@@ -997,9 +1071,9 @@ class ConversationAgentStore:
         # entry; include them by scanning the conversation workspace.
         try:
             workspace = self.get_conversation_workspace(conversation_id)
-            tasks_root = Path(workspace).expanduser().resolve() / "_tasks" if workspace else None
-            if tasks_root and tasks_root.is_dir():
-                for package_dir in tasks_root.iterdir():
+            packages_root = conversation_tasks_root(workspace) if workspace else None
+            if packages_root and packages_root.is_dir():
+                for package_dir in packages_root.iterdir():
                     if not package_dir.is_dir() or package_dir.name.startswith("."):
                         continue
                     metadata_path = package_dir / "package.json"

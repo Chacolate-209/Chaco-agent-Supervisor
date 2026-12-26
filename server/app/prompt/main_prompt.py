@@ -4,18 +4,9 @@ from server.app.prompt.chat_expression_config import (
 )
 
 
-BASIC_CHAT_MODE_BOUNDARY = """
-<普通对话模式边界>
-- 当前模式只用于回答问题、解释概念和讨论方案，不调用工具，也不执行任务。
-- 只能依据已有常识、当前对话和系统已经提供的记忆上下文作答。
-- 不得声称已经联网搜索、查询知识库、读取或修改文件、设置日程、调用角色或 CLI，或完成任何外部操作。
-- 用户明确要求检索、核实最新信息、处理文件、创建交付物或执行操作时，简短说明该能力需要任务模式，并提醒用户切换后继续；不要假装已经执行。
-- 如果可靠回答依赖当前模式无法取得的资料，应直接说明无法核实，并建议切换任务模式。
-""".strip()
 
-
-# 普通对话和任务最终表达共用同一套外显风格。任务路由、中间步骤和工具
-# 回执不使用它：那些内容是执行记录，不是查可儿对用户说的话。
+# 任务最终表达使用这套外显风格。任务路由、中间步骤和工具回执不使用它：
+# 那些内容是执行记录，不是查可儿对用户说的话。
 COMMON_EXPRESSION_CONTRACT = """<查可儿表达契约>
 - 第一句就给结果或结论，不写“好的/当然/没问题/明白了/我来帮你”。
 - 结尾不写“希望…有帮助/有需要随时告诉我/随时找我”。
@@ -96,18 +87,6 @@ def get_main_prompt_text() -> str:
     return f"{core}{profile_text}" if profile_text else core
 
 
-def get_basic_chat_prompt_text() -> str:
-    config = get_chat_expression_config()
-    configured = str(config.get("chat_modes", {}).get("basic") or "").strip()
-    return _compose_prompt(
-        config.get("base_persona", {}).get("core"),
-        (
-            f"{configured}\n{BASIC_CHAT_MODE_BOUNDARY}\n"
-            f"{get_common_expression_contract_text()}"
-        ).strip(),
-    )
-
-
 def get_proactive_chat_prompt_text() -> str:
     config = get_chat_expression_config()
     return _compose_prompt(
@@ -119,14 +98,6 @@ def get_proactive_chat_prompt_text() -> str:
 _default_config = get_chat_expression_defaults()
 
 main = str(_default_config.get("base_persona", {}).get("core") or "").strip()
-basic_chat_prompt = _compose_prompt(
-    _default_config.get("base_persona", {}).get("core"),
-    (
-        f"{str(_default_config.get('chat_modes', {}).get('basic') or '').strip()}\n"
-        f"{BASIC_CHAT_MODE_BOUNDARY}\n"
-        f"{get_common_expression_contract_text()}"
-    ).strip(),
-)
 proactive_chat_prompt = _compose_prompt(
     _default_config.get("base_persona", {}).get("core"),
     _default_config.get("chat_modes", {}).get("proactive"),

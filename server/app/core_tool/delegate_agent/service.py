@@ -64,6 +64,7 @@ from server.app.core_tool.core.workspace_layout import (
     ensure_workspace,
     same_workspace,
 )
+from server.app.core_tool.core.chaco_workspace import CHACO_DIRNAME, tasks_root
 
 
 #: A queued turn waits for the package FIFO to reach it.  This is deliberately
@@ -576,7 +577,7 @@ class DelegateAgentService:
         try:
             workspaces: set[Path] = set()
             # Every conversation with a chosen CLI workspace owns its packages
-            # under <workspace>/_tasks.
+            # under <workspace>/.chaco/tasks.
             try:
                 for conversation_dir in conversation_agent_store.root.iterdir():
                     if not conversation_dir.is_dir():
@@ -594,10 +595,10 @@ class DelegateAgentService:
 
             resumed = 0
             for workspace in workspaces:
-                tasks_root = workspace / "_tasks"
-                if not tasks_root.is_dir():
+                packages_root = tasks_root(workspace)
+                if not packages_root.is_dir():
                     continue
-                for package_dir in tasks_root.iterdir():
+                for package_dir in packages_root.iterdir():
                     if not package_dir.is_dir() or package_dir.name.startswith("."):
                         continue
                     metadata = stable_task_package_store.load_package(workspace, package_dir.name)
@@ -642,10 +643,10 @@ class DelegateAgentService:
         resumed = 0
         now = time.time()
         for workspace in self._question_workspaces():
-            tasks_root = workspace / "_tasks"
-            if not tasks_root.is_dir():
+            packages_root = tasks_root(workspace)
+            if not packages_root.is_dir():
                 continue
-            for package_dir in tasks_root.iterdir():
+            for package_dir in packages_root.iterdir():
                 if resumed >= limit:
                     return resumed
                 if not package_dir.is_dir() or package_dir.name.startswith("."):
@@ -1493,6 +1494,7 @@ class DelegateAgentService:
                         provider_name=provider,
                         max_concurrent=MAX_CONCURRENT_CLI_PER_PROVIDER,
                         initial_status="running",
+                        package_id=str(disk_package.get("package_id") or task_id),
                     )
             except CliProviderConcurrencyLimitError as exc:
                 self._finalize_stable_turn(
@@ -1612,79 +1614,16 @@ class DelegateAgentService:
     ) -> str:
         """Build a thin invocation; durable context lives in package files."""
         disk = disk_package if isinstance(disk_package, dict) else {}
-        package_id = str(disk.get("package_id") or task_id).strip()
-        turn_id = str(disk.get("turn_id") or task_id).strip()
-        protocol_path = str(disk.get("protocol_skill_path") or "").strip()
-        task_path = str(disk.get("task_path") or "").strip()
         current_turn_path = str(disk.get("current_turn_path") or "").strip()
-        node_review_path = str(disk.get("node_review_path") or "").strip()
-        context_manifest_path = str(disk.get("context_manifest_path") or "").strip()
-        context_usage_path = str(disk.get("context_usage_path") or "").strip()
-        progress_path = str(disk.get("progress_path") or "").strip()
-        experience_cards = disk.get("related_task_experience")
-        experience_cards = experience_cards if isinstance(experience_cards, list) else []
-        reference_turn = disk.get("reference_turn") if isinstance(disk.get("reference_turn"), dict) else {}
-        project_capture = self._project_capture_enabled_for_package(disk)
-        workspace_dir = str(disk.get("workspace_dir") or "").strip()
-        task_dir = str(disk.get("task_dir") or "").strip()
         lines = [
-            "遵循 Chaco 调度执行协议并完成当前轮次。",
-            f"协议 Skill：{protocol_path}",
-            f"任务包：{package_id}",
-            *(
-                [f"工作区根目录：{workspace_dir}（其他任务包的产物可读、可引用）"]
-                if workspace_dir
-                else []
-            ),
-            *(
-                [f"写入范围：只允许在 {task_dir} 内新建或修改文件；不要改动其他任务包的产物。"]
-                if task_dir
-                else []
-            ),
-            f"当前轮次：{turn_id}",
-            f"当前增量：{current_turn_path}",
-            f"完整任务：{task_path}",
-            *(
-                [f"节点审核：{node_review_path}"]
-                if project_capture
-                else ["本轮未开启项目收录：不要写 node_review.json，也不要生成项目结点。"]
-            ),
-            f"进展记录：{progress_path or '-'}",
-            f"资料块清单：{context_manifest_path or '-'}",
-            "每轮读取 TASK.md 的当前状态与当前增量；以本包的产物、待修项和待决策为准。",
-            "长任务有可恢复进展时才写检查点；短任务直接回执。",
+            f"协作规则：{disk.get('protocol_skill_path') or ''}",
+            f"本轮入口：{current_turn_path}",
         ]
-        if experience_cards:
-            lines.extend(
-                [
-                    "已审核经验卡（本轮上下文；只在适用时参考，不覆盖当前任务与用户要求）：",
-                ]
-            )
-            for item in experience_cards[:3]:
-                if not isinstance(item, dict):
-                    continue
-                card = item.get("experience_card") if isinstance(item.get("experience_card"), dict) else {}
-                practice = str(card.get("recommended_practice") or item.get("content") or "").strip()[:180]
-                if not practice:
-                    continue
-                card_id = str(item.get("node_id") or item.get("card_id") or item.get("task_id") or "").strip()
-                title = str(card.get("title") or "已审核经验").strip()[:60]
-                applicable = str(card.get("applicable_when") or "").strip()[:80]
-                source_label = str(item.get("source_label") or "跨项目经验").strip()
-                entry = (
-                    f"- [{source_label} / {card_id}] {title}：{practice}"
-                    if card_id else f"- [{source_label}] {title}：{practice}"
-                )
-                if applicable:
-                    entry += f"（适用：{applicable}）"
-                lines.append(entry)
-        lines.append("完成后直接返回自然语言结果、验证情况和真实产物路径。")
-        if reference_turn:
-            lines.insert(
-                -1,
-                f"本轮参照轮次：{reference_turn.get('turn_id')}（相似度 {reference_turn.get('score')}），"
-                f"先判断它是否仍然适用，不要重复它已完成的步骤。",
-            )
+        for label, key in (("任务状态", "task_path"), ("任务包管理目录", "task_dir")):
+            if disk.get(key):
+                lines.append(f"{label}：{disk[key]}")
+        if disk.get("node_review_path") and self._project_capture_enabled_for_package(disk):
+            lines.append(f"按本轮要求填写项目节点审核：{disk['node_review_path']}")
         if task and not current_turn_path:
             lines.extend(["", "本轮任务：", str(task).strip()])
         return "\n".join(lines).strip()
@@ -1785,33 +1724,7 @@ class DelegateAgentService:
         root = Path(str(workspace_dir or "")).expanduser()
         if not root.is_dir():
             return []
-        skip = {"_tasks", ".git", "node_modules", "__pycache__", "skills"}
-        found: List[str] = []
-        try:
-            for path in root.rglob("*"):
-                if not path.is_file():
-                    continue
-                if any(part in skip for part in path.relative_to(root).parts):
-                    continue
-                try:
-                    if path.stat().st_mtime < float(since) - 2.0:
-                        continue
-                except OSError:
-                    continue
-                found.append(str(path))
-                if len(found) >= 80:
-                    break
-        except OSError:
-            return found
-        return found
-
-    @staticmethod
-    def _discover_package_artifacts(*, task_dir: str, since: float) -> List[str]:
-        """Files a package wrote inside its own directory (the only writable area)."""
-        root = Path(str(task_dir or "")).expanduser()
-        if not root.is_dir():
-            return []
-        skip = {"turns", "skills", "__pycache__", ".git", "node_modules"}
+        skip = {CHACO_DIRNAME, ".git", "node_modules", "__pycache__"}
         found: List[str] = []
         try:
             for path in root.rglob("*"):
@@ -1944,16 +1857,19 @@ class DelegateAgentService:
                 provider=provider_name,
                 metadata={"conversation_id": conversation_id, "agent_slot_id": slot},
             )
-            # Adapters capture the native session id from their machine stream.
-            # Do not repeat a long self-report handshake in every task prompt.
-            handshake = ""
+            from .meeting import agent_channel_prompt, collect_during_execution
+
+            try:
+                channel = agent_channel_prompt(conversation_id, slot)
+            except (OSError, ValueError):
+                channel = ""
             # Prompt history policy:
             # - With a native-resume strategy: rely on CLI resume; do NOT paste thread messages into prompt
             #   (avoids double context; thread log remains for UI only, never supervisor chat history).
             # - With history_backfill: inject short agent-thread history, even
             #   if an earlier run recorded a native id for audit purposes.
             # Supervisor conversation history is never read or written here.
-            effective_prompt = f"{handshake}\n\n{prompt}".strip()
+            effective_prompt = f"{prompt}\n\n{channel}".strip()
             if strategy == "history_backfill":
                 package_turns = {
                     str(row.get("turn_id") or "")
@@ -1967,7 +1883,7 @@ class DelegateAgentService:
                     item for item in history
                     if str(item.get("turn_id") or "") in package_turns
                     and str(item.get("turn_id") or "") != attempt_task_id
-                ][-12:]
+                ][-2:]
                 if relevant_history:
                     hist_lines = [
                         "## Prior turns in this agent thread only (not supervisor chat)",
@@ -1975,8 +1891,8 @@ class DelegateAgentService:
                     ]
                     for item in relevant_history:
                         role = "User" if item.get("role") == "user" else "Assistant"
-                        hist_lines.append(f"{role}: {str(item.get('text') or '')[:1200]}")
-                    hist_lines.extend(["", "## Current task package", prompt])
+                        hist_lines.append(f"{role}: {str(item.get('text') or '')[:350]}")
+                    hist_lines.extend(["", "## Current task package", effective_prompt])
                     effective_prompt = "\n".join(hist_lines)
 
             run_started_at = time.time()
@@ -1986,7 +1902,7 @@ class DelegateAgentService:
                     provider_name,
                     native_session_id=active_native_id,
                 ):
-                    with cli_run_controller.bind(cli_run_id):
+                    with cli_run_controller.bind(cli_run_id), collect_during_execution(conversation_id):
                         resolved, raw = run_local_external(
                             target=provider_name,
                             prompt=effective_prompt,
@@ -2042,13 +1958,6 @@ class DelegateAgentService:
                     workspace_dir=workspace_dir,
                     since=run_started_at,
                 )
-                package_discovered = self._discover_package_artifacts(
-                    task_dir=str(disk_package.get("task_dir") or ""),
-                    since=run_started_at,
-                )
-                for item in package_discovered:
-                    if item not in discovered:
-                        discovered.append(item)
                 if discovered:
                     raw_result_payload["file_names"] = discovered
                     raw_result_payload["artifacts_discovered_after_run"] = True
@@ -2427,6 +2336,7 @@ class DelegateAgentService:
                 cli_run_id,
                 status=final_status,
                 failure_code="" if raw.get("success") else str((blocker or {}).get("kind") or "execution_failed"),
+                attention_status=str(payload.get("status") or ""),
                 blocker=blocker,
                 result_capsule=capsule,
             )

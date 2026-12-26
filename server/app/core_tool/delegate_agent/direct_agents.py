@@ -114,7 +114,7 @@ def _workspace_files(workspace: Path, since_iso: str) -> list[str]:
         if not path.is_file():
             continue
         rel = path.relative_to(workspace).as_posix()
-        if rel.startswith(".chaco/") or rel.startswith("_tasks/"):
+        if rel.startswith(".chaco/"):
             continue
         try:
             if path.stat().st_mtime < since - 2:

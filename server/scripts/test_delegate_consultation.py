@@ -117,6 +117,7 @@ def main() -> None:
         root = Path(temp_dir)
         thread_store = ConversationAgentStore(root / "conversations")
         with (
+            patch("server.app.core_tool.delegate_agent.consultation.cli_run_event_store.root", root / "cli-runs"),
             patch("server.app.core_tool.delegate_agent.consultation.detect_cli_installs", _fake_status),
             patch("server.app.core_tool.delegate_agent.consultation.run_local_external", _fake_run_local_external),
             patch("server.app.core_tool.delegate_agent.consultation.build_provider_skill_profiles", return_value=[]),
@@ -161,6 +162,13 @@ def main() -> None:
         assert second_payload.get("consultant_created") is False
         assert third_payload.get("consultant_created") is True
         assert second_payload.get("native_session_reused") is True
+        from server.app.core_tool.delegate_agent.cli_events import cli_run_event_store
+
+        with patch.object(cli_run_event_store, "root", root / "cli-runs"):
+            run_id = second_payload["consultation_id"]
+            assert thread_store.get_thread("supervisor-a", "consultant.codex")["cli_run_id"] == run_id
+            assert cli_run_event_store.metadata(run_id)["metadata"]["conversation_id"] == "supervisor-a"
+            assert cli_run_event_store.read(run_id)[-1]["status"] == "completed"
         assert first_payload.get("consult_kind") == "capability_map"
         assert second_payload.get("consult_kind") == "advice"
         assert third_payload.get("consult_kind") == "capability_map"

@@ -1,6 +1,111 @@
 # 修改日志
 
 ```text
+日期：2026-12-27
+变更：会话包匹配窗口改为最近 8 次执行，包列表仍只保留 5 个
+模块：delegate-agent
+改动：`agent_threads.py` 增加 `RECENT_PACKAGE_WINDOW = 8`，`RECENT_PACKAGE_LIMIT` 仍为 5。`recent_packages` 只保留最近 8 次执行内出现过的包，并按最近执行排序后截到 5 个。重复执行同一个包时，仍可让另一个包在 8 次执行窗口内保留，但不会超过 5 个包的上限。
+原因：5 次执行窗口过短，遇到同一包连续执行时很快把旧包挤掉；包列表仍控制在 5 个，避免会话历史变长。
+验证：`test_stable_task_packages.py` 新增 8 次窗口内重复包保留和超过窗口淘汰用例，全部通过。
+```
+
+```text
+日期：2026-12-26
+变更：执行器改为按需读 TASK.md，并增加跨包切换提示
+模块：delegate-agent
+改动：协议 Skill 升到 v11，执行器先读本轮 `CURRENT_TURN.md`；`TASK.md` 作为任务包上下文和记录，只在核对约束或接续前情时读，不再要求每轮必读。`CURRENT_TURN.md` 明确本轮为增量指令，并加“本会话刚执行过其他任务包时不要沿用那个包目标或产物”的切换提示。包选择仍使用最近 5 次执行内的 `recent_packages` 匹配。
+原因：包提供可查上下文，不是硬性阅读清单；A/B/A 切换时重新进入已有会话可能带着其他包的上下文，需要明确以本轮包为准。
+验证：`compileall`；`test_stable_task_packages.py`、`test_supervisor_scenarios.py`、`test_task_processor_base_tools.py` 通过。
+```
+
+```text
+日期：2026-12-26
+变更：CLI 会话记录最近 5 次包执行，用于派活时优先选会话
+模块：delegate-agent
+改动：`ConversationAgentStore` 的线程增加 `recent_packages` 和 `package_execution_seq`。每次创建任务包记录时按执行序号更新最近包列表，只保留最近 5 次执行内出现过的包且最多 5 个；重复执行同一包会刷新它的位置。可用的空闲 CLI 线程若最近执行过当前 `package_id`，`acquire_cli_thread` 会优先选它并保留其 native session；没有匹配时仍走原有空闲槽位/新实例逻辑。默认每 provider 最多 3 个会话不变。
+原因：会话需要带回最近做过的包，便于跨包匹配；太久以前的包再匹配没有意义。按最近 5 次执行截断，不按自然日过期。
+验证：`test_stable_task_packages.py` 新增最近 5 次执行滚动淘汰和按包历史匹配会话两个用例，全部通过。
+```
+
+```text
+日期：2026-12-26
+变更：新包不自动补重字段，执行器不再看审计状态
+模块：delegate-agent, core
+改动：`build_default_confirmed_task_package` 和 `merge_confirmed_task_package` 不再自动推断 `requirements`、`deliverables`、`success_criteria`；只有调用方明确提供的字段才写入，空包只保留 title、user_goal、本轮 query、materials 等基础信息。删除两个推断函数。提示词里的 package 示例改成只带 title。`render_task_markdown` 不再把 `package_state.audit` 写进执行器读取的 `TASK.md`，审计状态仍保存在 package 状态里供主管 roster 显示，完整审计结论仍走主管的 `delegate_audit_result` 数据块和审计记录。`test_memory_unified_flow.py` 对应断言改为“缺省不推断”；`test_stable_task_packages.py` 改为校验审计只在包状态、不在 TASK.md。
+原因：包是目标和历史记录，不是执行器必须填的完整工单；审计和每轮用量是主管侧规则，执行器不能自行续包或调用审计。
+验证：`compileall`；`test_stable_task_packages.py`、`test_memory_unified_flow.py`、`test_supervisor_scenarios.py`、`test_task_processor_base_tools.py` 通过。
+```
+
+```text
+日期：2026-12-26
+变更：会话工作区的 Chaco 管理文件统一收进 `.chaco/`
+模块：delegate-agent, workspace, prompt
+改动：任务包根从 `<工作区>/_tasks` 移到 `<工作区>/.chaco/tasks`；系统协议 Skill 从 `<工作区>/skills/chaco-delegation-protocol` 移到 `<工作区>/.chaco/system/skills/chaco-delegation-protocol`，能力咨询 Skill 与 `CAPABILITIES.json` 同样收进 `.chaco/system/`；原生会话兜底文件从 `.chaco_native_session.json` 移到 `.chaco/system/native_session.json`；工作区文件回收站从 `.chaco-trash` 移到 `.chaco/trash`。新增 `core/chaco_workspace.py` 统一这些路径。协议 Skill 升到 v10；提示词、删除接口、队列恢复、角色起草工具、评测桩和测试同步改路径。用户导入的 Skills 仍在 `.chaco/skills/`，会议仍在 `.chaco/meeting/`。
+原因：用户要求一个会话工作区只保留一份管理目录；`.chaco` 是 Chaco 的管理目录，其余目录是用户正常文件。当前没有正式项目数据，不做旧路径兼容和迁移。
+验证：`compileall`；`test_stable_task_packages.py`、`test_cli_native_session_and_history.py`、`test_delegate_consultation.py`、`test_supervisor_scenarios.py`、`test_delegate_local_selection.py` 通过。
+后续：旧 `_tasks`、根 `skills`、`.chaco-trash`、`.chaco_native_session.json` 不再读写；`doc/modules/agent-workbench` 的路径说明已同步。
+```
+
+```text
+日期：2026-12-26
+变更：任务包目录只保留管理资料，交付物改为写会话工作区
+模块：delegate-agent
+改动：协议 Skill 升到 v9，明确产物写入当前会话工作区，`_tasks/<package_id>/` 只放任务包资料、材料副本和管理文件；执行器提示中的“任务产物目录”改为“任务包管理目录”。`_discover_package_artifacts` 移除，轮次结束后只扫描工作区新增文件。`StableTaskPackageStore._artifact_paths` 忽略所有 `_tasks/` 下路径，包目录文件不再登记为产物。`test_stable_task_packages` 新增包目录文件不算交付物的断言。
+原因：`_tasks` 是类似 `.codex` 的任务管理目录，不是交付目录；交付物应在用户选的会话工作区正常目录里，系统只登记这些文件。
+验证：`compileall`；`test_stable_task_packages.py`、`test_task_processor_base_tools.py` 通过。
+后续：旧包若已有 `_tasks` 内产物记录，会保留原记录但不再新增；会议资料仍在会话工作区下的 `.chaco/meeting/`，不走任务包。
+```
+
+```text
+日期：2026-12-24
+变更：移除“纯对话/任务模式”双模式切换，只保留任务模式（Web、后端、Android 一起清）
+模块：chat, prompt, android
+改动：
+- Web：`IntactView.vue` 删除灯泡模式切换按钮、`BulbOutlined`、`state.learn`、`effectiveChatMode`、`handleTaskModeToggle`、普通对话的输入占位与 Skills 弹层的 `v-if` 门控（Skills 导入常显）、`chat_mode` 请求字段、`state.learn = 1` 及项目收录 tooltip 的“普通对话记忆”文案；删除 8 秒兜底里的 HTTP 纯文本回退分支和 `recentHttpFallback` SSE 去重逻辑，保留超时错误提示。删除未被引用的 `chat/src/api/chat.js`（原带 `type`/`chat_mode` 的旧发送封装）。
+- 后端：`chat_glm.py` 的 `give_chat` 不再区分 `type`，每次消息都写入 `task_processor_dispatch_queue` 并返回同形状任务响应（`task_status`/`task_error`）；删除整个 `Create_Content` 普通对话实现及仅它使用的 imports，删除无调用点的 `send_message_to_floating_window`；`views/chat.py` 的 `/api/chat/`、`/api/chat/sendMessage`、`/api/chat/decision` 不再读取/传递 `chat_mode`/`type`（旧客户端带 `chat_mode=0` 也会按任务模式处理）。
+- 提示词与设置：`main_prompt.py` 删除 `BASIC_CHAT_MODE_BOUNDARY`、`get_basic_chat_prompt_text`、模块级 `basic_chat_prompt`；`chat_expression_config.py` 删除 `chat_modes.basic` 的默认值与归一化；`ChatExpressionSettings.vue` 删除“普通聊天方式”输入框和 `basicMode`（保存时删除旧 `basic`，保留主动聊天 `proactive`）；`RemoteDeviceConfigView.vue` 删除 `chat_modes.basic` 编辑器和字段，标签改为“主动聊天”。`test_final_answer_style.py` 移除 `get_basic_chat_prompt_text` 断言。
+- Android（AI_Receiver）：`HomeFragment.java` 删除 `chatMode`、`modeToggleButton` 及点击监听、`updateModeButtonText`、`showModeChangedDialog`；`ChatRequest.java` 去掉 `chatMode` 字段和构造参数；`fragment_home.xml` 删除模式切换按钮，标题默认改 `tab_chat`，输入框 hint 改为任务模式文案；`strings.xml` 删除纯对话/任务模式切换与弹窗、旧 hint 相关字符串。
+- 文档：同步 `doc/modules/frontend-ui/design.md`、`doc/modules/search-knowledge/design.md`、`doc/memory-system.md` 去掉普通对话分支描述；保留 `delegate_agent` 的 `peer/chat/send` 的 `chat_mode`（另一套同步/异步语义）。
+验证：`server/scripts/test_final_answer_style.py` 通过；`give_chat` 用桩队列验证所有消息都提交任务队列并返回 `task_status=queued`、`content=""`，`Create_Content`/`send_message_to_floating_window` 已不存在，配置默认与现有配置的 `chat_modes` 只剩 `proactive`；`chat` 前端 `npm run build` 通过；Android `./gradlew :app:compileDebugJavaWithJavac --offline` 通过；无头 Edge 加载 `/intact` 确认输入区只剩 Skills 与发送按钮、占位为“描述要查询或执行的任务”、页面无纯对话/任务模式切换文案。
+后续：`doc/modules/delegate-agent/*` 的 `chat_mode` 文档属于 `/api/agent/peer/chat/send` 同步/异步参数，未改动；若旧 Android 客户端未升级，仍可发送（后端忽略 `chatMode`，按任务模式执行），需重装才会看到去掉按钮的界面。
+日期：2026-12-17
+变更：新增会话级“会议群聊”功能（左侧面板第三个页签），只做只读问询，不执行任务
+模块：delegate-agent, frontend-ui
+改动：
+- 新增 `server/app/core_tool/delegate_agent/meeting.py`：每个会话一份 `data/conversations/<cid>/meeting/active.json`（当前群聊），归档记录 `records.json`；“新会议”把当前对话归档进记录，可从记录查看并“载入到当前会议”。状态含 `invitees`、`round`、`running`、`current_speaker`、`queue`、`draft`、`messages`。运行轮次用后台线程按点选顺序逐个调用，单聊失败不阻塞后续；发完后 `running=false`。进程重启后残留的 running 会被标记中断。可选 agent 为本会话 `list_scheduled_agents` 中满足 `direct_agent_has_history` 的 CLI。`create_supervisor_draft` 读取本会话最近对话（`history_manager.get_conversation_records`）、当前会议记录与候选名单，调用 `Chat_llm_json` 返回 `title/background/agenda/invitees[{agent_slot_id,reason}]`，只保留合法槽位；草稿先保存等用户确认。
+- `views/agent.py` 新增路由：`GET /api/agent/conversations/<cid>/meeting/`（会议状态+记录摘要+候选 agent 名单）、`POST .../meeting/supervisor-draft/`、`POST .../meeting/run/`（参数 topic/agent_slot_ids/use_draft）、`POST .../meeting/new/`、`GET .../meeting/records/<rid>/`、`POST .../meeting/records/<rid>/restore/`。
+- 会议发言复用 `consultation._consultation_config(..., ephemeral=True)` 的只读咨询配置（codex read-only 沙箱、claude plan/restricted、DSH read-only 等），每次独立临时目录 `meeting/assets/<meeting_id>/r<round>-<idx>-<slot>-<rand>`（只作为隔离工作区，用完删除），不写任务包、不绑 native session；prompt 明确“纯问询：只输出观点，不执行任务、不改代码文件、不调用写操作工具”，并把前面发言标为【其他智能体 · 名称】仅参考。只保存最终回复；登录态错误（Not logged in 等）记为 failed。
+- 前端新增 `chat/src/components/MeetingPanel.vue`：工具栏（仅问询提示/记录/新会议）；左侧可选智能体卡片（主管特殊项 + agent 列表，多选点选顺序即发言顺序，含编号；hover/focus 弹出信息框显示上次任务与最近任务包；选中主管清空其他 agent）；右侧群聊记录（用户/智能体/系统消息、待发言占位、主管草稿卡片）；底部已选顺序 chip、输入框与主按钮（让主管起草会议 / 确认并开会 / 发布话题 / 继续追问）。运行中每秒轮询 `GET meeting/`。
+- `SemanticMemoryWindow.vue` 增加第三个 top-tab「会议」、`MeetingPanel` 挂载与刷新/计数联动；`IntactView.vue` 的 `.left-panel:has(.meeting-panel)` 放宽到 `clamp(420px, 46vw, 680px)`；`scheduledAgents.js` 增加会议 API。
+- 验证：`npm run build` 通过并同步至 `chat/dist-electron/win-unpacked`（前端 + `server/app`）。实测：主管草稿讨论首页欢迎语返回标题/背景/议程与两个邀请对象；以两个 deepseek_harness 测试槽位依次发言，测试甲答“苹果”，测试乙准确复述“测试甲的发言是苹果”再答“香蕉”，证明顺序链和“其他智能体仅供参考”prompt 生效；均无任务包/项目工作区文件写入；新建会议归档 3 条消息进记录，记录列表/详情/恢复到当前会议成功；无头 Edge 实测会议页签、选中顺序、主管互斥选中、hover 基本信息框、主管起草草稿卡片、记录抽屉均正常。测试槽位与会议测试数据已清理。
+原因：用户需要独立于调度/TUI 的会话级群聊问询面板，按顺序发言且后者能看到前者发言，主管仅辅助选人和起草，不执行任务；之前的咨询功能是按 provider 的全局咨询，不满足按会话、按已有 agent 实例和顺序链的需求。
+后续：会议只支持本会话有历史的 CLI；主管选人依赖 `Chat_llm_json`，失败时返回错误而不静默；记录只在同一会话内查看/恢复，跨会话共享暂未做；若以后要给每个 agent 累积会议记忆，可把 ephemeral 改为会议专用线程。
+日期：2026-12-16
+变更：压缩层最近窗口对齐提示词配置，补来源标注，消除唤醒重复注入，推送记录独立并清理删除会话的笔记
+模块：memory, wake, chat
+改动：`RECENT_HISTORY_TURNS` 统一从 `CHACO_HISTORY_TURNS` 读取（默认 12，6–60），交互最终回答、主管提示词和压缩层 keep 共用；压缩触发默认 `keep + 6`（可用 `CHACO_CONTEXT_TRIGGER_TURNS` 覆盖，且强制高于 keep）。笔记/压缩/推送注入均加“不代表用户确认”的来源标注；`_build_supervisor_query` 不再携带主页 `memory/compressed_context/pushes/recent`，执行型唤醒只由 task_processor 自动注入这一路。新增 `wake_push_log.py`，推送写入 `data/conversations/<id>/wake_pushes.json`（最多 20 条），报告型唤醒、task_processor 和最终回答都按系统记录单独注入，不再追加到 `shared/` 的主页笔记；`append_conversation_note` 删除。清空上下文仍保留笔记和推送，`purge_conversations` 删除会话时同步删掉 `shared/<conversation_id>.md`。提示词、policy manifest 与文档同步。
+原因：旧实现压缩 keep 与最近对话窗口不一致造成摘要和原文重叠；执行型唤醒的 note/摘要注入了两遍；笔记/摘要原始注入丢失“主管维护、非用户确认”的语义；系统推送混进模型笔记会被 save 覆盖；移动后的会话笔记在删除会话时没有清理。
+验证：`compileall`；`test_context_compression.py`、`test_task_processor_base_tools.py`、`test_wake_chain.py`、`test_schedule_intent_and_recovery.py`、`test_schedule_manager_runtime.py`、`test_context_budget.py`、`test_memory_retrieval_split.py`、`test_memory_unified_flow.py`、`test_memory_safety_pipeline.py`、`test_memory_extraction_time.py`、`test_context_scout.py` 均通过。
+后续：压缩触发高于最近窗口，窗口外到下次触发之间最多有 6 轮尚未进摘要；默认主管最近窗口由 24 改为共用默认 12，需要更长可设 `CHACO_HISTORY_TURNS`；未加 delete/rename。
+```
+
+```text
+日期：2026-12-16
+变更：会话笔记改为共享文件区默认文件，较早对话改由内部压缩上下文层处理，去掉笔记→事实抽取
+模块：memory, wake, extraction
+改动：移除 `conversation_memory.py` 的按会话 `memory.md` 与 note/note_action/memory_id 接口；`session_memory` 只保留 `read/save`，不写 `file_ref` 时读写当前会话在 `shared/<conversation_id>.md` 的默认笔记文件（懒创建），显式引用仍照抄 `shared/`；默认笔记每轮自动注入，其他共享文件只列目录。新增 `context_compression.py`：每会话内部保存压缩摘要 + `folded_upto_id`，较早对话超过 `CHACO_CONTEXT_TRIGGER_TURNS`（默认 12）时保留最近 `CHACO_CONTEXT_KEEP_TURNS`（默认 6）轮原文并合并摘要，独立注入主管/最终回答上下文，不再改写笔记文件；清空上下文清掉压缩状态但保留共享笔记；自唤醒读取主页默认笔记与压缩摘要，推送以追加行写回主页笔记；`session_entity_extractor` 不再接收或抽取会话笔记，抽取只从对话原文来；policy manifest 与流程文档同步。
+原因：note 应是共享文件夹里的普通文件而非独立存储；自动压缩应是上下文层而不是模型笔记的寄生内容；长期事实抽取不应以会话笔记为候选来源。
+验证：`compileall`；`test_context_compression.py`、`test_task_processor_base_tools.py`、`test_memory_retrieval_split.py`、`test_context_scout.py`、`test_memory_unified_flow.py`、`test_memory_safety_pipeline.py`、`test_wake_chain.py`、`test_schedule_intent_and_recovery.py`、`test_schedule_manager_runtime.py` 均通过。
+后续：默认笔记文件按需懒创建；未加 delete/rename；旧 `data/conversations/*/memory.md` 未迁移；后台压缩失败不推进游标。
+```
+
+```text
+日期：2026-12-15
+变更：调度面板把任务包挂到对应 CLI 卡片下，移除独立任务包列表
+模块：frontend-ui
+改动：`SemanticMemoryWindow.vue` 调度 tab 中，每个 CLI 卡片改为 `scheduledAgentRows` 渲染：用任务包的 `agent_slot_id` 归属到对应 CLI 槽位，只显示一个包（优先执行中的 running/queued/starting/pending/waiting_decision，否则显示该 CLI 最近一次执行的包），卡片下方新增 `.agent-package` 小条显示包标题与状态，点击仍走 `openTaskPackage`。删除原“任务包”列表区块，保留咨询记录和“任务包回收站”入口；没有绑定/槽位已不存在的包收进可折叠的“未归属任务包（N）”，避免老包静默消失。任务包拉取上限从 30 提到 60，5 秒轮询保持不变。
+原因：任务包列表无法操作、又和执行它的 CLI 分离；任务包应当实时显示在当前/上一次执行它的 CLI 下。
+验证：Vite 构建通过并同步到 `chat/dist-electron/win-unpacked/resources/frontend-dist`；用无头 Edge 打开 `/intact` → 调度，注入一个绑定槽位 `cli.claude.uuitest`、状态 running 的测试任务包，卡片下正确显示“UI 测试任务包：看板 执行中”，独立任务包列表已移除；清理测试线程与测试包后调度列表和任务包列表均为空。同时把 `server/app` 同步到 `resources/server/app`。
 日期：2026-12-14
 变更：手动 CLI 会话改为按历史存在、交互输入后绑定原生会话、切换回来自动续接
 模块：delegate-agent, frontend-ui
@@ -2998,4 +3103,18 @@
 改动：terminal_session.open 的 cwd 改为 <workspace>/sessions（不再进入各自子目录），同时创建 <sessions>/<cli> 作为该 CLI 的写入目录；AGENTS.md/CLAUDE.md 改为按 CLI 生成（打开谁就写谁的规则），内容为「你在 sessions 里工作，可以读任何 CLI 的目录，只能修改 <你的cli>/」；_cli_workspace 保留为写入目录，history 仍指向 sessions/<cli>。
 验证：连续 open claude / opencode，cwd 都是 ...\workspace\sessions；sessions/AGENTS.md 内容随当前 CLI 生成（You are `opencode` …）；Worker 安装包重打 91.7MB。
 说明：规则文件共用一个位置，后打开的 CLI 会覆盖文本，但每次 spawn 前都会按当前 CLI 重写，运行中的会话已读取过各自版本。
+```
+
+```text
+日期：2026-12-22
+变更：设置 → 模型 增加接口厂商预设（含 OpenCode Go 套餐 / OpenCode Zen 直连）
+模块：server-user + chat-settings
+改动：
+- 新增 server/app/core_tool/core/llm_vendors.py：厂商清单（opencode-go、opencode-zen、deepseek、openai、openrouter、moonshot、zhipu、qwen、siliconflow、gemini、xai、custom），每个含 OpenAI 兼容 Base URL、Key 页面、获取 /models 的地址与回退模型。
+- OpenCode Go 用 https://opencode.ai/inference/go/openai/v1（订阅套餐）；OpenCode Zen 用 https://opencode.ai/inference/openai/v1（按量直连）；模型从 zen/go 的 models 接口实时拉取并只保留 chat-completions 方言（Go 20 个、Zen 28 个），因为系统/工具/视觉 LLM 客户端是 OpenAI SDK 的 chat.completions。
+- 拉模型请求用 trust_env=False 的 session（绕过 Windows 系统代理）。
+- 新增 GET /api/user/llm-vendors、POST /api/user/llm-vendors/models。
+- SettingsView 模型页顶部新增「接口厂商」卡片：厂商胶囊（套餐标「套餐」）、点击自动填 Base URL 并拉模型；模型胶囊点选填入 Model Name；可重新「拉取模型」；API Key 仍填原字段，保存仍走原接口（写入 server/.env，重启生效）。
+验证：headless Chrome 渲染 /settings?tab=model 出现 12 个厂商胶囊；接口实测 opencode-go 20 个、opencode-zen 28 个实时模型；deepseek 无 Key 时回退常用模型。
+说明：Anthropic messages / Responses 等非 chat-completions 方言的模型未列入该入口（客户端是 chat.completions）。
 ```

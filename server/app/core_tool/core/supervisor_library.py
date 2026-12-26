@@ -1,14 +1,19 @@
 """File references exposed to the supervisor's session_memory tool."""
 
+import hashlib
 import os
+import re
 import tempfile
+import threading
 from pathlib import Path, PureWindowsPath
 
 from server.app.core_tool.core.global_params import DATA_PATH
 
 
-_SKIP_DIRS = {"_tasks", "_internal", "node_modules", "__pycache__", "venv"}
+_SKIP_DIRS = {".chaco", "_internal", "node_modules", "__pycache__", "venv"}
 _MAX_TEXT_CHARS = 12000
+MAX_NOTE_INJECT_CHARS = 3600
+_NOTE_WRITE_LOCK = threading.RLock()
 
 
 def _roots(workspace: str | Path | None) -> dict[str, Path]:
@@ -139,3 +144,93 @@ def save_library_file(reference: str, content: str) -> str:
         if temp is not None:
             temp.unlink(missing_ok=True)
     return reference
+
+
+def _conversation_note_filename(conversation_id: object) -> str:
+    """Return a stable flat filename for one conversation's default note."""
+    from server.app.core_tool.core.main_manager.memory_identity import normalize_conversation_id
+
+    raw = normalize_conversation_id(conversation_id)
+    safe = re.sub(r"[^\w.\-]+", "_", raw).strip("._")[:64] or "conversation"
+    if safe != raw or len(raw) > 64:
+        safe = f"{safe}-{hashlib.sha1(raw.encode('utf-8')).hexdigest()[:8]}"
+    return f"{safe}.md"
+
+
+def conversation_note_ref(conversation_id: object) -> str:
+    """Reference for the current conversation's default note in ``shared/``."""
+    return f"shared/{_conversation_note_filename(conversation_id)}"
+
+
+def _conversation_note_path(conversation_id: object) -> Path:
+    root = _roots(None)["shared"]
+    return _safe_path(root, [_conversation_note_filename(conversation_id)])
+
+
+def ensure_conversation_note(conversation_id: object) -> str:
+    """Create the empty default note lazily; existing content is untouched."""
+    path = _conversation_note_path(conversation_id)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
+            with _NOTE_WRITE_LOCK:
+                path.touch(exist_ok=True)
+    except OSError:
+        pass
+    return conversation_note_ref(conversation_id)
+
+
+def _read_note_text(path: Path, *, max_chars: int) -> str:
+    if not path.exists() or not path.is_file():
+        return ""
+    try:
+        from server.app.core_tool.file.file_agent.tools.file_text_reader import read_file_text
+
+        content, source = read_file_text(path, max_chars=max_chars, max_bytes=2_000_000)
+    except Exception:
+        return ""
+    if not content or source == "missing_text":
+        return ""
+    return content
+
+
+def read_conversation_note(
+    conversation_id: object,
+    *,
+    max_chars: int = MAX_NOTE_INJECT_CHARS,
+) -> str:
+    """Read a conversation's default note; missing/empty files read as empty."""
+    path = _conversation_note_path(conversation_id)
+    limit = max(1, int(max_chars or MAX_NOTE_INJECT_CHARS))
+    content = _read_note_text(path, max_chars=limit + 1)
+    if not content:
+        return ""
+    if len(content) > limit:
+        return content[:limit].rstrip() + "\n…（已截断，完整内容请用 session_memory read 查看）"
+    return content
+
+
+def render_conversation_note_context(
+    conversation_id: object,
+    *,
+    max_chars: int = MAX_NOTE_INJECT_CHARS,
+) -> str:
+    ensure_conversation_note(conversation_id)
+    content = read_conversation_note(conversation_id, max_chars=max_chars)
+    if not content.strip():
+        return ""
+    ref = conversation_note_ref(conversation_id)
+    return f"【当前会话笔记（主管 AI 维护，不代表用户确认）· {ref}】\n{content}"
+
+
+def delete_conversation_note(conversation_id: object) -> bool:
+    """Remove one conversation's default note file, if it exists."""
+    path = _conversation_note_path(conversation_id)
+    try:
+        with _NOTE_WRITE_LOCK:
+            if path.exists() and path.is_file():
+                path.unlink()
+                return True
+    except OSError:
+        pass
+    return False

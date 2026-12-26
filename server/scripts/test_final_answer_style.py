@@ -25,10 +25,7 @@ from server.app.prompt.final_answer_prompt import (
     build_final_answer_prompt,
     split_style_directives,
 )
-from server.app.prompt.main_prompt import (
-    get_basic_chat_prompt_text,
-    get_common_expression_contract_text,
-)
+from server.app.prompt.main_prompt import get_common_expression_contract_text
 
 PERSONA = "你的名字叫查可儿，是一位理性、可靠、做事利落的智能体主管。"
 DRAFT = "好的！我已经帮你整理好了。总的来说进展顺利，希望这份整理对你有帮助！"
@@ -62,7 +59,6 @@ def test_prompt_structure() -> None:
     assert "不要套用固定汇报模板" in system, "task final became overly rigid"
     contract = get_common_expression_contract_text()
     assert contract in system, "final answer does not use the shared expression contract"
-    assert contract in get_basic_chat_prompt_text(), "basic chat does not use the shared expression contract"
 
     assert DRAFT in user_message, "draft must be in the user message"
     assert "用户：早" in user_message, "history must be in the user message"

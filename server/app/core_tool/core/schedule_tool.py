@@ -246,6 +246,14 @@ def run_wake(query: str, params: Dict[str, Any]) -> Dict[str, Any]:
 
 def run(kind: str, query: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     payload = dict(params or {})
+    if payload.get("operation") == "read":
+        from server.app.core_tool.core.main_manager.schedule_manager import schedule_manager
+
+        return {
+            "success": True,
+            "operation": "read",
+            "message": schedule_manager.render_pending_today_brief(),
+        }
     request = classify_schedule_request(query, kind or payload.get("kind"))
     if request.intent == INTENT_CANCEL:
         return _cancel(request, query)

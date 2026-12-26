@@ -301,3 +301,30 @@ async def get_desktop_readiness():
         "success": True,
         "readiness": collect_desktop_readiness(),
     })
+
+
+@mod.route('/llm-vendors', methods=['GET'])
+async def list_llm_vendors_route():
+    """Vendor presets for the model settings (Base URL + model discovery)."""
+    from server.app.core_tool.core.llm_vendors import list_llm_vendors
+
+    return jsonify({"success": True, "vendors": list_llm_vendors()})
+
+
+@mod.route('/llm-vendors/models', methods=['POST'])
+async def llm_vendor_models_route():
+    """Proxy a vendor's /models call so the settings page never hits CORS."""
+    import asyncio
+
+    from server.app.core_tool.core.llm_vendors import fetch_vendor_models
+
+    payload = await request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        payload = {}
+    result = await asyncio.to_thread(
+        fetch_vendor_models,
+        str(payload.get("vendor") or "").strip(),
+        api_key=str(payload.get("apiKey") or "").strip(),
+        base_url=str(payload.get("baseUrl") or "").strip(),
+    )
+    return jsonify(result), (200 if result.get("success") else 400)

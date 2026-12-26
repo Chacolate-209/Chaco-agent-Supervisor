@@ -297,7 +297,7 @@ function run_cli_for_thread(thread, prompt, provider_cfg):
 ```text
 1. CLI 自报文件（首选）
      THREAD_DIR/native_session.json
-     WORKSPACE_DIR/.chaco_native_session.json
+     WORKSPACE_DIR/.chaco/system/native_session.json
      由执行提示词要求 CLI 在首次工作开始时写入，不是 skill
 2. result.result.session_id / sessionId（adapter 显式返回 / stdout JSON）
 3. provider 专用解析（JSON 字段、stdout 标记）

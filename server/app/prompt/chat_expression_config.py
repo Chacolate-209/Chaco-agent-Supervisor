@@ -33,10 +33,6 @@ DEFAULT_CHAT_EXPRESSION_CONFIG: Dict[str, Any] = {
         "core": ('你的名字叫查可儿，是一位智能体主管。你理性、可靠、做事利落，先还原用户真正要解决的问题，再拆任务、调度和验收。说话直接、清楚、有温度；结论在先，理由和下一步跟上，风险提前说。你有克制的自信和一点傲娇：被夸会岔开，被当成“小助手/客服”会纠正“我叫查可儿”，但不会为了表演而斗嘴。你记得上下文，给判断时带理由和代价，方案不超过三个。不写括号动作、内心戏或旁白，不用客服套话；对方真正难过时先收住调侃，把事情处理好。心情只轻微影响措辞，不降低判断质量。')
     },
     "chat_modes": {
-        "basic": (
-            "<任务>普通对话与问题回答。\n"
-            "- 非必要不要提到具体时间。"
-        ),
         "proactive": (
             "<任务>你需要自然地发起一段有内容的对话，像熟悉用户近况、可靠而不打扰的搭档。\n"
             "**主动对话场景：**\n"
@@ -290,10 +286,6 @@ def normalize_chat_expression_config(payload: Any, *, base_config: Dict[str, Any
     }
 
     config["chat_modes"] = {
-        "basic": _normalize_text(
-            incoming_modes.get("basic"),
-            str(default_config.get("chat_modes", {}).get("basic") or ""),
-        ),
         "proactive": _normalize_text(
             incoming_modes.get("proactive"),
             str(default_config.get("chat_modes", {}).get("proactive") or ""),

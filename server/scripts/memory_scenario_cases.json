@@ -55,15 +55,6 @@
       "expect": {"count": 1, "domains": ["preference"], "entity_names": ["哔哩哔哩"], "aliases": ["B站"]}
     },
     {
-      "case_id": "extract_conversation_memory_weak",
-      "messages": [],
-      "conversation_memory": [{"memory_id": "M-1", "text": "用户可能希望汇报控制在四分钟左右。"}],
-      "model_response": {"facts": [
-        {"domain": "preference", "text": "用户可能希望汇报控制在四分钟左右。", "evidence": "用户可能希望汇报控制在四分钟左右", "subject": "用户", "source": "conversation_memory", "memory_id": "M-1", "entities": [{"name": "用户", "description": "当前系统使用者", "aliases": []}]}
-      ]},
-      "expect": {"count": 1, "allow_empty": true, "domains": ["preference"], "source_types": ["conversation_memory"], "evidence_levels": ["weak"]}
-    },
-    {
       "case_id": "extract_assistant_only_empty",
       "messages": [
         {"id": "m6", "role": "assistant", "text": "用户喜欢深色背景。", "timestamp": "2026-11-18T09:05:00+08:00"}

@@ -120,8 +120,7 @@ C-011 | 能力中心、Skill 创建和 Skill 导入在独立路由与设置页�
 ## 2026-06-09 运行隔离记录
 
 ```text
-IntactView 普通聊天 | /api/chat 进入 interactive lane | 长模型调用不占用 Quart 事件循环。
-IntactView 任务模式 | 写入 task_processor_dispatch_queue | TaskProcessor 按进程内状态串行执行，只影响后续任务模式请求。
+IntactView 对话 | /api/chat 写入 task_processor_dispatch_queue | 仅保留任务模式，TaskProcessor 按进程内状态串行执行，只影响后续请求。
 SSE 消息流 | /api/chat/sse 异步推送缓存消息 | 不承载模型执行。
 工作台页面 | 提交 run_id 或轮询状态 | 页面切换不等待后端长任务完成。
 ```

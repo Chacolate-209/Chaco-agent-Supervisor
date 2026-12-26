@@ -275,13 +275,14 @@ class HistoryManager:
             )
             conn.commit()
             record_id = int(cursor.lastrowid)
-        # Fold older turns into this conversation's memory in the background.
+        # Fold older turns into this conversation's compressed context in the
+        # background, separately from the model-maintained shared note.
         try:
-            from server.app.core_tool.core.main_manager.conversation_memory import (
-                conversation_memory_store,
+            from server.app.core_tool.core.main_manager.context_compression import (
+                context_compression_store,
             )
 
-            conversation_memory_store.maybe_compress_async(normalized_conversation_id)
+            context_compression_store.maybe_compress_async(normalized_conversation_id)
         except Exception:
             pass
         return record_id
@@ -473,9 +474,9 @@ class HistoryManager:
     def clear_conversation(self, conversation_id: str) -> int:
         """Drop a conversation's dialogue history.
 
-        Memory (``memory.md``) and schedules are deliberately untouched: the
-        default conversation can clear its context without losing what the
-        wake module remembers.
+        The shared note files and schedules are deliberately untouched; the
+        wake module's derived compression state is cleared separately by the
+        caller.
         """
         normalized = normalize_conversation_id(conversation_id)
         with self._connect() as conn:
@@ -566,6 +567,7 @@ class HistoryManager:
         session_id: Optional[str] = None,
         client_type: Optional[str] = None,
         limit: Optional[int] = None,
+        after_id: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         normalized_conversation_id = normalize_conversation_id(conversation_id)
         sql = """
@@ -580,15 +582,19 @@ class HistoryManager:
         if client_type:
             sql += " AND client_type = ?"
             params.append(client_type)
-        sql += " ORDER BY id"
+        if after_id is not None:
+            sql += " AND id > ?"
+            params.append(after_id)
+        newest_first = after_id is None and limit is not None and limit > 0
+        sql += " ORDER BY id DESC" if newest_first else " ORDER BY id"
+        if limit is not None and limit > 0:
+            sql += " LIMIT ?"
+            params.append(limit)
 
         with self._connect() as conn:
             rows = conn.execute(sql, params).fetchall()
 
-        records = [self._dialogue_row_to_dict(row) for row in rows]
-        if limit is not None and limit > 0:
-            return records[-int(limit) :]
-        return records
+        return [self._dialogue_row_to_dict(row) for row in (reversed(rows) if newest_first else rows)]
 
     def get_conversation_title(self, conversation_id: str) -> str:
         """Return the stable conversation-level title used by project memory."""

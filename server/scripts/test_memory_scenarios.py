@@ -191,7 +191,6 @@ def run_extraction_cases(
                         "conversation_id": f"scenario:{case_id}",
                         "messages": list(case.get("messages") or []),
                         "context": [],
-                        "conversation_memory": list(case.get("conversation_memory") or []),
                     }
                 ]
                 if live:

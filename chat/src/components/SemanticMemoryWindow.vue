@@ -45,6 +45,14 @@
           >
             调度
           </button>
+          <button
+            type="button"
+            class="top-tab"
+            :class="{ active: panelTab === 'meeting' }"
+            @click="setPanelTab('meeting')"
+          >
+            会议
+          </button>
         </div>
 
         <div v-if="panelTab === 'memory'" class="panel-body">
@@ -75,7 +83,7 @@
           </div>
         </div>
 
-        <div v-else class="panel-body agents-body">
+        <div v-else-if="panelTab === 'agents'" class="panel-body agents-body">
           <div v-if="!conversationId" class="empty-state">打开话题后可查看调度记录</div>
           <template v-else>
             <div class="direct-agent-create">
@@ -97,24 +105,45 @@
               <div v-else-if="scheduledAgents.length === 0" class="empty-state">
                 本会话尚未调度智能体
               </div>
-              <button
-                v-for="agent in scheduledAgents"
-                :key="agent.agent_slot_id"
-                type="button"
-                class="agent-card"
-                :class="{ highlighted: highlightedAgentSlot === agent.agent_slot_id }"
-                :aria-pressed="selectedAgentSlot === agent.agent_slot_id"
-                @click="openAgentThread(agent)"
+              <div
+                v-for="row in scheduledAgentRows"
+                :key="row.agent.agent_slot_id"
+                class="agent-entry"
               >
-                <CliBrandIcon :provider="agent.provider_name || agent.kind" size="sm" />
-                <span class="dispatch-card-copy">
-                  <strong :title="agent.last_task_title">{{ agent.last_task_title || agent.display_name || 'CLI 会话' }}</strong>
-                  <span v-if="agent.last_turn_input" class="dispatch-card-input" :title="agent.last_turn_input">{{ agent.last_turn_input }}</span>
-                </span>
-                <span class="dispatch-card-status" :data-state="agent.status">{{ agentStateLabel(agent) }}</span>
-              </button>
+                <button
+                  type="button"
+                  class="agent-card"
+                  :class="{ highlighted: highlightedAgentSlot === row.agent.agent_slot_id }"
+                  :aria-pressed="selectedAgentSlot === row.agent.agent_slot_id"
+                  @click="openAgentThread(row.agent, false, row.pkg?.package_id)"
+                >
+                  <CliBrandIcon :provider="row.agent.provider_name || row.agent.kind" size="sm" />
+                  <span class="dispatch-card-copy">
+                    <strong :title="row.agent.last_task_title">{{ row.agent.last_task_title || row.agent.display_name || 'CLI 会话' }}</strong>
+                    <span v-if="row.agent.last_turn_input" class="dispatch-card-input" :title="row.agent.last_turn_input">{{ row.agent.last_turn_input }}</span>
+                  </span>
+                  <span class="dispatch-card-status" :data-state="row.agent.status">{{ agentStateLabel(row.agent) }}</span>
+                </button>
+              </div>
+              <details v-if="otherTaskPackages.length" class="dispatch-details">
+                <summary>其他任务包（{{ otherTaskPackages.length }}）</summary>
+                <div
+                  v-for="pkg in otherTaskPackages"
+                  :key="pkg.package_id"
+                  class="package-card"
+                >
+                  <button type="button" class="package-card-main" @click="openTaskPackage(pkg)">
+                    <div class="package-title">{{ pkg.title || pkg.package_id }}</div>
+                    <div class="package-meta">
+                      <span>{{ (pkg.participant_agents || []).join('、') || '暂无参与智能体' }}</span>
+                      <span>{{ packageStateLabel(pkg) }}</span>
+                    </div>
+                  </button>
+                  <button type="button" class="package-delete" title="删除任务包" @click.stop="removeTaskPackage(pkg)">删除</button>
+                </div>
+              </details>
               <details class="dispatch-details">
-                <summary>任务包与咨询</summary>
+                <summary>咨询记录</summary>
             <div class="section-label">咨询记录（每个 CLI 一个独立会话）</div>
             <div v-if="consultationsLoading" class="empty-state tiny">加载咨询记录...</div>
             <div v-else-if="consultationsError" class="empty-state tiny">{{ consultationsError }}</div>
@@ -134,32 +163,10 @@
                 清空
               </button>
             </div>
-              <div class="section-label">
-                任务包
+              <div class="dispatch-trash">
                 <button type="button" class="trash-toggle" @click="toggleTrash">
-                  {{ trashOpen ? '收起回收站' : '回收站' }}
+                  {{ trashOpen ? '收起任务包回收站' : '任务包回收站' }}
                 </button>
-              </div>
-              <div v-if="packagesLoading" class="empty-state">加载任务包...</div>
-              <div v-else-if="taskPackages.length === 0" class="empty-state tiny">暂无任务包记录</div>
-              <div
-                v-for="pkg in taskPackages"
-                :key="pkg.package_id"
-                class="package-card"
-              >
-                <button type="button" class="package-card-main" @click="openTaskPackage(pkg)">
-                  <div class="package-title">{{ pkg.title || pkg.package_id }}</div>
-                  <div class="package-meta">
-                    <span>{{ (pkg.participant_agents || []).join('、') || '暂无参与智能体' }}</span>
-                    <span>{{ pkg.runtime_status || pkg.status }}</span>
-                    <span v-if="pkg.queue_depth">排队 {{ pkg.queue_depth }}</span>
-                    <span>{{ pkg.turn_count || 1 }} 轮</span>
-                  </div>
-                  <div v-if="pkg.last_turn_result?.summary" class="package-last">
-                    上次：{{ pkg.last_turn_result.summary }}
-                  </div>
-                </button>
-                <button type="button" class="package-delete" title="删除任务包" @click.stop="removeTaskPackage(pkg)">删除</button>
               </div>
               <template v-if="trashOpen">
                 <div class="section-label">回收站（可恢复）</div>
@@ -183,6 +190,14 @@
             </div>
           </template>
         </div>
+
+        <MeetingPanel
+          v-else
+          ref="meetingPanelRef"
+          :conversation-id="conversationId || ''"
+          @loading="meetingRefreshing = $event"
+          @state="meetingState = $event"
+        />
   </section>
 
   <Teleport to="body">
@@ -261,6 +276,7 @@ import {
   setConversationWorkspace
 } from '@/api/scheduledAgents'
 import CliBrandIcon from '@/components/cli/CliBrandIcon.vue'
+import MeetingPanel from '@/components/MeetingPanel.vue'
 import SemanticMemoryFactCard from '@/components/SemanticMemoryFactCard.vue'
 
 const props = defineProps({
@@ -292,6 +308,9 @@ const filterOptions = [
 ]
 
 const panelTab = ref(readPanelTab())
+const meetingPanelRef = ref(null)
+const meetingRefreshing = ref(false)
+const meetingState = ref({ count: 0, running: false })
 const scheduledAgents = ref([])
 const agentsLoading = ref(false)
 const consultations = ref([])
@@ -385,6 +404,13 @@ const currentFacts = computed(() => {
 })
 
 const modeMeta = computed(() => {
+  if (panelTab.value === 'meeting') {
+    return {
+      title: '会议群聊',
+      subtitle: '独立于调度，仅交流问询，不执行任务',
+      count: meetingState.value?.count ? String(meetingState.value.count) : ''
+    }
+  }
   if (panelTab.value === 'agents') {
     return {
       title: '调度记录',
@@ -399,13 +425,21 @@ const modeMeta = computed(() => {
   }
 })
 
-const isRefreshingCurrentMode = computed(() =>
-  panelTab.value === 'agents'
-    ? agentsLoading.value || packagesLoading.value
-    : referenceLoading.value
-)
+const isRefreshingCurrentMode = computed(() => {
+  if (panelTab.value === 'agents') {
+    return agentsLoading.value || packagesLoading.value
+  }
+  if (panelTab.value === 'meeting') {
+    return meetingRefreshing.value
+  }
+  return referenceLoading.value
+})
 
 const refreshCurrentMode = async (force = false) => {
+  if (panelTab.value === 'meeting') {
+    await meetingPanelRef.value?.refresh?.()
+    return
+  }
   if (panelTab.value === 'agents') {
     await Promise.all([refreshScheduledAgents(), refreshTaskPackages()])
     return
@@ -471,12 +505,16 @@ async function restorePackage(pkg) {
 }
 
 function readPanelTab() {
-  return localStorage.getItem(PANEL_TAB_KEY) === 'agents' ? 'agents' : 'memory'
+  const saved = localStorage.getItem(PANEL_TAB_KEY)
+  return saved === 'agents' || saved === 'meeting' ? saved : 'memory'
 }
 
 function setPanelTab(tab) {
-  panelTab.value = tab === 'agents' ? 'agents' : 'memory'
+  panelTab.value = tab === 'agents' || tab === 'meeting' ? tab : 'memory'
   localStorage.setItem(PANEL_TAB_KEY, panelTab.value)
+  if (panelTab.value === 'meeting') {
+    return
+  }
   if (panelTab.value === 'agents') {
     refreshScheduledAgents()
     refreshConsultations()
@@ -575,7 +613,7 @@ async function refreshTaskPackages() {
   packagesLoading.value = true
   try {
     const [res, workspaceRes] = await Promise.all([
-      listTaskPackages(cid, { limit: 30 }),
+      listTaskPackages(cid, { limit: 60 }),
       getConversationWorkspace(cid).catch(() => null)
     ])
     if (cid !== props.conversationId) return
@@ -625,8 +663,10 @@ function openTaskPackage(pkg) {
   emit('select-terminal', { packageId: pkg.package_id, title: pkg.title })
 }
 
-function openAgentThread(agent, direct = false) {
-  if (agent?.agent_slot_id) emit('select-terminal', { agent, direct })
+function openAgentThread(agent, direct = false, historyPackageId = '') {
+  if (agent?.agent_slot_id) emit('select-terminal', {
+    agent, direct, historyPackageId: agent.last_package_id || historyPackageId
+  })
 }
 
 function setHighlightedAgent(slot) {
@@ -645,6 +685,52 @@ function setHighlightedAgent(slot) {
     }, 8000)
   }
 }
+
+const ACTIVE_PACKAGE_STATES = new Set(['running', 'queued', 'starting', 'pending', 'waiting_decision'])
+
+function packageIsActive(pkg) {
+  return ACTIVE_PACKAGE_STATES.has(String(pkg?.runtime_status || pkg?.status || '').toLowerCase())
+}
+
+function packageStateLabel(pkg) {
+  const status = String(pkg?.runtime_status || pkg?.status || '').toLowerCase()
+  if (status === 'running') return '执行中'
+  if (status === 'queued') return '排队中'
+  if (status === 'starting') return '启动中'
+  if (status === 'pending') return '等待中'
+  if (status === 'waiting_decision') return '待决策'
+  if (status === 'completed' || status === 'done') return '已完成'
+  if (status === 'failed' || status === 'error') return '失败'
+  if (status === 'cancelled' || status === 'canceled') return '已取消'
+  if (status === 'idle') return '空闲'
+  return status || '空闲'
+}
+
+// A package belongs under the CLI that is running it now, or failing that,
+// under the CLI that most recently ran it.  taskPackages is already sorted
+// newest-first by the server, so the first match per slot is the latest;
+// only an actively-running package may replace it.
+const scheduledAgentRows = computed(() => {
+  const slots = new Set((scheduledAgents.value || []).map((agent) => String(agent?.agent_slot_id || '')))
+  const bySlot = new Map()
+  for (const pkg of taskPackages.value || []) {
+    const slot = String(pkg?.agent_slot_id || '').trim()
+    if (!slot || !slots.has(slot)) continue
+    const previous = bySlot.get(slot)
+    if (!previous || (!packageIsActive(previous) && packageIsActive(pkg))) {
+      bySlot.set(slot, pkg)
+    }
+  }
+  return (scheduledAgents.value || []).map((agent) => ({
+    agent,
+    pkg: bySlot.get(String(agent?.agent_slot_id || '')) || null
+  }))
+})
+
+const otherTaskPackages = computed(() => {
+  const visible = new Set(scheduledAgentRows.value.map(({ agent, pkg }) => agent.last_package_id || pkg?.package_id))
+  return taskPackages.value.filter(pkg => !visible.has(pkg.package_id))
+})
 
 function agentStateLabel(agent) {
   const status = String(agent?.status || '').toLowerCase()
@@ -1685,6 +1771,9 @@ onUnmounted(() => {
   gap: 9px;
   min-height: 52px;
 }
+.agent-entry { margin-bottom: 8px; }
+.agent-entry .agent-card { margin-bottom: 8px; }
+.dispatch-trash { display: flex; justify-content: flex-end; margin-top: 8px; }
 .dispatch-card-copy { display: grid; gap: 4px; min-width: 0; }
 .dispatch-card-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .dispatch-card-input {

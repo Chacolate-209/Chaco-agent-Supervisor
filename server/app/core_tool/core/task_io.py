@@ -607,31 +607,6 @@ def normalize_confirmed_task_package(
     return package
 
 
-def _infer_package_deliverables(query: str) -> List[str]:
-    text = str(query or "").strip()
-    if not text:
-        return []
-    lowered = text.lower()
-    if any(
-        m in lowered
-        for m in (
-            "工作区",
-            "workspace",
-            "草稿",
-            "markdown",
-            ".md",
-            "写入",
-            "写到",
-            "生成文件",
-            "通知",
-            "日报",
-            "报告",
-        )
-    ):
-        return ["在工作区产出约定文件/草稿，路径可用且可继续修改"]
-    return [f"完成并交付与以下目标对应的成果：{_truncate_text(text, 160)}"]
-
-
 _GENERIC_CRITERIA_MARKERS = (
     "满足 user_goal",
     "满足目标",
@@ -648,16 +623,6 @@ def _success_criteria_is_generic(values: List[str]) -> bool:
     if not texts:
         return True
     return all(any(marker in text for marker in _GENERIC_CRITERIA_MARKERS) for text in texts)
-
-
-def _infer_package_success_criteria(query: str) -> List[str]:
-    text = str(query or "").strip()
-    if not text:
-        return ["满足 user_goal 与 requirements"]
-    return [
-        "产出与 user_goal 对应的成果；如用户指定了形式、格式或路径，应符合该约定",
-        "结果可打开、阅读或实际使用；无法满足的要求需明确列出，不得声称完成",
-    ]
 
 
 def build_default_confirmed_task_package(
@@ -692,11 +657,11 @@ def build_default_confirmed_task_package(
         "user_goal": q,
         "functional_scope": "",
         "background": "\n".join(background_parts).strip(),
-        "requirements": [q] if q else [],
+        "requirements": [],
         "scope": {"in_scope": [], "out_of_scope": []},
-        "materials": deduped_materials[:20],        "deliverables": _infer_package_deliverables(q),
-        "success_criteria": _infer_package_success_criteria(q),
-        "success_criteria_source": "generic_fallback",
+        "materials": deduped_materials[:20],
+        "deliverables": [],
+        "success_criteria": [],
         "constraints": [],
         "assumptions": [],
         "open_questions": [],
@@ -734,16 +699,7 @@ def merge_confirmed_task_package(
             materials.append({"path": name, "summary": "主管调度阶段选入的相关文件"})
             existing.add(name)
         package["materials"] = materials[:20]
-    if not package.get("deliverables"):
-        package["deliverables"] = _infer_package_deliverables(
-            str(package.get("user_goal") or fallback_query or "")
-        )
-    if not package.get("success_criteria"):
-        package["success_criteria"] = _infer_package_success_criteria(
-            str(package.get("user_goal") or fallback_query or "")
-        )
-        package["success_criteria_source"] = "generic_fallback"
-    elif not package.get("success_criteria_source"):
+    if not package.get("success_criteria_source"):
         package["success_criteria_source"] = (
             "generic" if _success_criteria_is_generic(package["success_criteria"])
             else "provided"

@@ -3,7 +3,7 @@
     <summary>
       <span>
         <strong>高级聊天表述</strong>
-        <small>人设、普通聊天、主动聊天与情绪表达</small>
+        <small>人设、主动聊天与情绪表达</small>
       </span>
       <span class="summary-state">{{ loading ? '加载中' : saving ? '保存中' : '展开' }}</span>
     </summary>
@@ -13,10 +13,6 @@
         <label class="expression-field expression-field--wide">
           <span>主体人设</span>
           <textarea v-model="form.basePersona" rows="4" :disabled="loading || saving"></textarea>
-        </label>
-        <label class="expression-field">
-          <span>普通聊天方式</span>
-          <textarea v-model="form.basicMode" rows="5" :disabled="loading || saving"></textarea>
         </label>
         <label class="expression-field">
           <span>主动聊天方式</span>
@@ -55,7 +51,6 @@ const notice = ref('')
 const fullConfig = ref({})
 const form = reactive({
   basePersona: '',
-  basicMode: '',
   proactiveMode: '',
   moodStatesJson: '{}'
 })
@@ -72,7 +67,6 @@ const applyConfig = (config) => {
   const value = clone(config)
   fullConfig.value = value
   form.basePersona = String(value?.base_persona?.core || '')
-  form.basicMode = String(value?.chat_modes?.basic || '')
   form.proactiveMode = String(value?.chat_modes?.proactive || '')
   form.moodStatesJson = JSON.stringify(value?.mood_states || {}, null, 2)
 }
@@ -108,9 +102,9 @@ const saveConfig = async () => {
     payload.base_persona = { ...(payload.base_persona || {}), core: String(form.basePersona || '').trim() }
     payload.chat_modes = {
       ...(payload.chat_modes || {}),
-      basic: String(form.basicMode || '').trim(),
       proactive: String(form.proactiveMode || '').trim()
     }
+    delete payload.chat_modes.basic
     payload.mood_states = moodStates
     const data = await saveChatExpressionConfig(payload)
     applyConfig(data?.config || payload)

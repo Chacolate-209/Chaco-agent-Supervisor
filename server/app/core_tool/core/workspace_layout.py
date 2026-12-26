@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Dict
 
 from server.app.core_tool.core.global_params import CHACO_SUPERVISOR_DIR, DATA_PATH
+from server.app.core_tool.core.chaco_workspace import tasks_root
 
 
 def _safe_segment(value: Any, *, fallback: str = "task") -> str:
@@ -22,17 +23,18 @@ def ensure_workspace(root: Path | str) -> Path:
         workspace / "materials",
         workspace / "work",
         workspace / "results",
-        workspace / "_tasks",
     ):
         path.mkdir(parents=True, exist_ok=True)
+    tasks_root(workspace, create=True)
     return workspace
 
 
 def ensure_supervisor_workspace(root: Path | str | None = None) -> Path:
     """Return the supervisor's fixed material area root.
 
-    Only ``materials`` is created.  ``work/results/_tasks`` were leftovers from
-    the old layout and must not exist here: this directory holds reference
+    Only ``materials`` is created.  The old ``work`` / ``results`` / task
+    subdirectories were leftovers from the old layout and must not exist here:
+    this directory holds reference
     material for the supervisor/Toolkit, never task output.
     """
     workspace = Path(root or CHACO_SUPERVISOR_DIR).expanduser().resolve()

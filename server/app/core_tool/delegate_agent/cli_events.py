@@ -10,6 +10,8 @@ import json
 import re
 import threading
 import time
+import uuid
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Callable, Dict, List
 
@@ -17,6 +19,8 @@ from server.app.core_tool.core.global_params import DATA_PATH
 
 
 _MAX_EVENT_TEXT = 12_000
+_DESKTOP_PET_SCOPES = {"intact_delegate", "intact_consult", "intact_audit"}
+_pet_turn = ContextVar("desktop_pet_turn", default=None)
 _SECRET_RE = re.compile(
     r"(?i)\b(api[_-]?key|access[_-]?token|auth(?:orization)?|secret|password)\b(\s*[:=]\s*)([^\s'\"`]+)"
 )
@@ -32,10 +36,42 @@ class CliRunEventStore:
         # stdout arrives in arbitrary chunks; keep a per-channel tail so a JSON
         # line is emitted whole instead of being split across transcript events.
         self._tail: Dict[tuple, str] = {}
+        self._celebrations: Dict[str, Dict[str, Any]] = {}
+
+    def begin_pet_turn(self, conversation_id: str):
+        return _pet_turn.set({"conversation_id": conversation_id, "runs": {}})
+
+    def end_pet_turn(self, token, *, completed: bool) -> None:
+        turn = _pet_turn.get()
+        _pet_turn.reset(token)
+        if not completed or not turn:
+            return
+        with self._lock:
+            runs = list(turn["runs"].values())
+            providers = sorted({run["provider"] for run in runs})
+            if len(providers) < 2 or any(run["status"] != "completed" for run in runs):
+                return
+            now = time.time()
+            self._celebrations = {
+                key: notice for key, notice in self._celebrations.items()
+                if notice["timestamp"] >= now - 60
+            }
+            self._celebrations[turn["conversation_id"]] = {
+                "id": uuid.uuid4().hex, "providers": providers, "timestamp": now,
+            }
+
+    def recent_pet_celebration(self, conversation_id: str) -> Dict[str, Any]:
+        with self._lock:
+            notice = self._celebrations.get(conversation_id)
+            return dict(notice) if notice and notice["timestamp"] >= time.time() - 60 else {}
 
     def start(self, run_id: str, *, scope: str, provider: str = "", metadata: Dict[str, Any] | None = None) -> None:
         key = self._validate_run_id(run_id)
         with self._lock:
+            turn = _pet_turn.get()
+            if turn and scope in _DESKTOP_PET_SCOPES and provider:
+                if (metadata or {}).get("conversation_id") == turn["conversation_id"]:
+                    turn["runs"][key] = {"provider": provider, "status": "running"}
             self._events_path(key).parent.mkdir(parents=True, exist_ok=True)
             meta_path = self._meta_path(key)
             if not meta_path.exists():
@@ -114,7 +150,7 @@ class CliRunEventStore:
         payload["normalized_type"] = normalized
         if normalized in {"final", "error", "status"}:
             self._flush_tail(run_id)
-        return self.append(
+        event = self.append(
             run_id,
             event_type="lifecycle",
             channel="system",
@@ -122,6 +158,12 @@ class CliRunEventStore:
             status=status,
             extra=payload,
         )
+        turn = _pet_turn.get()
+        if turn and status in {"completed", "failed", "cancelled"}:
+            with self._lock:
+                if run_id in turn["runs"]:
+                    turn["runs"][run_id]["status"] = status
+        return event
 
     def _flush_tail(self, run_id: str) -> None:
         key = self._validate_run_id(run_id)
@@ -201,6 +243,34 @@ class CliRunEventStore:
         except (OSError, TypeError, ValueError):
             return {}
         return payload if isinstance(payload, dict) else {}
+
+    def recent_completion(self, run_id: str, *, since: float) -> Dict[str, Any]:
+        """Read the tail of a transcript for desktop notifications."""
+        try:
+            path = self._events_path(self._validate_run_id(run_id))
+            with path.open("rb") as handle:
+                handle.seek(0, 2)
+                offset = max(0, handle.tell() - 128 * 1024)
+                handle.seek(offset)
+                if offset:
+                    handle.readline()
+                lines = handle.read(128 * 1024).splitlines()
+            for line in reversed(lines):
+                try:
+                    event = json.loads(line)
+                except (ValueError, UnicodeError):
+                    continue
+                if not isinstance(event, dict):
+                    continue
+                if float(event.get("timestamp") or 0) < since:
+                    break
+                if event.get("normalized_type") == "final" and event.get("status") == "completed":
+                    return event
+                if event.get("status") in {"failed", "cancelled"}:
+                    break
+        except (OSError, ValueError):
+            pass
+        return {}
 
     @staticmethod
     def _validate_run_id(run_id: str) -> str:

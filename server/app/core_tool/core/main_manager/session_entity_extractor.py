@@ -36,7 +36,7 @@ from server.app.core_tool.core.main_manager.memory_identity import (
 logger = logging.getLogger(__name__)
 
 WORKING_MEMORY_PROMPT = """
-你是事实型会话记忆抽取器。请理解对话和会话短期记忆，把值得跨会话复用的信息拆成独立事实。
+你是事实型会话记忆抽取器。请理解对话原文，把值得跨会话复用的信息拆成独立事实。
 
 只输出 JSON 对象，不要输出 Markdown 或说明：
 {"facts":[
@@ -46,8 +46,7 @@ WORKING_MEMORY_PROMPT = """
     "text":"一句完整、自足、可独立理解的事实",
     "evidence":"支持该事实的来源原文连续片段",
     "subject":"事实主语，通常是用户",
-    "source":"user_dialogue|conversation_memory",
-    "memory_id":"可选，仅 source=conversation_memory 时填写输入中的 M-编号",
+    "source":"user_dialogue",
     "conversation":"可选，仅多会话批次时填会话标识",
     "locator":"可选，仅 resource：路径、URL 或可定位标题",
     "entities":[
@@ -64,13 +63,13 @@ WORKING_MEMORY_PROMPT = """
 5. “用户/我”统一写为实体名“用户”。事件中的命名人物、地点、组织、产品可以列出；时间、数量、情绪和颜色不单独建实体。
 6. name 保留事实里的称呼，不自行扩写成所谓标准全称；description 应帮助区分同名实体，不要只写“用户提到的人/地点”。aliases 只有原文明确表达“又名、简称、也叫”时才填写，否则输出空数组。
 7. source=user_dialogue 时，evidence 必须是抽取范围内用户原话的连续片段。助手对话只用于理解上下文，不能作为用户事实证据。
-8. 输入可能含有 [AI 维护的会话短期记忆]。只有确实值得长期复用的内容才可抽取；此时 source 必须写 conversation_memory，memory_id 必须照抄对应 M-编号，evidence 必须来自该条短期记忆。它表示 AI 认为有意义的候选判断，不等于用户确认；涉及用户偏好时只能作为弱候选事实。
+8. 输入只有对话消息；不得从助手回复中抽取用户事实，也不要把助手建议当作已确认内容。
 9. preference 只保留跨任务仍成立的明确偏好、约束、沟通/交付习惯和稳定工作方式。必须能从原话中找到“以后、每次、统一、默认、规范、标准、模板要求、长期偏好”等稳定性依据，或用户明确表达喜欢、讨厌、习惯。不要因为一句命令用了“必须、要求、需要”就推断它是长期规范。
 10. resource 只记“以后要找回什么、在哪里、为何要找回”，不复制资料正文；resource 必须填写 locator。
 11. 不保存寒暄、普通问答、界面点击、临时调试指令、聊天摘要、完整执行日志或一次任务里的执行参数。像“这次把第三页字号改成18号”“先把按钮换成蓝色”属于当前任务指令，即使模型能理解其局部目的也不进入长期事实。只有用户明确说明这是规范、模板要求或跨任务偏好时，才记录抽象后的规范本身；不得猜测修改原因或从一次成功结果反推规范。
 12. 同一批 facts 内先去重；同一主体、同一关系、同一对象只保留一条更完整的表达。
-13. 不要输出 kind、type、memory_role、role、category、attributes、predicate/value、status、confidence 或其他业务 ID；只使用上述契约里的字段（domain、subcategory、text、evidence、subject、source、memory_id、conversation、locator、entities）和 memory_id。
-14. [上下文] 只用于理解指代和语气；事实只能来自 [抽取范围] 内的用户消息或明确列出的会话短期记忆。
+13. 不要输出 kind、type、memory_role、role、category、attributes、predicate/value、status、confidence 或其他业务 ID；只使用上述契约里的字段（domain、subcategory、text、evidence、subject、source、conversation、locator、entities）。
+14. [上下文] 只用于理解指代和语气；事实只能来自 [抽取范围] 内的用户消息。
 15. 多会话批次中，每条 fact 必须填写 conversation，且只能使用输入中出现的会话标识；单会话批次可省略。
 16. 输入会给出当前时间和每条消息时间。相对时间应尽量换算；消息时间不是来源原文，不能写进 evidence。
 
@@ -619,19 +618,10 @@ class WorkingMemoryManager:
         )
         context = list(conversation.get("messages") or [])[:first_index]
         context = context[-(self.context_turns * 2):] if self.context_turns else []
-        try:
-            from server.app.core_tool.core.main_manager.conversation_memory import (
-                conversation_memory_store,
-            )
-
-            memory_entries = conversation_memory_store.pending_for_extraction(conversation_id)
-        except Exception:
-            memory_entries = []
         return {
             "conversation_id": conversation_id,
             "messages": selected,
             "context": context,
-            "conversation_memory": memory_entries,
         }
 
     def _select_batch_locked(self) -> Optional[List[Dict[str, Any]]]:
@@ -707,18 +697,6 @@ class WorkingMemoryManager:
                 try:
                     extracted = self._extract_units(units)
                     self._commit_extracted_facts(extracted)
-                    try:
-                        from server.app.core_tool.core.main_manager.conversation_memory import (
-                            conversation_memory_store,
-                        )
-
-                        for unit in units:
-                            conversation_memory_store.mark_extracted(
-                                unit.get("conversation_id"),
-                                list(unit.get("conversation_memory") or []),
-                            )
-                    except Exception:
-                        logger.debug("conversation memory extraction watermark failed", exc_info=True)
                 except Exception:
                     failed = True
                     logger.exception("Batch working-memory extraction failed")
@@ -793,34 +771,8 @@ class WorkingMemoryManager:
             self._persist_extraction_pool()
 
         try:
-            try:
-                from server.app.core_tool.core.main_manager.conversation_memory import (
-                    conversation_memory_store,
-                )
-
-                memory_snapshot = conversation_memory_store.pending_for_extraction(
-                    normalized_conversation
-                )
-            except Exception:
-                memory_snapshot = []
-            if memory_snapshot:
-                extracted = self._extract_items(
-                    pending,
-                    normalized_conversation,
-                    conversation_memory=memory_snapshot,
-                )
-            else:
-                # Preserve the long-standing two-argument hook for extensions
-                # and tests when there is no short-term memory to contribute.
-                extracted = self._extract_items(pending, normalized_conversation)
+            extracted = self._extract_items(pending, normalized_conversation)
             self._commit_extracted_facts(extracted)
-            try:
-                conversation_memory_store.mark_extracted(
-                    normalized_conversation,
-                    memory_snapshot,
-                )
-            except Exception:
-                logger.debug("conversation memory extraction watermark failed", exc_info=True)
         except Exception:
             logger.exception("Working-memory flush failed: %s", normalized_conversation)
             with self._lock:
@@ -1197,7 +1149,6 @@ class WorkingMemoryManager:
         rendered_parts: List[str] = [f"[当前时间] {now_iso}"]
         user_evidence_by_conversation: Dict[str, List[str]] = {}
         source_messages_by_conversation: Dict[str, List[Dict[str, str]]] = {}
-        memory_evidence_by_conversation: Dict[str, Dict[str, Dict[str, str]]] = {}
         observed_at_by_conversation: Dict[str, str] = {}
         unit_ids: List[str] = []
         for unit in units:
@@ -1246,24 +1197,6 @@ class WorkingMemoryManager:
                     "role": "user",
                     "text": text,
                 })
-            memory_entries: Dict[str, Dict[str, str]] = {}
-            for item in unit.get("conversation_memory") or []:
-                if not isinstance(item, dict):
-                    continue
-                memory_id = str(item.get("memory_id") or "").strip()
-                text = str(item.get("text") or "").strip()
-                if memory_id and text:
-                    memory_entries[memory_id] = {
-                        "memory_id": memory_id,
-                        "text": text,
-                        "content_hash": str(item.get("content_hash") or ""),
-                    }
-            if memory_entries:
-                memory_evidence_by_conversation[conversation_id] = memory_entries
-                rendered_parts.append("[AI 维护的会话短期记忆，仅作候选来源，不代表用户确认]")
-                rendered_parts.append(f"[会话 {conversation_id}]")
-                for item in memory_entries.values():
-                    rendered_parts.append(f"memory [{item['memory_id']}]: {item['text']}")
 
         rendered = "\n".join(rendered_parts)
         prompt = WORKING_MEMORY_PROMPT.replace("{text}", rendered)
@@ -1330,77 +1263,42 @@ class WorkingMemoryManager:
                 evidence,
                 user_evidence_by_conversation.get(conversation_id) or [],
             )
-            requested_source = str(raw.get("source") or "").strip().lower()
-            memory_id = str(raw.get("memory_id") or "").strip()
-            memory_entries = memory_evidence_by_conversation.get(conversation_id) or {}
-            memory_entry = memory_entries.get(memory_id)
-            if evidence_origin == "user" and requested_source != "conversation_memory":
-                raw["evidence_origin"] = "user"
-                raw["evidence_level"] = "stated"
-                raw["source_type"] = "user_message"
-                raw["source_ref"] = conversation_id
-                normalized_evidence = self._normalize_item_key_part(evidence)
-                matching_messages = []
-                for message in source_messages_by_conversation.get(conversation_id) or []:
-                    normalized_message = self._normalize_item_key_part(message.get("text"))
-                    if normalized_evidence and normalized_message and (
-                        normalized_evidence in normalized_message
-                        or normalized_message in normalized_evidence
-                    ):
-                        matching_messages.append(message)
-                if matching_messages:
-                    raw = self._complete_extracted_fact_payload(
-                        raw,
-                        source_context=str(matching_messages[0].get("text") or ""),
-                    )
-                raw["source_message_refs"] = [
-                    {
-                        "conversation_id": item.get("conversation_id") or conversation_id,
-                        "message_id": item.get("message_id") or "",
-                        "role": "user",
-                    }
-                    for item in matching_messages[:4]
-                ]
-                raw["evidence_snapshot"] = [
-                    {
-                        "message_id": item.get("message_id") or "",
-                        "role": "user",
-                        "text": item.get("text") or "",
-                    }
-                    for item in matching_messages[:4]
-                ]
-            else:
-                if memory_entry is None:
-                    normalized_evidence = self._normalize_item_key_part(evidence)
-                    matches = [
-                        item for item in memory_entries.values()
-                        if normalized_evidence
-                        and normalized_evidence in self._normalize_item_key_part(item.get("text"))
-                    ]
-                    memory_entry = matches[0] if len(matches) == 1 else None
-                    if memory_entry is not None:
-                        memory_id = memory_entry["memory_id"]
-                if memory_entry is None:
-                    continue
-                normalized_evidence = self._normalize_item_key_part(evidence)
-                normalized_memory = self._normalize_item_key_part(memory_entry.get("text"))
-                if not normalized_evidence or normalized_evidence not in normalized_memory:
-                    continue
-                raw["memory_id"] = memory_id
-                raw["evidence_origin"] = "assistant"
-                raw["evidence_level"] = "weak"
-                raw["source_type"] = "conversation_memory"
-                raw["source_ref"] = f"conversation:{conversation_id}|memory_entry:{memory_id}"
-                raw["source_message_refs"] = [{
-                    "conversation_id": conversation_id,
-                    "memory_id": memory_id,
-                    "role": "assistant_memory",
-                }]
-                raw["evidence_snapshot"] = [{
-                    "memory_id": memory_id,
-                    "role": "assistant_memory",
-                    "text": memory_entry.get("text") or "",
-                }]
+            if evidence_origin != "user":
+                continue
+            raw["evidence_origin"] = "user"
+            raw["evidence_level"] = "stated"
+            raw["source_type"] = "user_message"
+            raw["source_ref"] = conversation_id
+            normalized_evidence = self._normalize_item_key_part(evidence)
+            matching_messages = []
+            for message in source_messages_by_conversation.get(conversation_id) or []:
+                normalized_message = self._normalize_item_key_part(message.get("text"))
+                if normalized_evidence and normalized_message and (
+                    normalized_evidence in normalized_message
+                    or normalized_message in normalized_evidence
+                ):
+                    matching_messages.append(message)
+            if matching_messages:
+                raw = self._complete_extracted_fact_payload(
+                    raw,
+                    source_context=str(matching_messages[0].get("text") or ""),
+                )
+            raw["source_message_refs"] = [
+                {
+                    "conversation_id": item.get("conversation_id") or conversation_id,
+                    "message_id": item.get("message_id") or "",
+                    "role": "user",
+                }
+                for item in matching_messages[:4]
+            ]
+            raw["evidence_snapshot"] = [
+                {
+                    "message_id": item.get("message_id") or "",
+                    "role": "user",
+                    "text": item.get("text") or "",
+                }
+                for item in matching_messages[:4]
+            ]
             observed_at = observed_at_by_conversation.get(conversation_id) or now
             item_date = str(observed_at)[:10] if str(observed_at)[:10].count("-") == 2 else now[:10]
             item = self._normalize_item(
@@ -1478,26 +1376,13 @@ class WorkingMemoryManager:
         self,
         messages: List[Dict[str, Any]],
         conversation_id: str,
-        *,
-        conversation_memory: Optional[List[Dict[str, str]]] = None,
     ) -> List[Dict[str, Any]]:
         """Compatibility wrapper for manual/synchronous extraction."""
-        memory_entries = conversation_memory
-        if memory_entries is None:
-            try:
-                from server.app.core_tool.core.main_manager.conversation_memory import (
-                    conversation_memory_store,
-                )
-
-                memory_entries = conversation_memory_store.pending_for_extraction(conversation_id)
-            except Exception:
-                memory_entries = []
         return self._extract_units([
             {
                 "conversation_id": conversation_id,
                 "messages": list(messages or []),
                 "context": [],
-                "conversation_memory": memory_entries,
             }
         ])
 

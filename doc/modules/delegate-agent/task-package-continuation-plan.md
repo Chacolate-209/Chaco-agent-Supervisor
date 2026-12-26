@@ -69,7 +69,7 @@
 ## 目标文件结构
 
 ```text
-data/chaco/supervisor/_tasks/<package_id>/
+<会话工作区>/.chaco/tasks/<package_id>/
   TASK.md                         # 稳定的完整任务描述
   CURRENT_TURN.md                 # 当前轮增量要求，原子替换
   work_notes.md                   # 少量、可复用、经证据支持的工作记录

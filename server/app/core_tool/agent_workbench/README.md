@@ -22,7 +22,7 @@ data/chaco/agent/<agent_id>/
   materials/
   work/
   results/
-  _tasks/
+  .chaco/tasks/
 ```
 
 同一角色的协调器和所有下游 CLI 共用这一个目录。主管模式的协调器和所有下游 CLI 则统一使用 `data/chaco/supervisor/`。

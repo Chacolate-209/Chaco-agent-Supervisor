@@ -78,7 +78,6 @@ public class HomeFragment extends Fragment {
     private EditText messageEditText;
     private View sendButton;
     private FloatingActionButton newConversationButton;
-    private FloatingActionButton modeToggleButton;
     private FloatingActionButton clearHistoryButton; // 改为Button类型
     private FloatingActionButton historySelectButton; // 改为Button类型
     private RecyclerView chatRecyclerView;
@@ -89,7 +88,6 @@ public class HomeFragment extends Fragment {
     private TextView titleText;
     private TextView connectionStatusText;
     private View connectionStatusDot;
-    private int chatMode = 1;
     
     // 添加消息去重的Set
     private Set<String> displayedMessages = new HashSet<>();
@@ -196,17 +194,10 @@ public class HomeFragment extends Fragment {
         titleText = rootView.findViewById(R.id.titleText);
         connectionStatusText = rootView.findViewById(R.id.connectionStatusText);
         connectionStatusDot = rootView.findViewById(R.id.connectionStatusDot);
-        modeToggleButton = rootView.findViewById(R.id.modeToggleButton);
         newConversationButton = rootView.findViewById(R.id.newConversationButton);
         clearHistoryButton = rootView.findViewById(R.id.clearHistoryButton);
         historySelectButton = rootView.findViewById(R.id.historySelectButton);
         setConnectionStatus(R.string.chat_status_connecting, R.color.ai_warning);
-        updateModeButtonText();
-        modeToggleButton.setOnClickListener(v -> {
-            chatMode = (chatMode == 0) ? 1 : 0;
-            updateModeButtonText();
-            showModeChangedDialog();
-        });
 
         // 会话入口：新建、切换、清空都走服务端，不再维护本地聊天日志。
         newConversationButton.setOnClickListener(v -> createNewConversation());
@@ -966,33 +957,6 @@ private void clearTodayHistory() {
             }
         });
     }
-    private void updateModeButtonText() {
-        Context context = requireContext();
-        if (chatMode == 0) {
-            // 聊天模式 - 使用聊天图标
-            titleText.setText(R.string.chat_mode_standard);
-            messageEditText.setHint(R.string.chat_input_hint_standard);
-            modeToggleButton.setImageResource(android.R.drawable.ic_menu_edit);
-            modeToggleButton.setBackgroundTintList(ColorStateList.valueOf(
-                    ContextCompat.getColor(context, R.color.ai_primary_container)
-            ));
-            modeToggleButton.setImageTintList(ColorStateList.valueOf(
-                    ContextCompat.getColor(context, R.color.ai_primary)
-            ));
-        } else {
-            // 任务模式 - 使用任务图标
-            titleText.setText(R.string.chat_mode_task);
-            messageEditText.setHint(R.string.chat_input_hint_task);
-            modeToggleButton.setImageResource(android.R.drawable.ic_menu_agenda);
-            modeToggleButton.setBackgroundTintList(ColorStateList.valueOf(
-                    ContextCompat.getColor(context, R.color.ai_secondary_container)
-            ));
-            modeToggleButton.setImageTintList(ColorStateList.valueOf(
-                    ContextCompat.getColor(context, R.color.ai_secondary_variant)
-            ));
-        }
-    }
-
     private void setConnectionStatus(int textRes, int colorRes) {
         if (!isAdded() || connectionStatusText == null || connectionStatusDot == null) {
             return;
@@ -1000,19 +964,6 @@ private void clearTodayHistory() {
         int color = ContextCompat.getColor(requireContext(), colorRes);
         connectionStatusText.setText(textRes);
         connectionStatusDot.setBackgroundTintList(ColorStateList.valueOf(color));
-    }
-
-    private void showModeChangedDialog() {
-        boolean taskMode = chatMode == 1;
-        new AlertDialog.Builder(requireContext())
-                .setTitle(taskMode
-                        ? R.string.chat_mode_dialog_task_title
-                        : R.string.chat_mode_dialog_chat_title)
-                .setMessage(taskMode
-                        ? R.string.chat_mode_dialog_task_message
-                        : R.string.chat_mode_dialog_chat_message)
-                .setPositiveButton(R.string.chat_mode_dialog_confirm, null)
-                .show();
     }
 
   // 修改后的加载今天历史记录的方法，带回调避免重复欢迎消息
@@ -1126,7 +1077,7 @@ private void loadTodayHistoryWithCallback() {
                 ApiService service = ApiClient.getApiService(requireContext());
                 
                 // 会话由服务端保存；手机只负责显示。
-                service.sendMessage(new ChatRequest(message, chatMode, clientId, currentConversationId)).enqueue(new Callback<ResponseBody>() {
+                service.sendMessage(new ChatRequest(message, clientId, currentConversationId)).enqueue(new Callback<ResponseBody>() {
                     @Override
                     public void onResponse(Call<ResponseBody> call, Response<ResponseBody> response) {
                         // Chat response is delivered via SSE, so keep the indicator until we receive `type=message`.

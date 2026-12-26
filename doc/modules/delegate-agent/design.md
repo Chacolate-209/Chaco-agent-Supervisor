@@ -112,7 +112,7 @@ B 拒绝自动登记 | B 返回 auto_register_disabled | A 仍保留 B | 双向�
 
 ```text
 字段 | 说明
-task_dir | data/chaco/supervisor/_tasks/<package_id>/
+task_dir | <会话工作区>/.chaco/tasks/<package_id>/
 task_path | 稳定完整任务 `TASK.md`
 current_turn_path | 本轮增量 `CURRENT_TURN.md`
 request_json_path | `turns/<turn_id>/request.json`

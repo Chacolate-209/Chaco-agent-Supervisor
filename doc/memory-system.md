@@ -33,15 +33,16 @@
               (项目图谱)       └─用户纠错或显式加入偏好记忆──► preference confirmed
 
                          ┌──────────────── 读取 ────────────────┐
-memory_search(query, domain?, subcategory?)
-  → 0-3 个子查询
-  → 只召回 memory_facts，按 domain/subcategory 过滤
+memory_search(query)
+  → 0-4 个子问题（domain/subcategory 只作排序提示，不作硬过滤）
+  → 只召回 memory_facts
   → 事实命中后扩展实体图
   → 去重 + LLM summary/selection
   → memory block → 回答或任务包
 
-memory_timeline(date/start_date/end_date, sources)
-  → 结构化生活数据 + 跨会话对话原话
+memory_timeline(query, range?)
+  → 内部规划日期范围、时间具体程度、关键词、时刻和记录类型
+  → 账目 / 日程 / 饮食 / 位置 + 对话原话
   → 按时间返回记录，不做语义排序
 ```
 
@@ -191,7 +192,7 @@ memory_fact ──► fact_entity_links ──► entity(name, description, alia
 
 ## 6. 检索链路
 
-入口：主管工具 `memory_search` → `KnowledgeAgent`（`server/app/core_tool/knowledge_agent/`）；`memory_timeline` 是独立时间查询。
+入口：主管工具 `memory_search` → `KnowledgeAgent`（`server/app/core_tool/knowledge_agent/`）；`memory_timeline` 是独立时间查询。`memory_search` 不按时间过滤事实；`memory_timeline` 由内部判断时间强弱：明确时间段查全部会话，模糊时间默认当前会话。
 
 ### 6.1 意图与选层
 
@@ -254,14 +255,13 @@ query_focus | 本次最相关的 2 条摘要
 会话续接 | 使用当前 conversation history，不再维护关键词 RecentWorkContext 副本
 ```
 
-Scout 推荐个人记忆时，主管调用 `memory_search`；它只查事实和实体图。历史会话和结构化数据由 `memory_timeline` 按日期查询；working 不再混入事实检索，当前会话短期状态由 `session_memory` 和现有会话上下文负责。执行器收到的是已确认任务包约束、当前项目护栏和全局工作约束；未删除、未忽略的经验节点默认可参与经验卡召回。
+Scout 推荐个人记忆时，主管调用 `memory_search`；它只查事实和实体图，历史性的 domain/subcategory 只是排序提示。历史会话和结构化时间记录由 `memory_timeline` 按日期查询；working 不再混入事实检索。当前会话默认笔记是 `shared/` 里的普通文件（`shared/<conversation_id>.md`），由 `session_memory` 读写并自动带入上下文；较早对话由独立内部压缩层按轮次折叠成摘要（状态为摘要 + 折叠游标），不写进笔记文件。回答路径与压缩层共用 `CHACO_HISTORY_TURNS`（默认 12）作为最近窗口并作为压缩 keep；触发阈值默认比窗口多 6 轮。唤醒推送另存为内部 `wake_pushes.json` 并按系统记录注入，不混入模型笔记。执行器收到的是已确认任务包约束、当前项目护栏和全局工作约束；未删除、未忽略的经验节点默认可参与经验卡召回。
 
 ## 8. 引用与可解释性
 
 ```text
 候选 ≠ 引用 | search_knowledge 返回的所有结果只是候选
-任务模式引用 | 以 final_answer 实际选中的 data_block_ids 为准，并记录实际注入执行任务/首轮规划的轻量记忆
-普通对话引用 | 只记录实际进入 memory_brief 的语义事实；显式空数组表示本轮没用语义事实
+回答引用 | 以 final_answer 实际选中的 data_block_ids 为准，并记录实际注入执行任务/首轮规划的轻量记忆
 实时 | 最终 message SSE 携带 memory_refs
 历史 | 每轮 memory_refs 快照写入 chat_history.memory_refs_json；恢复或切换话题显示该话题最近一轮引用
 界面 | Intact 左侧只显示本轮引用；“全部记忆”弹窗负责搜索、确认、忽略、修改；快照保证回答当时的可解释性，事实卡用一枚 chip 显示强度与有效期，证据短句和来源详情仍待补

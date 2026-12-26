@@ -28,10 +28,15 @@ from server.app.core_tool.core.policy_manifest import (
     task_scope_contract,
     validate_task_scope_contract,
 )
+from server.app.core_tool.core.chaco_workspace import (
+    CHACO_DIRNAME,
+    system_skills_root,
+    tasks_root,
+)
 
 
 PROTOCOL_SKILL_ID = "chaco-delegation-protocol"
-PROTOCOL_VERSION = "7"
+PROTOCOL_VERSION = "11"
 
 #: Full per-turn records kept per package; older turns keep only their results.
 TURN_RETENTION = 20
@@ -183,17 +188,6 @@ def render_task_markdown(package_id: str, contract: Dict[str, Any], state: Optio
     question = state.get("question") or {}
     if question:
         lines.extend(["", "## 待决策", _text(question.get("question"))])
-    audit = state.get("audit") or {}
-    if audit:
-        verdict = "待复核" if audit.get("stale") else _text(audit.get("status"))
-        lines.extend(["", "## 最近审计", f"{verdict} · 轮次 {_text(audit.get('turn_id'))}", _text(audit.get("summary"))])
-        findings = [
-            " · ".join(
-                part for part in (_text(item.get(key))[:240] for key in ("path", "problem", "evidence", "fix", "verification")) if part
-            )
-            for item in (audit.get("issues") or [])[:6] if isinstance(item, dict)
-        ]
-        _render_list(lines, "审计待修（复审通过后关闭）", findings)
     return "\n".join(lines).strip() + "\n"
 
 
@@ -225,8 +219,8 @@ def render_turn_markdown(
             _text(query) or "按 TASK.md 完成尚未完成的任务。",
             "",
             "## 读取规则",
-            "- 本轮以本文件为增量指令，完整目标和边界以 `TASK.md` 为准。",
-            "- 先读同一任务包的 `TASK.md`，以文件中的当前状态为准。",
+            "- 本轮以本文件为增量指令；完整目标和边界以 `TASK.md` 为准，需要时再读。",
+            "- 如果本会话刚执行过其他任务包，不要把那个包的目标或产物带进本轮。",
     ]
     recent = recent_turns if isinstance(recent_turns, list) else []
     if recent:
@@ -365,7 +359,7 @@ class StableTaskPackageStore:
 
     @staticmethod
     def _artifact_paths(root: Path, files: Iterable[str]) -> List[str]:
-        workspace = root.parent.parent
+        workspace = root.parent.parent.parent
         paths: List[str] = []
         for value in files:
             path = Path(value)
@@ -374,18 +368,8 @@ class StableTaskPackageStore:
                 try:
                     resolved = candidate.resolve()
                     relative = resolved.relative_to(workspace)
-                    if relative.parts[:1] == ("_tasks",):
-                        if not resolved.is_relative_to(root):
-                            continue
-                        local = resolved.relative_to(root)
-                        if local.parts[:1] in {("materials",), ("queue",)} or "audits" in local.parts:
-                            continue
-                        if local.name in {
-                            "TASK.md", "CURRENT_TURN.md", "package.json", "work_notes.md", "question.json",
-                            "inputs.json", "request.json", "result.json", "artifacts.json", "progress.md",
-                            "node_review.json", "context_usage.json",
-                        }:
-                            continue
+                    if relative.parts[:1] == (CHACO_DIRNAME,):
+                        continue
                     if resolved.is_file():
                         paths.append(relative.as_posix())
                         break
@@ -418,7 +402,7 @@ class StableTaskPackageStore:
                 audit.get("stale")
                 or set(versions) != set(state["artifacts"])
                 or audit.get("contract_version") != _contract_version(metadata.get("contract"))
-                or any(not digest or self._file_version(root.parent.parent / name) != digest
+                or any(not digest or self._file_version(root.parent.parent.parent / name) != digest
                        for name, digest in versions.items())
             )
             state["audit"] = audit
@@ -451,7 +435,7 @@ class StableTaskPackageStore:
                 "package_state": state,
                 "audit_turn_id": turn_id,
                 "artifact_versions": {
-                    name: self._file_version(root.parent / name) for name in state["artifacts"]
+                    name: self._file_version(root.parent.parent / name) for name in state["artifacts"]
                 },
             }
 
@@ -496,9 +480,8 @@ class StableTaskPackageStore:
     @staticmethod
     def _tasks_root(workspace_dir: Path | str) -> Path:
         workspace = Path(workspace_dir).expanduser().resolve()
-        root = (workspace / "_tasks").resolve()
+        root = tasks_root(workspace, create=True)
         root.relative_to(workspace)
-        root.mkdir(parents=True, exist_ok=True)
         return root
 
     @staticmethod
@@ -532,7 +515,7 @@ class StableTaskPackageStore:
 
     def ensure_protocol_skill(self, workspace_dir: Path | str) -> Path:
         workspace = Path(workspace_dir).expanduser().resolve()
-        target = (workspace / "skills" / PROTOCOL_SKILL_ID).resolve()
+        target = (system_skills_root(workspace, create=True) / PROTOCOL_SKILL_ID).resolve()
         target.relative_to(workspace)
         source = self._source_skill_dir()
         source_md = source / "SKILL.md"
@@ -962,7 +945,11 @@ class StableTaskPackageStore:
                     "> 成果名或真实路径 + 用途；只记需要找回或继续使用的成果。\n",
                 )
 
-            copied_materials = self._copy_materials(materials_dir, material_files or [], workspace=root.parent)
+            copied_materials = self._copy_materials(
+                materials_dir,
+                material_files or [],
+                workspace=Path(workspace_dir).expanduser().resolve(),
+            )
             # The latest reference to a source wins; per-turn inputs retain earlier snapshots.
             material_index = {}
             for item in [*copied_materials, *(state.get("materials") or [])]:
@@ -1256,7 +1243,7 @@ class StableTaskPackageStore:
             current_artifacts = self._artifact_paths(root, normalized_files)
             new_artifacts = []
             for name in current_artifacts:
-                path = root.parent.parent / name
+                path = root.parent.parent.parent / name
                 input_version = input_versions.get(str(path))
                 if not input_version or self._file_version(path) != input_version:
                     new_artifacts.append(name)
@@ -1275,13 +1262,13 @@ class StableTaskPackageStore:
             prev_question = next(
                 (row.get("pending_question") for row in next_turns if row.get("turn_id") == wanted_turn), None
             )
-            question = self.read_package_question(root.parent.parent, root.name)
+            question = self.read_package_question(root.parent.parent.parent, root.name)
             if question and prev_question and question["version"] == prev_question.get("version"):
                 outcome = _text(capsule.get("status") or report.get("completion_status") or nested.get("status"))
                 if normalized_status == "completed" and outcome not in {
                     "failed", "blocked", "partial", "needs_user_input", "waiting_decision", "interrupted", "cancelled",
                 }:
-                    if self.clear_package_question(root.parent.parent, root.name):
+                    if self.clear_package_question(root.parent.parent.parent, root.name):
                         question = {}
             if question:
                 state["question"] = (
@@ -1721,4 +1708,3 @@ class StableTaskPackageStore:
 
 
 stable_task_package_store = StableTaskPackageStore()
-

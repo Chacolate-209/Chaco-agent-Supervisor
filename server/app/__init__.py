@@ -84,6 +84,7 @@ def create_app():
     from server.app.views.source_hub import source_hub_bp
     from server.app.views.topic_news import topic_news_bp
     from server.app.views.workspace import workspace_bp
+    from server.app.views.voice_chat import voice_bp
     from server.app.views.children import children_bp
     from server.app.core_tool.delegate_agent.children import (
         start_worker_upload_cleanup_scheduler,
@@ -101,7 +102,7 @@ def create_app():
 
         @app.before_request
         async def handle_preflight():
-            if request.method == "OPTIONS":
+            if request.method == "OPTIONS" and not request.path.startswith("/api/voice-chat/panel/"):
                 response = Response()
                 _apply_cors_headers(response, request.headers.get("Origin", ""))
                 return response
@@ -179,6 +180,9 @@ def create_app():
 
     @app.after_serving
     async def stop_background_services():
+        from server.app.runtime.voice_plugin import voice_plugin
+
+        voice_plugin.stop()
         task_trigger_service.stop_scheduler()
         agent_workbench_service.stop_inbox_cleanup_scheduler()
         agent_workbench_service.stop_role_schedule_scheduler()
@@ -229,6 +233,7 @@ def create_app():
     app.register_blueprint(semantic_memory_bp)
     app.register_blueprint(project_memory_bp)
     app.register_blueprint(workspace_bp)
+    app.register_blueprint(voice_bp)
     app.register_blueprint(source_hub_bp)
     app.register_blueprint(topic_news_bp)
     if is_knowledge_base_enabled():

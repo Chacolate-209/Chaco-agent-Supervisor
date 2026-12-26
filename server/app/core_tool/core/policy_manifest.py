@@ -31,10 +31,10 @@ _SCOPE_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         "retention": "project_archive",
     },
     "conversation_short_term": {
-        "visibility": "current_conversation_supervisor",
+        "visibility": "supervisor_shared_files",
         "writers": ["session_memory_tool"],
-        "promotion_target": "source_labeled_semantic_fact_candidate",
-        "retention": "bounded_conversation_lifecycle",
+        "promotion_target": "none",
+        "retention": "shared_file_lifecycle",
     },
     "task": {
         "visibility": "bound_executor_and_supervisor",
@@ -126,10 +126,10 @@ _POLICIES: List[Dict[str, Any]] = [
     },
     {
         "id": "POL-007",
-        "name": "conversation-memory-is-ai-selected-candidate-context",
-        "applies_to": ["conversation_short_term", "user_global"],
+        "name": "conversation-note-is-not-a-fact-source",
+        "applies_to": ["conversation_short_term"],
         "priority": "protected",
-        "enforcement": "session_memory_tool_and_semantic_memory_pipeline",
+        "enforcement": "session_memory_tool_and_shared_file_area",
     },
 ]
 

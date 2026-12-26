@@ -42,7 +42,8 @@ def test_handshake_is_prompt_text_not_skill() -> None:
         already_bound=False,
     )
     assert "native_session.json" in text
-    assert ".chaco_native_session.json" in text
+    assert ".chaco" in text
+    assert "native_session.json" in text
     assert "SKILL.md" not in text
     assert "Native session handshake" in text
 

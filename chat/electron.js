@@ -2,7 +2,8 @@ const fs = require('fs')
 const path = require('path')
 const { spawn } = require('child_process')
 const { app, BrowserWindow, Menu, ipcMain, globalShortcut, screen, dialog, shell } = require('electron')
-const { getBackendState, startBackend, stopBackend, flushPendingLogsSync } = require('./backendProcess')
+const { getBackendState, startBackend, stopBackend, flushPendingLogsSync, voicePanelToken } = require('./backendProcess')
+const { createDesktopPetManager } = require('./desktop-pets/manager')
 
 const isDev = process.env.NODE_ENV === 'development'
 app.commandLine.appendSwitch('disable-http-cache')
@@ -38,6 +39,27 @@ let workerDockInitialized = false
 let workerDockRevision = 0
 let workerDockLastControl = null
 let workerPanelPid = null
+
+const desktopPets = createDesktopPetManager({
+  getMainWindow: () => mainWindow,
+  getOrigin: () => getCurrentStartUrl(),
+  readMuted: () => fs.existsSync(path.join(app.getPath('userData'), 'desktop-pets-muted')),
+  saveMuted: (muted) => {
+    try {
+      const file = path.join(app.getPath('userData'), 'desktop-pets-muted')
+      if (muted) fs.writeFileSync(file, '')
+      else fs.rmSync(file, { force: true })
+    } catch (error) {
+      logMain('desktop-pets-preference-failed', error.message)
+    }
+  },
+  onOpen: (pet) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return
+    showAndFocusWindow()
+    mainWindow.webContents.send('desktop-pets:open-terminal', pet)
+  },
+  onError: (error) => logMain('desktop-pets-window-failed', error.message)
+})
 
 const MAIN_LOG_PATH = path.join(
   process.env.TEMP || process.env.TMP || __dirname,
@@ -106,6 +128,7 @@ function ensureWorkerPanelProcess() {
   const packagedWorkerRoot = path.join(process.resourcesPath, 'worker-runtime')
   const workerRoot = app.isPackaged ? packagedWorkerRoot : projectWorkerRoot
   const packagedPython = path.join(process.resourcesPath, 'python-env', process.platform === 'win32' ? 'python.exe' : 'bin/python')
+  const backend = getBackendState()
   const child = spawn(executable, [], {
     detached: true,
     stdio: 'ignore',
@@ -113,6 +136,9 @@ function ensureWorkerPanelProcess() {
     env: {
       ...process.env,
       CHACO_WORKER_HOST_PID: String(process.pid),
+      CHACO_VOICE_PANEL_TOKEN: backend.managed ? voicePanelToken : '',
+      CHACO_VOICE_PANEL_URL: backend.baseUrl,
+      CHACO_VOICE_OPEN_URL: new URL('/intact?homeConversation=1', currentStartUrl).href,
       CHACO_WORKER_DOCK_CONTROL: files.control,
       CHACO_WORKER_DOCK_STATE: files.state,
       CHACO_WORKER_PYTHONPATH: workerRoot,
@@ -948,6 +974,7 @@ function createWindow(startUrl, options = {}) {
   mainWindow.on('closed', () => {
     clearReadyToShowTimer()
     mainWindow = null
+    desktopPets.stop()
   })
 
   return mainWindow
@@ -973,6 +1000,15 @@ function assertMainRenderer(event) {
     throw new Error('无法确认操作来源。')
   }
 }
+
+ipcMain.handle('desktop-pets:set-conversations', (event, ids) => {
+  assertMainRenderer(event)
+  if (process.platform === 'win32' && !quitRequested) desktopPets.setConversations(ids)
+})
+ipcMain.on('desktop-pets:hit-regions', desktopPets.updateHitRegions)
+ipcMain.on('desktop-pets:open', desktopPets.open)
+ipcMain.on('desktop-pets:move', desktopPets.move)
+ipcMain.on('desktop-pets:menu', desktopPets.showMenu)
 
 ipcMain.handle('worker-dock:initialize', (event, rect) => {
   assertMainRenderer(event)
@@ -1112,6 +1148,9 @@ ipcMain.handle('fs:read-text-file', async (_event, filePath) => {
 })
 
 app.whenReady().then(async () => {
+  for (const name of ['display-added', 'display-removed', 'display-metrics-changed']) {
+    screen.on(name, desktopPets.syncWindows)
+  }
   logMain('app-whenReady')
   try {
     logMain('backend-start-begin')
@@ -1174,6 +1213,7 @@ app.on('will-quit', () => {
 
 app.on('before-quit', () => {
   quitRequested = true
+  desktopPets.stop()
   logMain('before-quit')
 })
 

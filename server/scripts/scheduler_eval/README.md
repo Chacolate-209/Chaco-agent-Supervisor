@@ -12,7 +12,7 @@
 | Context Scout、资料源评估 | 真 | 全局约束、记忆线索按生产逻辑注入 |
 | 模型调用 | 真 | 走 `.env` 里的 `SYSTEM_LLM_*`（当前 deepseek 系列） |
 | 记忆检索 `retrieve_context` | 真 | 隔离库里真实写入的经验卡与项目决策 |
-| 任务包创建与落盘 | 真 | 落在 `<workspace>/_tasks/<pkg>`，可核对 contract |
+| 任务包创建与落盘 | 真 | 落在 `<workspace>/.chaco/tasks/<pkg>`，可核对 contract |
 | 调度选型、排队、会话 | 真 | `DelegateAgentService` 全链路 |
 | 守卫与预算 | 真 | 8 步上限、重复派单守卫、每包 2 执行 2 审计 |
 | CLI 进程 | **桩** | 返回「已完成」，不启动任何命令 |
@@ -32,7 +32,7 @@ state/
   data/graphbase/knowledge_base.json   记忆库（可 --reset 重建）
   data/external_agents/config.json     调度名单（codex / claude / deepseek_harness）
   data/chaco/supervisor/materials/     每个场景重写的资料夹具
-  data/chaco/workspaces/<场景>/_tasks/ 任务包产物
+  data/chaco/workspaces/<场景>/.chaco/tasks/ 任务包产物
   runs/<时间戳>/report.md|results.json|trace/
 ```
 

@@ -55,9 +55,10 @@
 | 角色 | 工作区 | 权限 |
 |---|---|---|
 | 主管 + toolkit | `data/chaco/supervisor/materials`（固定资料区，所有会话共用） | 查找/读取/解析/复制/移动/重命名/归档/简单修改资料；不接任务包、不产任务产物 |
-| CLI | 会话工作区（新建会话时选择，不选用默认） | 只在该目录执行；任务包在其 `_tasks/` 下 |
+| CLI | 会话工作区（新建会话时选择，不选用默认） | 只在该目录执行；交付物写工作区，任务包在其 `.chaco/tasks/` 下 |
 
-- `supervisor` 下只有 `materials`：它只放用户提供的参考资料，不是任务工作区；`work/results/_tasks` 已废弃。
+- `supervisor` 下只有 `materials`：它只放用户提供的参考资料，不是任务工作区；`work/results/_tasks` 已废弃。会话工作区里的 `.chaco/` 是 Chaco 管理目录，不承载交付物。
+- 会话工作区 `.chaco/` 当前包含：`tasks/` 任务包、`system/` 系统协议 Skill 与 native session 兜底、`skills/` 用户导入的 Skill、`meeting/` 会议资料、`trash/` 工作区文件回收站；咨询的临时工作区也在其 `.chaco/system/` 放咨询 Skill 和能力目录。
 - Toolkit 直接操作允许少量连续步骤（上限 12），仍保留重复调用拦截与超时保护；不承担代码、Office、长文档等专业交付。
 
 - 文件入口：悬浮窗（Worker 面板，主系统模式）上传/拖拽 → `supervisor/materials/inbox/`。

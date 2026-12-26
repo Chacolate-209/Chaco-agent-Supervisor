@@ -10,7 +10,7 @@
         <button
           type="button"
           class="conversation-rail__clear"
-          title="清空主页会话的上下文；唤醒记忆和日程会保留"
+          title="清空主页会话的上下文；共享笔记和日程会保留，较早对话摘要会清除"
           @click="clearHomeContext"
         >
           清空上下文
@@ -50,6 +50,7 @@
   <div class="chat-container">
     <ScheduledAgentThreadPanel
       v-if="terminalSelection"
+      ref="dispatchTerminalPanel"
       :key="terminalSelection.key"
       :conversation-id="terminalSelection.conversationId"
       :selection="terminalSelection"
@@ -72,7 +73,16 @@
              state.chatSseStatus === 'error' ? '聊天连接错误' : '未连接' }}
         </div>
         <div class="header-actions">
-  <a-tooltip :title="state.projectCaptureEnabled ? '项目收录已开启：本会话会建立项目图谱和经验卡' : '项目收录未开启：本会话只做普通对话记忆'">
+          <a-button
+            v-if="desktopPetBridge"
+            :disabled="!state.conversationId"
+            :loading="desktopPetsSaving"
+            :type="desktopPetsEnabled ? 'primary' : 'default'"
+            :aria-pressed="desktopPetsEnabled"
+            class="action-button"
+            @click="toggleConversationDesktopPets"
+          >{{ desktopPetsEnabled ? '关闭桌宠' : '开启桌宠' }}</a-button>
+  <a-tooltip :title="state.projectCaptureEnabled ? '项目收录已开启：本会话会建立项目图谱和经验卡' : '项目收录未开启：本会话只记录会话记忆'">
     <a-button
       :type="state.projectCaptureEnabled ? 'primary' : 'default'"
       :loading="state.projectCaptureSaving"
@@ -122,18 +132,7 @@
             />
             <div class="input-box">
               <a-button-group>
-        <a-tooltip :title="state.learn === 0 ? '当前：普通对话（仅回答，不调用工具）' : '当前：任务模式（可检索和执行任务）'">
-          <a-button
-            type="text"
-            @click="handleTaskModeToggle"
-            :class="{ 'active-mode': effectiveChatMode === 1 }"
-            :aria-label="effectiveChatMode === 0 ? '切换到任务模式' : '切换到普通对话'"
-          >
-            <template #icon><BulbOutlined /></template>
-          </a-button>
-        </a-tooltip>
         <a-popover
-          v-if="effectiveChatMode === 1"
           v-model:open="skillPickerOpen"
           trigger="click"
           placement="topLeft"
@@ -248,7 +247,7 @@
                 :value="state.inputText"
                 @input="e => state.inputText = e.target.value"
                 @keydown.enter="sendMessage"
-                :placeholder="effectiveChatMode === 0 ? '输入问题；检索或执行请切换任务模式' : '描述要查询或执行的任务'"
+                placeholder="描述要查询或执行的任务"
                 :maxLength="2000"
               />
               <a-button 
@@ -304,7 +303,6 @@ import { computed, reactive, ref, nextTick, onMounted, onUnmounted, defineAsyncC
 import { useRoute, useRouter } from 'vue-router'
 import {
   SendOutlined,
-  BulbOutlined,
   PlusOutlined,
   FolderAddOutlined
 } from '@ant-design/icons-vue'
@@ -329,27 +327,36 @@ import {
 } from '@/api/scheduledAgents'
 import { isHiddenInternalModuleEvent } from '@/utils/chatEventVisibility'
 import { takeHomePrompt } from '@/utils/homePrompt'
+import { desktopPetBridge, desktopPetConversations, desktopPetTarget, toggleDesktopPets } from '@/stores/desktopPets'
 
 const route = useRoute()
 const router = useRouter()
 const SemanticMemoryWindow = defineAsyncComponent(() => import('@/components/SemanticMemoryWindow.vue'))
 const semanticMemoryWindowRef = ref(null)
 const terminalSelection = ref(null)
+const dispatchTerminalPanel = ref(null)
 let terminalSelectionId = 0
 let supervisorScrollTop = 0
 let terminalOpener = null
 
 const selectDispatchTerminal = (selection) => {
-  if (!state.conversationId) return
+  const conversationId = selection.conversationId || state.conversationId
+  if (!conversationId) return
   const current = terminalSelection.value
-  if (current && current.packageId === selection.packageId &&
+  if (current && current.conversationId === conversationId && current.packageId === selection.packageId &&
       current.agent?.agent_slot_id === selection.agent?.agent_slot_id &&
-      current.agent?.last_task_id === selection.agent?.last_task_id) return
+      current.agent?.last_task_id === selection.agent?.last_task_id &&
+      current.pinnedRunId === selection.pinnedRunId && current.allowTakeover === selection.allowTakeover &&
+      current.fromAttention === selection.fromAttention &&
+      current.fromDesktopPet === selection.fromDesktopPet) {
+    if (selection.allowTakeover && !selection.fromAttention) dispatchTerminalPanel.value?.openFromDesktopPet()
+    return
+  }
   if (!terminalSelection.value) supervisorScrollTop = chatBox.value?.scrollTop || 0
   terminalOpener = document.activeElement
   terminalSelection.value = {
     ...selection,
-    conversationId: state.conversationId,
+    conversationId,
     key: ++terminalSelectionId
   }
 }
@@ -412,7 +419,6 @@ const suggestions = []
 const state = reactive({
   messages: [],
   inputText: '',
-  learn: 1,
   sseStatus: 'disconnected',
   chatSseStatus: 'disconnected',
   eventSource: null,
@@ -446,7 +452,7 @@ const isDefaultConversation = computed(() => {
 
 const clearHomeContext = async () => {
   if (!state.conversationId) return
-  if (!window.confirm('清空主页会话的上下文？唤醒记忆和日程会保留。')) return
+  if (!window.confirm('清空主页会话的上下文？共享笔记和日程会保留，较早对话摘要会清除。')) return
   try {
     const response = await fetch(
       `/api/chat/conversation/${encodeURIComponent(state.conversationId)}/clear`,
@@ -461,7 +467,7 @@ const clearHomeContext = async () => {
     state.conversationTitle = '主页会话'
     await loadConversationList()
     message.success(
-      data?.deleted ? `已清空 ${data.deleted} 条上下文，记忆已保留` : '上下文已清空，记忆已保留'
+      data?.deleted ? `已清空 ${data.deleted} 条上下文，共享笔记已保留` : '上下文已清空，共享笔记已保留'
     )
   } catch (error) {
     message.error(error?.message || '清空上下文失败')
@@ -476,7 +482,6 @@ const visibleMessages = computed(() => {
 })
 const hiddenMessageCount = computed(() => Math.max(0, state.messages.length - visibleMessages.value.length))
 const canLoadOlderMessages = computed(() => hiddenMessageCount.value > 0 && reachedTopOfVisibleWindow.value)
-const effectiveChatMode = computed(() => state.learn)
 
 const skillPickerOpen = ref(false)
 const skillCatalogLoading = ref(false)
@@ -599,8 +604,7 @@ const importSelectedSkills = async () => {
 }
 
 let responseFallbackTimer = null
-let responseFallbackContext = null
-let recentHttpFallback = null
+let responseFallbackGroupId = ''
 let chatRecoveryTimer = null
 let chatRecoveryInFlight = false
 let latestChatEventTimestamp = 0
@@ -647,13 +651,6 @@ const buildConversationTitle = (text) => {
     return NEW_CONVERSATION_TITLE
   }
   return normalized.length > 24 ? `${normalized.slice(0, 24)}...` : normalized
-}
-
-const handleTaskModeToggle = () => {
-  state.learn = state.learn === 0 ? 1 : 0
-  if (state.learn === 0) {
-    skillPickerOpen.value = false
-  }
 }
 
 const createTextMessage = (text, type, extra = {}) => ({
@@ -927,7 +924,7 @@ const clearResponseFallbackTimer = () => {
     clearTimeout(responseFallbackTimer)
     responseFallbackTimer = null
   }
-  responseFallbackContext = null
+  responseFallbackGroupId = ''
 }
 
 const clearGeneralSseReconnectTimer = () => {
@@ -944,32 +941,18 @@ const clearChatSseReconnectTimer = () => {
   }
 }
 
-const startResponseFallbackTimer = (groupId, chatMode) => {
+const startResponseFallbackTimer = (groupId) => {
   clearResponseFallbackTimer()
-  responseFallbackContext = {
-    groupId,
-    chatMode,
-    fallbackContent: ''
-  }
+  responseFallbackGroupId = groupId
 
   responseFallbackTimer = setTimeout(() => {
-    const context = responseFallbackContext
-    if (!context || !state.isWaitingResponse) {
+    const targetGroupId = responseFallbackGroupId
+    if (!targetGroupId || !state.isWaitingResponse) {
       return
     }
 
     clearResponseFallbackTimer()
-
-    if (context.chatMode === 0 && context.fallbackContent) {
-      recentHttpFallback = {
-        content: context.fallbackContent,
-        timestamp: Date.now()
-      }
-      replacePendingMessageGroup(context.groupId, context.fallbackContent, 'message')
-      return
-    }
-
-    replacePendingMessageGroup(context.groupId, SSE_TIMEOUT_MESSAGE, 'error')
+    replacePendingMessageGroup(targetGroupId, SSE_TIMEOUT_MESSAGE, 'error')
   }, 8000)
 }
 
@@ -1059,7 +1042,6 @@ const scrollToBottom = (force = false) => {
 const resetChatView = () => {
   clearResponseFallbackTimer()
   stopChatRecoveryTimer()
-  recentHttpFallback = null
   latestChatEventTimestamp = 0
   currentChatSyncAfter = 0
   seenChatEventKeys.clear()
@@ -1074,8 +1056,11 @@ const resetChatView = () => {
   semanticMemoryWindowRef.value?.beginMemoryTurn?.()
 }
 
+let lastHomeHistoryId = 0
+let homeHistoryBusy = false
 const applyConversationHistory = (history) => {
   resetChatView()
+  lastHomeHistoryId = Number((history || []).at(-1)?.id || 0)
   const nextMessages = []
 
   ;(history || []).forEach((item, index) => {
@@ -1316,6 +1301,36 @@ const startPeriodicRefresh = () => {
 const appendMessage = (text, type) => {
   state.messages.push(createTextMessage(text, type))
   scrollToBottom()
+}
+
+let homeHistoryTimer
+async function syncHomeConversationHistory() {
+  const id = state.conversationId
+  if (!viewActive || document.hidden || homeHistoryBusy || state.isWaitingResponse ||
+      !state.conversations.some(item => item.is_default && item.conversation_id === id)) return
+  homeHistoryBusy = true
+  try {
+    const response = await fetch('/api/chat/history?conversation_id=' + encodeURIComponent(id) +
+      '&after_id=' + lastHomeHistoryId)
+    if (!response.ok) return
+    const { history } = await response.json()
+    if (!viewActive || state.conversationId !== id || state.isWaitingResponse || !Array.isArray(history)) return
+    for (const row of history) {
+      lastHomeHistoryId = Math.max(lastHomeHistoryId, row.id)
+      if (row.client_type !== 'floating_window' || !row.user) continue
+      const assistantId = 'history-assistant-' + row.id
+      if (state.messages.some(item => item.id === assistantId)) continue
+      state.messages.push(
+        createTextMessage(row.user, 'sent', { id: 'history-user-' + row.id }),
+        createTextMessage(row.assistant, 'received', { id: assistantId, memoryRefs: row.memory_refs || [] })
+      )
+      scrollToBottom()
+    }
+  } catch {
+    // A temporary disconnect is caught by the next history refresh.
+  } finally {
+    homeHistoryBusy = false
+  }
 }
 
 const SCHEDULE_CHAT_TYPES = new Set([
@@ -1627,18 +1642,6 @@ const handleChatPayload = (payload) => {
   rememberLatestChatTimestamp(payload)
   clearResponseFallbackTimer()
 
-  const content = safeText(payload.content ?? payload.data ?? payload.message ?? payload.result)
-  if (
-    recentHttpFallback
-    && normalizedPayload.terminal
-    && content
-    && content === recentHttpFallback.content
-    && Date.now() - recentHttpFallback.timestamp < 30000
-  ) {
-    recentHttpFallback = null
-    return
-  }
-
   const explicitGroupId = safeText(
     payload.group_id
     || payload.groupId
@@ -1782,7 +1785,6 @@ const sendMessage = async ({ restoreDraftOnError = false } = {}) => {
     return
   }
 
-  recentHttpFallback = null
   const userInput = text
   semanticMemoryWindowRef.value?.beginMemoryTurn?.()
 
@@ -1811,8 +1813,7 @@ const sendMessage = async ({ restoreDraftOnError = false } = {}) => {
     clearResponseFallbackTimer()
     state.isWaitingResponse = true
     currentChatSyncAfter = Math.max(0, Date.now() / 1000 - 2)
-    const chatMode = effectiveChatMode.value
-    startResponseFallbackTimer(aiMessageGroupId, chatMode)
+    startResponseFallbackTimer(aiMessageGroupId)
     startChatRecoveryTimer()
 
     if (!state.clientId) {
@@ -1830,7 +1831,6 @@ const sendMessage = async ({ restoreDraftOnError = false } = {}) => {
       },
       body: JSON.stringify({
         message: userInput,
-        chat_mode: chatMode,
         client_id: state.clientId,
         conversation_id: state.conversationId,
         skills: pendingSkills.value,
@@ -1844,7 +1844,6 @@ const sendMessage = async ({ restoreDraftOnError = false } = {}) => {
     }
 
     const data = await response.json()
-    const fallbackContent = safeText(data?.content).trim()
 
     if (data.client_id) {
       const nextClientId = data.client_id
@@ -1863,15 +1862,11 @@ const sendMessage = async ({ restoreDraftOnError = false } = {}) => {
         state.conversationId = data.conversation_id
         rememberConversation(state.conversationId)
       }
-
-      if (responseFallbackContext && responseFallbackContext.groupId === aiMessageGroupId) {
-        responseFallbackContext.fallbackContent = fallbackContent
-      }
     } else {
       clearResponseFallbackTimer()
       replacePendingMessageGroup(
         aiMessageGroupId,
-        fallbackContent || safeText(data.message) || 'No response received.',
+        safeText(data.message) || 'No response received.',
         'message'
       )
     }
@@ -1909,6 +1904,38 @@ const handleVisibilityChange = () => {
   }
 }
 
+const desktopPetsSaving = ref(false)
+const terminalViewReady = ref(false)
+const desktopPetsEnabled = computed(() => desktopPetConversations.value.includes(state.conversationId))
+
+async function toggleConversationDesktopPets() {
+  desktopPetsSaving.value = true
+  try {
+    await toggleDesktopPets(state.conversationId)
+  } catch {
+    message.error('桌宠开关更新失败')
+  } finally {
+    desktopPetsSaving.value = false
+  }
+}
+
+watch([desktopPetTarget, terminalViewReady], ([pet, ready]) => {
+  if (!pet || !ready) return
+  desktopPetTarget.value = null
+  selectDispatchTerminal({
+    conversationId: pet.conversationId,
+    fromDesktopPet: true,
+    allowTakeover: pet.mode === 'execute',
+    fromAttention: Boolean(pet.fromAttention),
+    pinnedRunId: pet.fromAttention ? pet.runId : '',
+    title: pet.label + (pet.mode === 'consult' ? ' · 咨询' : pet.mode === 'audit' ? ' · 审计' : ''),
+    agent: {
+      agent_slot_id: pet.slot, provider_name: pet.provider, status: pet.status, last_task_id: pet.taskId,
+      last_turn_id: pet.fromAttention && pet.mode === 'consult' ? pet.runId : ''
+    }
+  })
+})
+
 watch(() => state.conversationId, () => { terminalSelection.value = null })
 
 onMounted(async () => {
@@ -1917,7 +1944,9 @@ onMounted(async () => {
   await loadConversationList()
   const homePrompt = takeHomePrompt()
   state.clientId = `web-${Date.now()}-${Math.random().toString(36).substring(2, 10)}`
-  const restored = await restoreActiveConversation({ preserveOnError: Boolean(homePrompt) })
+  const restored = route.query.homeConversation === '1'
+    ? false
+    : await restoreActiveConversation({ preserveOnError: Boolean(homePrompt) })
   if (restored === false) {
     // The home conversation is the landing page; a new topic is an explicit
     // action, not the default.
@@ -1942,14 +1971,15 @@ onMounted(async () => {
   }
   connectChatSSE(state.clientId)
   connectSSE()
+  terminalViewReady.value = true
   startPeriodicRefresh()
+  homeHistoryTimer = window.setInterval(syncHomeConversationHistory, 3500)
   document.addEventListener('visibilitychange', handleVisibilityChange)
   if (creatingRole) {
     const query = { ...route.query }
     delete query.createRole
     await router.replace({ query })
     state.inputText = '我想创建一个 Workbench 角色，请和我一起设计。'
-    state.learn = 1
   } else if (homePrompt) {
     state.inputText = homePrompt
     if (restored !== null && !state.isWaitingResponse) void sendMessage({ restoreDraftOnError: true })
@@ -1957,6 +1987,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  window.clearInterval(homeHistoryTimer)
   viewActive = false
   clearResponseFallbackTimer()
   stopChatRecoveryTimer()
@@ -2008,6 +2039,10 @@ onUnmounted(() => {
   overflow: hidden;
   padding: 1rem 0 1rem 1rem;
   margin-left: 60px;
+
+  &:has(.meeting-panel) {
+    flex: 0 0 clamp(420px, 46vw, 680px);
+  }
 }
 
 .left-panel > * {
