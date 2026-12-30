@@ -116,6 +116,19 @@ class DataManager:
             self._index_by_type.clear()
             self._index_by_source.clear()
 
+    def discard_turn_results(self, source: str = "") -> set[int]:
+        """Drop ephemeral tool evidence from both lookup indexes and storage."""
+        with self._write_lock:
+            expired = {bid for bid, block in self._blocks.items()
+                       if block.metadata.get("turn_only") and (not source or block.source == source)}
+            for bid in expired:
+                block = self._blocks.pop(bid)
+                for index, key in ((self._index_by_type, block.type), (self._index_by_source, block.source)):
+                    index[key].remove(bid)
+                    if not index[key]:
+                        del index[key]
+            return expired
+
     def snapshot_state(self) -> Dict[str, Any]:
         """Capture Blocks, including source data, for conversation-scoped reuse."""
         with self._write_lock:
@@ -272,6 +285,64 @@ class DataManager:
 
     def get_block(self, block_id: int) -> Optional[DataBlock]:
         return self._blocks.get(block_id)
+
+    def upsert_text_block(
+        self,
+        block_id: Optional[int],
+        text: str,
+        *,
+        data_type: str,
+        source: str,
+        summary: str,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> int:
+        """Create or update one non-chunked text block in place.
+
+        Used for the supervisor's pinned per-turn operation log, which has to
+        stay at the same block id while it is updated after every tool step.
+        """
+        value = str(text or "")
+        now = datetime.now().isoformat()
+        size_bytes = len(value.encode("utf-8", errors="ignore"))
+        with self._write_lock:
+            existing = self._blocks.get(int(block_id)) if block_id else None
+            if existing is not None:
+                # The operation log is never chunked, but if an older block
+                # under this id was, detach its children before replacing it.
+                for chunk_id in list(existing.chunk_ids or []):
+                    chunk = self._blocks.pop(int(chunk_id), None)
+                    if chunk is not None:
+                        for index in (self._index_by_type, self._index_by_source):
+                            for ids in index.values():
+                                if int(chunk_id) in ids:
+                                    ids.remove(int(chunk_id))
+                existing.type = data_type
+                existing.source = source
+                existing.summary = str(summary or "")
+                existing.timestamp = now
+                existing.data = value
+                existing.data_size = size_bytes
+                existing.is_chunked = False
+                existing.chunk_ids = []
+                existing.parent_id = None
+                existing.metadata = dict(metadata or {})
+                existing.storage_location = "memory"
+                return existing.id
+            new_id = self._next_id()
+            block = DataBlock(
+                id=new_id,
+                type=data_type,
+                source=source,
+                summary=str(summary or ""),
+                timestamp=now,
+                data=value,
+                data_size=size_bytes,
+                is_chunked=False,
+                metadata=dict(metadata or {}),
+                storage_location="memory",
+            )
+            self._store_block(block)
+            return new_id
 
     def set_memory_corrections(
         self,

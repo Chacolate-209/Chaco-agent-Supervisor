@@ -139,6 +139,42 @@ def test_final_answer_call_is_a_rewrite() -> None:
     assert result.get("message") == "日报整理好了，文件在 workspace/report.md。", result
 
 
+def test_final_answer_history_is_scoped_to_current_conversation() -> None:
+    from server.app.core_tool.core.task_processor import TaskProcessor
+    from server.app.core_tool.core.main_manager.context_compression import RECENT_HISTORY_TURNS
+    from server.app.core_tool.core.main_manager.history_manager import history_manager
+
+    processor = TaskProcessor()
+    processor.current_session_id = "session-current"
+    processor.current_conversation_id = "conversation-current"
+    captured: dict = {}
+
+    def fake_recent_dialogues(*args, **kwargs):
+        captured.update(kwargs)
+        return [{"user_input": "旧问题", "assistant_response": "旧回答"}]
+
+    with patch.object(
+        history_manager,
+        "get_recent_records",
+        side_effect=fake_recent_dialogues,
+    ), patch(
+        "server.app.core_tool.core.task_processor.Chat_llm_raw",
+        return_value="当前会话的回答",
+    ):
+        processor._final_answer(
+            {
+                "tool": "final_answer",
+                "response_state": "completed",
+                "content": "整理完成。",
+            },
+            "整理日报",
+        )
+
+    assert captured.get("conversation_id") == "conversation-current", captured
+    assert captured.get("session_id") == "session-current", captured
+    assert captured.get("limit") == RECENT_HISTORY_TURNS, captured
+
+
 def test_final_answer_block_order() -> None:
     from server.app.core_tool.core.task_processor import TaskProcessor
 
@@ -182,6 +218,7 @@ def main() -> None:
     test_prompt_structure()
     test_style_directive_moves_to_system()
     test_final_answer_call_is_a_rewrite()
+    test_final_answer_history_is_scoped_to_current_conversation()
     test_final_answer_block_order()
     print("final answer style tests passed")
 

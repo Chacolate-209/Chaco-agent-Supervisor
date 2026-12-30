@@ -2,7 +2,7 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/ai_surface_alt">
+    android:background="@color/ai_bg_2">
 
     <ScrollView
         android:id="@+id/scheduleScroll"
@@ -12,11 +12,30 @@
         android:clipToPadding="false">
 
         <LinearLayout
-            android:id="@+id/scheduleContainer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:padding="16dp" />
+            android:padding="16dp">
+
+            <TextClock
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:drawableStart="@drawable/cmd_schedule"
+                android:drawablePadding="12dp"
+                android:gravity="center_vertical"
+                android:paddingVertical="8dp"
+                android:format12Hour="M月d日  EEEE"
+                android:format24Hour="M月d日  EEEE"
+                android:textColor="@color/ai_on_surface"
+                android:textSize="22sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:id="@+id/scheduleContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </LinearLayout>
     </ScrollView>
 
     <ProgressBar
@@ -36,5 +55,14 @@
         android:text="暂无日程。\n在对话里说「明天 9 点提醒我…」就会出现在这里。"
         android:textColor="@color/ai_muted"
         android:textSize="14sp"
+        android:visibility="gone" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/reloadSchedule"
+        style="@style/Button.Outlined"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:text="日程加载失败，点击重试"
         android:visibility="gone" />
 </FrameLayout>

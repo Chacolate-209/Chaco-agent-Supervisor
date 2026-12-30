@@ -54,13 +54,9 @@ import retrofit2.Response;
 public class FileManagerFragment extends Fragment {
 
     private static final String TAG = "FileManagerFragment";
-    private static final String DESTINATION_LIBRARY = "library";
     private static final String DESTINATION_CURRENT_WORK = "temp";
 
-    private static final int[] PIE_COLORS = {
-            0xFF2F78E8, 0xFF18A566, 0xFFA2ABFF, 0xFF5AB6E6,
-            0xFFF59E0B, 0xFFE5484D, 0xFF76B8FF, 0xFF8B5CF6,
-    };
+    private View reloadOverview;
 
     private SimplePieView pieChart;
     private LinearLayout legendContainer;
@@ -116,7 +112,8 @@ public class FileManagerFragment extends Fragment {
         });
         uploadButton.setOnClickListener(v -> showUploadDestinationDialog());
 
-        loadWorkspaceOverview();
+        reloadOverview = rootView.findViewById(R.id.reloadOverview);
+        reloadOverview.setOnClickListener(v -> loadWorkspaceOverview());
         return rootView;
     }
 
@@ -129,27 +126,25 @@ public class FileManagerFragment extends Fragment {
     }
 
     private void loadWorkspaceOverview() {
+        reloadOverview.setVisibility(View.GONE);
         progressBar.setVisibility(View.VISIBLE);
+        statsSummary.setText("正在读取工作区…");
 
         new WorkspaceRepository(requireContext()).loadOverview(result -> {
-            if (!isAdded()) {
+            if (getView() == null) {
                 return;
             }
             progressBar.setVisibility(View.GONE);
             if (!result.isSuccess()) {
+                pieChart.setData(null);
+                legendContainer.removeAllViews();
+                reloadOverview.setVisibility(View.VISIBLE);
                 statsSummary.setText(result.getErrorMessage());
                 return;
             }
 
             List<SimplePieView.PieEntry> entries = new ArrayList<>();
-            int libraryCount = 0;
-            int currentWorkCount = 0;
             for (com.example.ai_receiver.data.workspace.WorkspaceModels.Zone zone : result.getData().zones) {
-                if (DESTINATION_LIBRARY.equals(zone.key)) {
-                    libraryCount = zone.count;
-                } else if (DESTINATION_CURRENT_WORK.equals(zone.key)) {
-                    currentWorkCount = zone.count;
-                }
                 if (zone.count > 0) {
                     entries.add(new SimplePieView.PieEntry(zone.label, zone.count));
                 }
@@ -158,10 +153,8 @@ public class FileManagerFragment extends Fragment {
             buildLegend(entries);
             statsSummary.setText(String.format(
                     Locale.getDefault(),
-                    "共 %d 个文件  ·  资料库 %d  ·  待审核 %d  ·  %.1f MB",
+                    "共 %d 个文件  ·  已用 %.1f\u00a0MB",
                     result.getData().totalFiles,
-                    libraryCount,
-                    currentWorkCount,
                     result.getData().totalSizeMb
             ));
         });
@@ -172,7 +165,7 @@ public class FileManagerFragment extends Fragment {
         if (entries == null || entries.isEmpty()) {
             TextView emptyView = new TextView(requireContext());
             emptyView.setText("当前没有可展示的文件");
-            emptyView.setTextSize(12);
+            emptyView.setTextSize(14);
             emptyView.setTextColor(ContextCompat.getColor(requireContext(), R.color.ai_on_surface_muted));
             legendContainer.addView(emptyView);
             return;
@@ -183,7 +176,7 @@ public class FileManagerFragment extends Fragment {
             LinearLayout row = new LinearLayout(requireContext());
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(0, dp(3), 0, dp(3));
+            row.setPadding(0, dp(6), 0, dp(6));
 
             View dot = new View(requireContext());
             LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(dp(10), dp(10));
@@ -191,20 +184,20 @@ public class FileManagerFragment extends Fragment {
             dot.setLayoutParams(dotParams);
             GradientDrawable dotBg = new GradientDrawable();
             dotBg.setShape(GradientDrawable.OVAL);
-            dotBg.setColor(PIE_COLORS[i % PIE_COLORS.length]);
+            dotBg.setColor(pieChart.colorAt(i));
             dot.setBackground(dotBg);
             row.addView(dot);
 
             TextView label = new TextView(requireContext());
-            label.setText(entry.label + "  ");
-            label.setTextSize(12);
+            label.setText(entry.label);
+            label.setTextSize(14);
             label.setTextColor(ContextCompat.getColor(requireContext(), R.color.ai_on_surface_muted));
-            row.addView(label);
+            row.addView(label, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
             TextView val = new TextView(requireContext());
             val.setText(String.valueOf(entry.value));
-            val.setTextSize(12);
-            val.setTextColor(PIE_COLORS[i % PIE_COLORS.length]);
+            val.setTextSize(14);
+            val.setTextColor(ContextCompat.getColor(requireContext(), R.color.ai_on_surface));
             row.addView(val);
 
             legendContainer.addView(row);

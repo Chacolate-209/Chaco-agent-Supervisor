@@ -295,7 +295,7 @@ public class AgentWorkbenchFragment extends Fragment {
 
     private void updateHeader() {
         if (selectedProfile == null) {
-            titleText.setText("角色工作台");
+            titleText.setText("协作角色");
             subtitleText.setText("选择一个角色后开始对话");
             return;
         }

@@ -1,58 +1,58 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Calm, content-first semantic palette. Names stay stable for legacy layouts. -->
-    <color name="ai_bg_0">#E5E5EA</color>
-    <color name="ai_bg_1">#ECECF2</color>
-    <color name="ai_bg_2">#F2F2F7</color>
+    <!-- Shared with the desktop silver-command palette. -->
+    <color name="ai_bg_0">#D8DFE1</color>
+    <color name="ai_bg_1">#EEF1F1</color>
+    <color name="ai_bg_2">#F5F6F5</color>
 
     <color name="ai_surface">#FFFFFF</color>
-    <color name="ai_surface_alt">#F2F2F7</color>
-    <color name="ai_surface_elevated">#FFFFFF</color>
-    <color name="ai_control_fill">#E9E9EE</color>
+    <color name="ai_surface_alt">#F0F3F4</color>
+    <color name="ai_surface_elevated">#FBFCFC</color>
+    <color name="ai_control_fill">#E7ECEE</color>
 
-    <color name="ai_primary">#0A84FF</color>
-    <color name="ai_primary_variant">#007AFF</color>
-    <color name="ai_primary_container">#E6F2FF</color>
+    <color name="ai_primary">#3F6C8B</color>
+    <color name="ai_primary_variant">#294F68</color>
+    <color name="ai_primary_container">#E3EEF4</color>
 
-    <color name="ai_secondary">#5AC8FA</color>
-    <color name="ai_secondary_variant">#32ADE6</color>
-    <color name="ai_secondary_container">#E8F8FF</color>
+    <color name="ai_secondary">#A8843F</color>
+    <color name="ai_secondary_variant">#715524</color>
+    <color name="ai_secondary_container">#F7F1E3</color>
 
-    <color name="ai_tertiary">#AF52DE</color>
-    <color name="ai_tertiary_container">#F5EAFB</color>
+    <color name="ai_tertiary">#715524</color>
+    <color name="ai_tertiary_container">#F6F0E2</color>
 
-    <color name="ai_on_bg">#1C1C1E</color>
-    <color name="ai_on_surface">#1C1C1E</color>
-    <color name="ai_on_surface_muted">#3A3A3C</color>
-    <color name="ai_muted">#8E8E93</color>
+    <color name="ai_on_bg">#222A2E</color>
+    <color name="ai_on_surface">#222A2E</color>
+    <color name="ai_on_surface_muted">#526068</color>
+    <color name="ai_muted">#596970</color>
     <color name="ai_on_primary">#FFFFFF</color>
-    <color name="ai_on_primary_container">#003B70</color>
+    <color name="ai_on_primary_container">#294F68</color>
 
     <!-- Lines / borders -->
-    <color name="ai_outline">#C6C6C8</color>
-    <color name="ai_outline_soft">#E5E5EA</color>
+    <color name="ai_outline">#A8B4BA</color>
+    <color name="ai_outline_soft">#D8DFE1</color>
 
     <!-- FX -->
     <color name="ai_sheen">#20FFFFFF</color>
-    <color name="ai_glow">#140A84FF</color>
-    <color name="ai_ripple">#220A84FF</color>
+    <color name="ai_glow">#143F6C8B</color>
+    <color name="ai_ripple">#243F6C8B</color>
     <color name="ai_shadow">#16000000</color>
 
     <!-- Status -->
-    <color name="ai_success">#34C759</color>
-    <color name="ai_warning">#FF9F0A</color>
-    <color name="ai_error">#FF3B30</color>
+    <color name="ai_success">#257257</color>
+    <color name="ai_warning">#966211</color>
+    <color name="ai_error">#AC4539</color>
     <color name="ai_error_ripple">#22FF3B30</color>
 
     <!-- Timeline segment palette (0..7) -->
-    <color name="tl_c0">#5B8DEF</color>
-    <color name="tl_c1">#34C38F</color>
-    <color name="tl_c2">#F1B44C</color>
-    <color name="tl_c3">#F46A6A</color>
-    <color name="tl_c4">#A78BFA</color>
-    <color name="tl_c5">#50A5F1</color>
-    <color name="tl_c6">#E83E8C</color>
-    <color name="tl_c7">#6C757D</color>
+    <color name="tl_c0">#497C9D</color>
+    <color name="tl_c1">#518574</color>
+    <color name="tl_c2">#B38C43</color>
+    <color name="tl_c3">#B76155</color>
+    <color name="tl_c4">#8876A2</color>
+    <color name="tl_c5">#6097AB</color>
+    <color name="tl_c6">#A45F79</color>
+    <color name="tl_c7">#657681</color>
 
     <!-- Basics -->
     <color name="black">#FF000000</color>
@@ -115,4 +115,16 @@
     <!-- Compatibility: some layouts misuse these names -->
     <color name="orange">@color/ai_on_surface_muted</color>
     <color name="blue">@color/ai_secondary_container</color>
+    <color name="gold">#A8843F</color>
+    <color name="gold_light">#C6A45C</color>
+    <color name="gold_ink">#715524</color>
+    <color name="gold_edge">#CBB88E</color>
+    <color name="gold_line">#DFD3BA</color>
+    <color name="silver_edge">#B7C0C4</color>
+    <color name="steel">#3F6C8B</color>
+    <color name="steel_fill">#3F6C8B</color>
+    <color name="steel_dark">#294F68</color>
+    <color name="steel_light">#6F9BB6</color>
+    <color name="metal_glint">#FFF9E7</color>
+    <color name="compass_face">#FBFCFC</color>
 </resources>

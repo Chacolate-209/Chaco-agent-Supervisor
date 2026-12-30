@@ -195,18 +195,14 @@ def Chat_llm(message, prompt, history=None, flag=1, api_key=None, base_url=None,
 def Chat_llm_json(message, prompt, history=None, flag=1, api_key=None, base_url=None, model_name=None):
     """Structured call using the provider's native JSON output mode."""
     try:
-        return _extract_json_object(
-            Chat_llm_raw(
-                message,
-                prompt,
-                history,
-                flag,
-                api_key=api_key,
-                base_url=base_url,
-                model_name=model_name,
-                json_mode=True,
-            )
+        raw = Chat_llm_raw(
+            message, prompt, history, flag=flag, api_key=api_key, base_url=base_url,
+            model_name=model_name, json_mode=True,
         )
+        # Never turn an array of actions into its first executable object.
+        if "[" in raw.partition("{")[0]:
+            return raw
+        return _extract_json_object(raw)
     except Exception as e:
         return _extract_json_object(f"LLM服务调用失败: {format_llm_exception(e)}")
 

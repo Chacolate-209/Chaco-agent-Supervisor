@@ -92,16 +92,17 @@ export const listChildTerminalHistory = (childId) =>
   api.get(`/agent/children/${encodeURIComponent(childId)}/terminal/history`)
 
 /** Browse one directory of the Worker workspace (file-manager view). */
-export const listChildWorkspaceBrowser = (childId, path = '') =>
+export const listChildWorkspaceBrowser = (childId, path = '', internal = false) =>
   api.get(`/agent/children/${encodeURIComponent(childId)}/workspace/browse`, {
-    params: { path },
+    params: { path, internal: internal ? 1 : 0 },
     timeout: 30000
   })
 
 /** Upload one file into a directory of the Worker workspace. */
-export const uploadChildWorkspaceBrowser = (childId, path, file) => {
+export const uploadChildWorkspaceBrowser = (childId, path, file, conflict = 'error') => {
   const form = new FormData()
   form.append('path', path || '')
+  form.append('conflict', conflict || 'error')
   form.append('file', file)
   return api.post(
     `/agent/children/${encodeURIComponent(childId)}/workspace/browse`,
@@ -109,6 +110,22 @@ export const uploadChildWorkspaceBrowser = (childId, path, file) => {
     { timeout: 120000 }
   )
 }
+
+/** Create one folder in the Worker workspace. */
+export const createChildWorkspaceDir = (childId, path) =>
+  api.post(
+    `/agent/children/${encodeURIComponent(childId)}/workspace/browse/mkdir`,
+    { path },
+    { timeout: 30000 }
+  )
+
+/** Rename or move one entry inside the Worker workspace. */
+export const moveChildWorkspaceEntry = (childId, from, to) =>
+  api.post(
+    `/agent/children/${encodeURIComponent(childId)}/workspace/browse/move`,
+    { from, to },
+    { timeout: 60000 }
+  )
 
 /** Delete one file or directory from the Worker workspace. */
 export const deleteChildWorkspaceEntry = (childId, path) =>

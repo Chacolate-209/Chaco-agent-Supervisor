@@ -743,15 +743,16 @@ public class TimelineFragment extends Fragment implements DayTimelineView.Listen
 
             TextView wd = new TextView(requireContext());
             wd.setText(weekFmt.format(cell.getTime()).replace("星期", "").replace("周", ""));
-            wd.setTextSize(10);
+            wd.setTextSize(12);
             wd.setGravity(Gravity.CENTER);
             wd.setTextColor(ContextCompat.getColor(requireContext(), R.color.ai_muted));
 
             TextView num = new TextView(requireContext());
             num.setText(dayFmt.format(cell.getTime()));
-            num.setTextSize(14);
+            num.setTextSize(16);
             num.setGravity(Gravity.CENTER);
-            num.setTextColor(ContextCompat.getColor(requireContext(), R.color.ai_on_surface));
+            num.setTextColor(ContextCompat.getColor(requireContext(),
+                    iso.equals(selected) ? R.color.gold_ink : R.color.ai_on_surface));
             if (iso.equals(selected)) num.setTypeface(null, android.graphics.Typeface.BOLD);
 
             inner.addView(wd);
@@ -761,14 +762,14 @@ public class TimelineFragment extends Fragment implements DayTimelineView.Listen
             int badge = badgeCounts.containsKey(iso) ? badgeCounts.get(iso) : 0;
             if (badge > 0) {
                 View dot = new View(requireContext());
-                int size = (int) (8 * density);
+                int size = (int) (6 * density);
                 FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(size, size);
                 dlp.gravity = Gravity.END | Gravity.TOP;
                 dlp.topMargin = (int) (2 * density);
                 dlp.rightMargin = (int) (6 * density);
                 GradientDrawable gd = new GradientDrawable();
                 gd.setShape(GradientDrawable.OVAL);
-                gd.setColor(ContextCompat.getColor(requireContext(), R.color.ai_error));
+                gd.setColor(ContextCompat.getColor(requireContext(), R.color.gold));
                 dot.setBackground(gd);
                 wrap.addView(dot, dlp);
             }

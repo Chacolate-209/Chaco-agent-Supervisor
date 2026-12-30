@@ -203,7 +203,7 @@ public class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         tv.setText(content);
         tv.setTextSize(textSizeSp);
         tv.setTextColor(textColor);
-        tv.setLineSpacing(dpToPx(ctx, 4), 1.2f);
+        tv.setLineSpacing(dpToPx(ctx, 3), 1.08f);
 
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -292,7 +292,7 @@ public class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             tv.setText(builder);
             tv.setTextSize(textSizeSp);
             tv.setTextColor(textColor);
-            tv.setLineSpacing(dpToPx(ctx, 4), 1.2f);
+            tv.setLineSpacing(dpToPx(ctx, 3), 1.08f);
 
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -358,7 +358,7 @@ public class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                 tv.setText(before);
                 tv.setTextSize(textSizeSp);
                 tv.setTextColor(textColor);
-                tv.setLineSpacing(dpToPx(ctx, 4), 1.2f);
+                tv.setLineSpacing(dpToPx(ctx, 3), 1.08f);
                 FrameLayout.LayoutParams tvParams = new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT
@@ -501,9 +501,9 @@ public class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                  TextView textView = new TextView(messageContainer.getContext());
                  textView.setText(sanitizeText(message.getTexts().get(0), message.getRole()));
                  // 行间距参数为 px，这里用 dp 做一次转换以兼容不同分辨率
-                 textView.setLineSpacing(dpToPx(messageContainer.getContext(), 4), 1.2f);
+                 textView.setLineSpacing(dpToPx(messageContainer.getContext(), 3), 1.08f);
                  textView.setTextSize(16);
-                 textView.setTextColor(ContextCompat.getColor(messageContainer.getContext(), R.color.ai_on_primary));
+                 textView.setTextColor(ContextCompat.getColor(messageContainer.getContext(), R.color.white));
                  
                  // 添加到容器中
                  messageContainer.addView(textView);
@@ -550,7 +550,7 @@ public class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                 TextView textView = new TextView(ctx);
                 textView.setText(text);
                 textView.setTextSize("message".equals(messageType) ? 16 : 14);
-                textView.setLineSpacing(dpToPx(ctx, 4), 1.2f);
+                textView.setLineSpacing(dpToPx(ctx, 3), 1.08f);
 
                 LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,

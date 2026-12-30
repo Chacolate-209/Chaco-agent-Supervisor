@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:fitsSystemWindows="true"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/ai_bg_2">
@@ -34,12 +35,12 @@
 
                 <ImageButton
                     android:id="@+id/settingsBackButton"
-                    android:layout_width="44dp"
-                    android:layout_height="44dp"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="返回"
                     android:padding="10dp"
-                    android:src="@drawable/ic_arrow_back"
+                    android:src="@drawable/cmd_prev"
                     app:tint="@color/ai_primary" />
 
                 <TextView
@@ -57,9 +58,9 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 app:cardBackgroundColor="@color/ai_surface"
-                app:cardCornerRadius="20dp"
+                app:shapeAppearance="@style/ShapeAppearance.CommandPanel"
                 app:cardElevation="0dp"
-                app:strokeColor="@color/ai_outline_soft"
+                app:strokeColor="@color/gold_line"
                 app:strokeWidth="1dp">
 
                 <LinearLayout
@@ -110,7 +111,10 @@
                                 android:id="@+id/pickAvatarButton"
                                 style="@style/Button.Tonal"
                                 android:layout_width="0dp"
-                                android:layout_height="44dp"
+                                android:layout_height="wrap_content"
+                                android:minHeight="48dp"
+                                android:paddingStart="4dp"
+                                android:paddingEnd="4dp"
                                 android:layout_weight="1"
                                 android:text="选择图片" />
 
@@ -118,7 +122,10 @@
                                 android:id="@+id/clearAvatarButton"
                                 style="@style/Button.Outlined"
                                 android:layout_width="0dp"
-                                android:layout_height="44dp"
+                                android:layout_height="wrap_content"
+                                android:minHeight="48dp"
+                                android:paddingStart="4dp"
+                                android:paddingEnd="4dp"
                                 android:layout_marginStart="8dp"
                                 android:layout_weight="1"
                                 android:text="恢复默认" />
@@ -134,7 +141,7 @@
                 android:layout_marginTop="24dp"
                 android:layout_marginBottom="8dp"
                 android:text="连接"
-                android:textColor="@color/ai_primary"
+                android:textColor="@color/gold_ink"
                 android:textSize="13sp"
                 android:textStyle="bold" />
 
@@ -142,9 +149,9 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 app:cardBackgroundColor="@color/ai_surface"
-                app:cardCornerRadius="20dp"
+                app:shapeAppearance="@style/ShapeAppearance.CommandPanel"
                 app:cardElevation="0dp"
-                app:strokeColor="@color/ai_outline_soft"
+                app:strokeColor="@color/gold_line"
                 app:strokeWidth="1dp">
 
                 <LinearLayout
@@ -198,10 +205,10 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
                         android:hint="生活数据访问令牌（可选）"
-                        app:boxCornerRadiusBottomEnd="12dp"
-                        app:boxCornerRadiusBottomStart="12dp"
-                        app:boxCornerRadiusTopEnd="12dp"
-                        app:boxCornerRadiusTopStart="12dp">
+                        app:boxCornerRadiusBottomEnd="5dp"
+                        app:boxCornerRadiusBottomStart="5dp"
+                        app:boxCornerRadiusTopEnd="5dp"
+                        app:boxCornerRadiusTopStart="5dp">
 
                         <com.google.android.material.textfield.TextInputEditText
                             android:id="@+id/etLifeIngestToken"
@@ -220,7 +227,7 @@
                 android:layout_marginTop="24dp"
                 android:layout_marginBottom="8dp"
                 android:text="提醒"
-                android:textColor="@color/ai_primary"
+                android:textColor="@color/gold_ink"
                 android:textSize="13sp"
                 android:textStyle="bold" />
 
@@ -228,9 +235,9 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 app:cardBackgroundColor="@color/ai_surface"
-                app:cardCornerRadius="20dp"
+                app:shapeAppearance="@style/ShapeAppearance.CommandPanel"
                 app:cardElevation="0dp"
-                app:strokeColor="@color/ai_outline_soft"
+                app:strokeColor="@color/gold_line"
                 app:strokeWidth="1dp">
 
                 <LinearLayout

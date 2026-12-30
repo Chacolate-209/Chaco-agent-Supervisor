@@ -19,5 +19,5 @@ contextBridge.exposeInMainWorld('desktopPets', {
   hitRegions: (regions) => ipcRenderer.send('desktop-pets:hit-regions', regions),
   open: (key, noticeId) => ipcRenderer.send('desktop-pets:open', key, noticeId),
   showMenu: (key) => ipcRenderer.send('desktop-pets:menu', key),
-  move: (key, center, cursorOffsetY, drift) => ipcRenderer.send('desktop-pets:move', key, center, cursorOffsetY, drift)
+  move: (key, center, cursorOffsetY, vx, vy) => ipcRenderer.send('desktop-pets:move', key, center, cursorOffsetY, vx, vy)
 })

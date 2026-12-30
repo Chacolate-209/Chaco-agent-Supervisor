@@ -20,6 +20,7 @@ class _TaskProcessorDispatchQueue:
         self._queue: queue.Queue[dict] = queue.Queue(
             maxsize=max(1, int(os.getenv("CHACO_TASK_PROCESSOR_QUEUE_SIZE", "16") or "16"))
         )
+        self._pending = {}
         self._active_tasks = 0
         self._accepted_total = 0
         self._completed_total = 0
@@ -54,7 +55,10 @@ class _TaskProcessorDispatchQueue:
         message_meta: dict | None = None,
     ) -> dict:
         self.start()
+        request_id = uuid.uuid4().hex
         task = {
+            "request_id": request_id,
+            "cancel": threading.Event(),
             "user_text": user_text,
             "cache_key": cache_key,
             "conversation_id": conversation_id,
@@ -62,7 +66,9 @@ class _TaskProcessorDispatchQueue:
             "submitted_at": _time.time(),
         }
         try:
-            self._queue.put_nowait(task)
+            with self._stats_lock:
+                self._queue.put_nowait(task)
+                self._pending[request_id] = task
         except queue.Full:
             with self._stats_lock:
                 self._rejected_total += 1
@@ -72,14 +78,36 @@ class _TaskProcessorDispatchQueue:
             self._last_submitted_at = task["submitted_at"]
         return {
             "accepted": True,
+            "request_id": request_id,
             "status": "queued",
             "queued_tasks": self._queue.qsize(),
         }
+
+    def cancel(self, request_id: str, cache_key: str, conversation_id: str) -> bool:
+        with self._stats_lock:
+            task = self._pending.get(request_id)
+            if not task or task["cache_key"] != cache_key or task["conversation_id"] != conversation_id:
+                return False
+            if task["cancel"].is_set():
+                return True
+            task["cancel"].set()
+            started = task.get("started")
+        if not started:
+            message_cache_manager.add_message(cache_key, {
+                "type": "message", "role": "ai", "response_state": "failed",
+                "content": "已取消排队，本轮未开始执行。",
+            })
+        return True
 
     def _worker_loop(self) -> None:
         while True:
             task = self._queue.get()
             with self._stats_lock:
+                if task["cancel"].is_set():
+                    self._pending.pop(task["request_id"], None)
+                    self._queue.task_done()
+                    continue
+                task["started"] = True
                 self._active_tasks += 1
             try:
                 _run_task_processor(
@@ -87,6 +115,7 @@ class _TaskProcessorDispatchQueue:
                     str(task.get("cache_key") or ""),
                     task.get("conversation_id"),
                     message_meta=task.get("message_meta"),
+                    cancel_event=task["cancel"],
                 )
                 with self._stats_lock:
                     self._completed_total += 1
@@ -98,6 +127,7 @@ class _TaskProcessorDispatchQueue:
                     self._last_error = str(exc)
             finally:
                 with self._stats_lock:
+                    self._pending.pop(task["request_id"], None)
                     self._active_tasks = max(0, self._active_tasks - 1)
                 self._queue.task_done()
 
@@ -160,6 +190,7 @@ def _run_task_processor(
     cache_key: str,
     conversation_id: str | None = None,
     message_meta: dict | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> None:
     try:
         system_state.activate("running")
@@ -176,6 +207,7 @@ def _run_task_processor(
                 cache_key=cache_key,
                 conversation_id=conversation_id,
                 message_meta=message_meta,
+                cancel_event=cancel_event,
             )
         system_state.activate("output")
         try:
@@ -266,6 +298,7 @@ def give_chat(
         "conversation_id": normalized_conversation_id,
         "memory_refs": [],
         "task_status": task_status or "unknown",
+        "request_id": submit_result.get("request_id"),
     }
     if task_error:
         response["task_error"] = task_error

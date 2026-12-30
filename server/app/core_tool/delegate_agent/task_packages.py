@@ -43,6 +43,10 @@ TURN_RETENTION = 20
 _RUNNING_TURN_STALE_SECONDS = 6 * 60 * 60
 
 
+class SupervisorMaterialError(ValueError):
+    """The requested file could not be handed off before execution."""
+
+
 class PackageBusyError(RuntimeError):
     """Raised when a caller must enqueue behind a package's active turn."""
 
@@ -611,7 +615,7 @@ class StableTaskPackageStore:
             package_dir.relative_to(root)
             metadata_path = package_dir / "package.json"
             metadata = _read_json(metadata_path)
-            if not metadata or _text(metadata.get("active_turn_id")):
+            if not metadata or _text(metadata.get("active_turn_id")) or metadata.get("dispatching_queue_id"):
                 return {}
             queue = [dict(item) for item in (metadata.get("queue") or []) if isinstance(item, dict)]
             claimed: Dict[str, Any] = {}
@@ -647,6 +651,7 @@ class StableTaskPackageStore:
         status: str,
         message: str = "",
         notify: bool = False,
+        only_if_queued: bool = False,
     ) -> None:
         """Finalise one queued request.
 
@@ -668,6 +673,8 @@ class StableTaskPackageStore:
             for item in queue:
                 if _text(item.get("queue_id")) != _text(queue_id):
                     continue
+                if only_if_queued and item.get("status") != "queued":
+                    return
                 item["status"] = _text(status) or "failed"
                 item["finished_at"] = _utc_now()
                 if message:
@@ -676,6 +683,8 @@ class StableTaskPackageStore:
                     payload_path = _text(item.get("payload_path"))
                     item.pop("payload_path", None)
                 break
+            else:
+                return
             if notify and terminal:
                 metadata["queue_notice"] = {
                     "queue_id": _text(queue_id),
@@ -790,6 +799,7 @@ class StableTaskPackageStore:
         requested_turn_id: str = "",
         request_snapshot: Optional[Dict[str, Any]] = None,
         material_files: Optional[Iterable[Path | str]] = None,
+        require_materials: bool = False,
         context_items: Optional[Iterable[Any]] = None,
         current_context_guardrails: Optional[Iterable[str]] = None,
         reference_turn_id: str = "",
@@ -945,11 +955,14 @@ class StableTaskPackageStore:
                     "> 成果名或真实路径 + 用途；只记需要找回或继续使用的成果。\n",
                 )
 
+            requested_files = list(material_files or [])
             copied_materials = self._copy_materials(
                 materials_dir,
-                material_files or [],
+                requested_files,
                 workspace=Path(workspace_dir).expanduser().resolve(),
             )
+            if require_materials and len(copied_materials) != len(requested_files):
+                raise SupervisorMaterialError("指定的参考文件复制失败或已经改变，未启动 CLI，请重新确认资料。")
             # The latest reference to a source wins; per-turn inputs retain earlier snapshots.
             material_index = {}
             for item in [*copied_materials, *(state.get("materials") or [])]:

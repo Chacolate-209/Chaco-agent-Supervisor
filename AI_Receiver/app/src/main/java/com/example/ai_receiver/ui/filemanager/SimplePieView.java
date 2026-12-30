@@ -1,13 +1,14 @@
 package com.example.ai_receiver.ui.filemanager;
 
 import android.content.Context;
-import android.graphics.BlurMaskFilter;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.util.AttributeSet;
 import android.view.View;
+
+import com.example.ai_receiver.R;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -25,32 +26,20 @@ public class SimplePieView extends View {
     }
 
     private static final int[] COLORS = {
-            0xFF2F78E8, // deep blue
-            0xFF5AB6E6, // cyan
-            0xFFA2ABFF, // lavender
-            0xFF18A566, // green
-            0xFFF59E0B, // amber
-            0xFFE5484D, // coral
-            0xFF76B8FF, // tech blue
-            0xFF8B5CF6, // purple
+            R.color.tl_c0, R.color.tl_c2, R.color.tl_c1, R.color.tl_c7,
+            R.color.tl_c4, R.color.tl_c3, R.color.tl_c5, R.color.tl_c6
     };
 
-    private static final int[] GLOW_COLORS = {
-            0x222F78E8,
-            0x225AB6E6,
-            0x22A2ABFF,
-            0x2218A566,
-            0x22F59E0B,
-            0x22E5484D,
-            0x2276B8FF,
-            0x228B5CF6,
-    };
+    int colorAt(int index) {
+        return getContext().getColor(COLORS[index % COLORS.length]);
+    }
+
+    private boolean hasData;
 
     private final List<PieEntry> entries = new ArrayList<>();
     private int totalValue = 0;
 
     private final Paint arcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bgRingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint centerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint centerBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -58,10 +47,9 @@ public class SimplePieView extends View {
     private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tickPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF arcOval = new RectF();
-    private final RectF glowOval = new RectF();
 
     private static final float GAP_DEGREES = 2.5f;
-    private static final float RING_WIDTH_RATIO = 0.17f;
+    private static final float RING_WIDTH_RATIO = 0.095f;
 
     public SimplePieView(Context context) {
         super(context);
@@ -79,38 +67,35 @@ public class SimplePieView extends View {
     }
 
     private void init() {
-        setLayerType(LAYER_TYPE_SOFTWARE, null);
 
         arcPaint.setStyle(Paint.Style.STROKE);
-        arcPaint.setStrokeCap(Paint.Cap.ROUND);
-
-        glowPaint.setStyle(Paint.Style.STROKE);
-        glowPaint.setStrokeCap(Paint.Cap.ROUND);
+        arcPaint.setStrokeCap(Paint.Cap.BUTT);
 
         bgRingPaint.setStyle(Paint.Style.STROKE);
-        bgRingPaint.setColor(0x0D769CCE);
+        bgRingPaint.setColor(getContext().getColor(R.color.ai_outline_soft));
 
         centerPaint.setStyle(Paint.Style.FILL);
-        centerPaint.setColor(0xFFFAFCFF); // light center
+        centerPaint.setColor(getContext().getColor(R.color.ai_surface_elevated));
 
         centerBorderPaint.setStyle(Paint.Style.STROKE);
-        centerBorderPaint.setColor(0x2276B8FF);
-        centerBorderPaint.setStrokeWidth(1.5f);
+        centerBorderPaint.setColor(getContext().getColor(R.color.gold_edge));
+        centerBorderPaint.setStrokeWidth(dp(1));
 
-        textPaint.setColor(0xFF0B1220); // dark text on light bg
+        textPaint.setColor(getContext().getColor(R.color.ai_on_surface));
         textPaint.setTextAlign(Paint.Align.CENTER);
         textPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
 
-        labelPaint.setColor(0xFF6B7A8E); // muted
+        labelPaint.setColor(getContext().getColor(R.color.ai_muted));
         labelPaint.setTextAlign(Paint.Align.CENTER);
-        labelPaint.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        labelPaint.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
 
         tickPaint.setStyle(Paint.Style.STROKE);
-        tickPaint.setColor(0x15769CCE);
-        tickPaint.setStrokeWidth(0.5f);
+        tickPaint.setColor(getContext().getColor(R.color.gold));
+        tickPaint.setStrokeWidth(dp(1));
     }
 
     public void setData(List<PieEntry> data) {
+        hasData = data != null;
         entries.clear();
         totalValue = 0;
         if (data != null) {
@@ -125,7 +110,6 @@ public class SimplePieView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        if (entries.isEmpty() || totalValue == 0) return;
 
         int w = getWidth();
         int h = getHeight();
@@ -138,11 +122,9 @@ public class SimplePieView extends View {
         float midRadius = outerRadius - ringWidth / 2f;
 
         arcPaint.setStrokeWidth(ringWidth);
-        glowPaint.setStrokeWidth(ringWidth + dp(6));
         bgRingPaint.setStrokeWidth(ringWidth + dp(2));
 
         arcOval.set(cx - midRadius, cy - midRadius, cx + midRadius, cy + midRadius);
-        glowOval.set(cx - midRadius, cy - midRadius, cx + midRadius, cy + midRadius);
 
         // Background ring (very subtle)
         canvas.drawArc(arcOval, 0, 360, false, bgRingPaint);
@@ -159,24 +141,13 @@ public class SimplePieView extends View {
         }
 
         // Calculate available degrees after gaps
-        float totalGap = entries.size() * GAP_DEGREES;
+        float totalGap = entries.size() > 1 ? entries.size() * GAP_DEGREES : 0;
         float availableDegrees = 360f - totalGap;
 
-        // Draw glow layer (soft shadow behind arcs)
         float startAngle = -90f;
-        for (int i = 0; i < entries.size(); i++) {
+        for (int i = 0; totalValue > 0 && i < entries.size(); i++) {
             float sweep = availableDegrees * entries.get(i).value / totalValue;
-            glowPaint.setColor(GLOW_COLORS[i % GLOW_COLORS.length]);
-            glowPaint.setMaskFilter(new BlurMaskFilter(dp(6), BlurMaskFilter.Blur.NORMAL));
-            canvas.drawArc(glowOval, startAngle, sweep, false, glowPaint);
-            startAngle += sweep + GAP_DEGREES;
-        }
-
-        // Draw main arcs
-        startAngle = -90f;
-        for (int i = 0; i < entries.size(); i++) {
-            float sweep = availableDegrees * entries.get(i).value / totalValue;
-            arcPaint.setColor(COLORS[i % COLORS.length]);
+            arcPaint.setColor(colorAt(i));
             canvas.drawArc(arcOval, startAngle, sweep, false, arcPaint);
             startAngle += sweep + GAP_DEGREES;
         }
@@ -188,8 +159,12 @@ public class SimplePieView extends View {
 
         // Center text: total count
         textPaint.setTextSize(innerRadius * 0.50f);
+        float width = textPaint.measureText(String.valueOf(totalValue));
+        if (width > innerRadius * 1.7f) {
+            textPaint.setTextSize(textPaint.getTextSize() * innerRadius * 1.7f / width);
+        }
         float textY = cy - (textPaint.descent() + textPaint.ascent()) / 2f - innerRadius * 0.08f;
-        canvas.drawText(String.valueOf(totalValue), cx, textY, textPaint);
+        canvas.drawText(hasData ? String.valueOf(totalValue) : "—", cx, textY, textPaint);
 
         // Sub-label
         labelPaint.setTextSize(innerRadius * 0.22f);

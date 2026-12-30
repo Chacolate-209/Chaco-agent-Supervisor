@@ -1,8 +1,8 @@
-"""Offline checks for shared conversation notes and the compressed-context layer.
+"""Offline checks for conversation notes and the compressed-context layer.
 
 Covers:
 
-* per-conversation default note files in the shared file area;
+* per-conversation default note files in the diary area;
 * periodic folding of older turns into internal compressed-context state;
 * clearing the home conversation drops derived compression, keeps its note;
 * the wake context reads the home note and compressed summary.
@@ -83,15 +83,15 @@ def test_home_conversation_is_permanent_and_first() -> None:
         assert any(item["conversation_id"] == "conv-other" for item in conversations)
 
 
-def test_shared_notes_are_per_conversation_files() -> None:
+def test_diary_notes_are_per_conversation_files() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         with patch("server.app.core_tool.core.supervisor_library.DATA_PATH", str(root / "data")):
-            assert conversation_note_ref("test-a") == "shared/test-a.md"
-            assert ensure_conversation_note("test-a") == "shared/test-a.md"
+            assert conversation_note_ref("test-a") == "diary/test-a.md"
+            assert ensure_conversation_note("test-a") == "diary/test-a.md"
             assert read_conversation_note("test-a") == ""
-            save_library_file("shared/test-a.md", "仅会话 A 的笔记")
-            save_library_file("shared/清单.md", "共享资料")
+            save_library_file("diary/test-a.md", "仅会话 A 的笔记")
+            save_library_file("diary/清单.md", "共享资料")
 
             assert read_conversation_note("test-a") == "仅会话 A 的笔记"
             assert read_conversation_note("test-b") == ""
@@ -246,7 +246,7 @@ def test_execute_wake_query_does_not_duplicate_injected_context() -> None:
 
 def main() -> None:
     test_home_conversation_is_permanent_and_first()
-    test_shared_notes_are_per_conversation_files()
+    test_diary_notes_are_per_conversation_files()
     test_fold_older_turns_into_context_state()
     test_clear_drops_compression_but_keeps_note()
     test_wake_context_reads_home_note_and_compressed_summary()

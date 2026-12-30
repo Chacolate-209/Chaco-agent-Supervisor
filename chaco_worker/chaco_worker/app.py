@@ -1067,10 +1067,18 @@ def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
         if not target.is_dir():
             return jsonify({"success": False, "error": "not a directory"}), 404
         root = _workspace_root()
+        internal = str(request.args.get("internal") or "").strip().lower() in {"1", "true", "yes"}
+        hidden = {".chaco"}
+        if not internal:
+            hidden.add("inbox")
+            if target == root:
+                hidden |= {"storage", "temp", "AGENTS.md", "CLAUDE.md"}
+            if target == root / "sessions":
+                hidden |= {"AGENTS.md", "CLAUDE.md"}
         items: List[Dict[str, Any]] = []
         try:
             for child in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
-                if child.name in {".chaco"}:
+                if child.name in hidden:
                     continue
                 items.append(_workspace_entry(root, child))
         except OSError as exc:
@@ -1115,15 +1123,103 @@ def create_worker_app(config: Optional[WorkerConfig] = None) -> Quart:
             return jsonify({"success": False, "error": "invalid path"}), 400
         if not target_dir.is_dir():
             return jsonify({"success": False, "error": "not a directory"}), 404
+        conflict = str(form.get("conflict") or "error").strip().lower()
+        if conflict not in {"error", "overwrite", "rename"}:
+            conflict = "error"
         name = Path(str(upload.filename or "upload.bin")).name or "upload.bin"
         target = target_dir / name
         if target.exists():
-            return jsonify({"success": False, "error": f"{name} 已存在"}), 409
+            if conflict == "overwrite" and target.is_file():
+                pass
+            elif conflict == "rename":
+                stem = Path(name).stem or "file"
+                suffix = Path(name).suffix
+                index = 1
+                while target.exists():
+                    target = target_dir / f"{stem} ({index}){suffix}"
+                    index += 1
+            else:
+                return jsonify({
+                    "success": False,
+                    "error": f"{name} 已存在",
+                    "code": "exists",
+                    "name": name,
+                }), 409
         try:
             await upload.save(str(target))
         except Exception as exc:
             return jsonify({"success": False, "error": str(exc)}), 500
+        return jsonify({
+            "success": True,
+            "name": target.name,
+            "path": str(target.relative_to(_workspace_root())).replace("\\", "/"),
+        })
+
+    @app.post("/v1/panel/workspace/files/mkdir")
+    async def panel_workspace_mkdir():
+        auth_err = _check_auth()
+        if auth_err is not None:
+            return auth_err
+        payload = await request.get_json(silent=True) or {}
+        raw = str((payload or {}).get("path") or "").strip()
+        if not raw.strip("/\\"):
+            return jsonify({"success": False, "error": "folder name is required"}), 400
+        target = _workspace_target(raw)
+        if target is None:
+            return jsonify({"success": False, "error": "invalid path"}), 400
+        if target.exists():
+            if target.is_dir():
+                return jsonify({"success": True, "path": str(target.relative_to(_workspace_root())).replace("\\", "/")})
+            return jsonify({"success": False, "error": "同名文件已存在"}), 409
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            return jsonify({"success": False, "error": str(exc)}), 500
         return jsonify({"success": True, "path": str(target.relative_to(_workspace_root())).replace("\\", "/")})
+
+    @app.post("/v1/panel/workspace/files/move")
+    async def panel_workspace_move():
+        auth_err = _check_auth()
+        if auth_err is not None:
+            return auth_err
+        payload = await request.get_json(silent=True) or {}
+        raw_from = str((payload or {}).get("from") or "").strip()
+        raw_to = str((payload or {}).get("to") or "").strip()
+        overwrite = bool((payload or {}).get("overwrite"))
+        if not raw_from.strip("/\\") or not raw_to.strip("/\\"):
+            return jsonify({"success": False, "error": "from and to are required"}), 400
+        source = _workspace_target(raw_from)
+        target = _workspace_target(raw_to)
+        if source is None or target is None:
+            return jsonify({"success": False, "error": "invalid path"}), 400
+        root = _workspace_root()
+        if source == root or target == root:
+            return jsonify({"success": False, "error": "cannot move the workspace root"}), 400
+        if not source.exists():
+            return jsonify({"success": False, "error": "source not found"}), 404
+        if source.is_dir():
+            try:
+                target.relative_to(source)
+                return jsonify({"success": False, "error": "cannot move a folder into itself"}), 400
+            except ValueError:
+                pass
+        if target == source:
+            return jsonify({"success": True, "path": str(target.relative_to(root)).replace("\\", "/")})
+        if not target.parent.is_dir():
+            return jsonify({"success": False, "error": "destination folder does not exist"}), 404
+        if target.exists() and not (overwrite and target.is_file()):
+            return jsonify({"success": False, "error": f"{target.name} 已存在"}), 409
+        try:
+            if target.exists():
+                target.unlink()
+            shutil.move(str(source), str(target))
+        except OSError as exc:
+            return jsonify({"success": False, "error": str(exc)}), 500
+        return jsonify({
+            "success": True,
+            "from": str(source.relative_to(root)).replace("\\", "/"),
+            "to": str(target.relative_to(root)).replace("\\", "/"),
+        })
 
     @app.post("/v1/panel/workspace/files/delete")
     async def panel_workspace_delete():

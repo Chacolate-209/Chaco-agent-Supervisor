@@ -24,50 +24,50 @@ def parse_plan(processor: TaskProcessor, payload: dict, query: str) -> dict:
     return processor._parse_llm_response(json.dumps(payload, ensure_ascii=False), query)
 
 
-def verify_supervisor_library(processor: TaskProcessor) -> None:
-    from server.app.core_tool.core.supervisor_library import render_library_inventory
-    from server.app.core_tool.delegate_agent.service import DelegateAgentService
-
-    def call(operation, **params):
-        plan = parse_plan(processor, {"tool": "session_memory", "operation": operation, **params}, "维护资料")
-        assert plan["tool"] == "session_memory", plan
-        return processor._execute_task_plan(plan, "维护资料")
-
-    def read_block(result):
-        assert result["success"], result
-        processor._append_result_blocks_to_context(result)
-        block_id = result["result"]["data_block_ids"][0]
-        assert block_id in processor._get_context_block_ids()
-        return processor.data_manager.get_block_text(block_id)
+def verify_supervisor_fs(processor: TaskProcessor) -> None:
+    from server.app.core_tool.core import supervisor_fs
 
     with TemporaryDirectory() as directory:
         root = Path(directory).resolve()
-        workspace = root / "project"
-        workspace.mkdir()
-        (workspace / "清单.txt").write_text("这是工作区同名文件", encoding="utf-8")
+        roots = {
+            "work": root / "work",
+            "diary": root / "diary",
+            "library": root / "library",
+            "materials": root / "materials",
+        }
+        for path in roots.values():
+            path.mkdir(parents=True)
+        (roots["library"] / "清单.txt").write_text("资料库内容", encoding="utf-8")
         with (
-            patch("server.app.core_tool.core.supervisor_library.DATA_PATH", str(root / "data")),
-            patch("server.app.core_tool.delegate_agent.agent_threads.conversation_agent_store.get_conversation_workspace", return_value=str(workspace)),
+            patch.object(supervisor_fs, "supervisor_roots", return_value=roots),
+            patch.object(supervisor_fs, "_CWD_STATE_PATH", root / "cwd.json"),
         ):
             processor.current_conversation_id = "test-a"
-            assert call("save", text="仅会话 A 的笔记")["success"]
-            assert call("save", file_ref="shared/清单.txt", text="初稿")["success"]
-            assert call("save", file_ref="shared/清单.txt", text="共享资料的最新版")["success"]
-            assert "仅会话 A" in read_block(call("read"))
-            processor.current_conversation_id = "test-b"
-            empty = call("read")
-            assert empty["success"] and "为空" in empty["message"], empty
-            assert "仅会话 A" in read_block(call("read", file_ref="shared/test-a.md"))
-            assert "共享资料的最新版" in read_block(call("read", file_ref="shared/清单.txt"))
-            assert not call("read", file_ref="workspace/清单.txt")["success"]
-            assert not processor._resolve_module_block_ids("delegate_agent", "清单")
-            assert not call("save", file_ref="workspace/清单.txt", text="越权覆盖")["success"]
-            assert not call("read", file_ref="shared/../notes/test-a/memory.md")["success"]
-            assert not call("note", text="旧接口")["success"]
-            inventory = render_library_inventory(workspace)
-            assert "shared/清单.txt" in inventory and "workspace/清单.txt" in inventory
-            assert "shared/test-a.md" in inventory and "shared/test-b.md" in inventory
-            assert DelegateAgentService._resolve_material_source_path("shared/清单.txt", workspace=workspace) == root / "data/supervisor_library/清单.txt"
+
+            def call(command, **params):
+                plan = parse_plan(
+                    processor,
+                    {"tool": "file", "command": command, **params},
+                    "维护资料",
+                )
+                assert plan["tool"] == "file", plan
+                return processor._execute_task_plan(plan, "维护资料")
+
+            assert call("write notes.md", content="仅会话 A 的笔记")["success"]
+            read = call("cat notes.md")
+            assert read["success"], read
+            processor._append_result_blocks_to_context(read)
+            block_id = read["result"]["data_block_ids"][0]
+            assert block_id in processor._get_context_block_ids()
+            assert "仅会话 A" in processor.data_manager.get_block_text(block_id)
+            assert call("ls work")["success"]
+            library_listing = call("ls library")
+            assert library_listing["success"]
+            assert "清单.txt" in library_listing["result"]["output"]
+            assert not call("write library/越权.txt", content="x")["success"]
+            assert not call("rm library/清单.txt")["success"]
+            assert not call("cat ../notes.md")["success"]
+            assert not call("write /etc/passwd", content="x")["success"]
 
 
 def verify_chat_history() -> None:
@@ -130,9 +130,11 @@ def verify_chat_history() -> None:
 
 def main() -> int:
     processor = TaskProcessor()
-    verify_supervisor_library(TaskProcessor())
+    verify_supervisor_fs(TaskProcessor())
     verify_chat_history()
     assert_true("schedule" in processor.available_tools, "schedule tool missing")
+    assert_true("file" in processor.available_tools, "file tool missing")
+    assert_true("session_memory" not in processor.available_tools, "session_memory should be retired")
     assert_true("base_tools" not in processor.available_tools, "base_tools should be retired")
     assert_true("memory_search" in processor.available_tools, "fact search tool missing")
     assert_true("memory_timeline" in processor.available_tools, "timeline tool missing")

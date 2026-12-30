@@ -135,6 +135,6 @@
             android:text="保存"
             android:textAllCaps="false"
             app:backgroundTint="@color/ai_primary_variant"
-            app:cornerRadius="18dp" />
+            app:cornerRadius="5dp" />
     </LinearLayout>
 </LinearLayout>

@@ -1,39 +1,50 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ai_bg_0">#000000</color>
-    <color name="ai_bg_1">#121214</color>
-    <color name="ai_bg_2">#000000</color>
-    <color name="ai_surface">#1C1C1E</color>
-    <color name="ai_surface_alt">#2C2C2E</color>
-    <color name="ai_surface_elevated">#2C2C2E</color>
-    <color name="ai_control_fill">#3A3A3C</color>
+    <color name="ai_bg_0">#10171C</color>
+    <color name="ai_bg_1">#182128</color>
+    <color name="ai_bg_2">#141C22</color>
+    <color name="ai_surface">#1E282F</color>
+    <color name="ai_surface_alt">#26343C</color>
+    <color name="ai_surface_elevated">#253139</color>
+    <color name="ai_control_fill">#30424E</color>
 
-    <color name="ai_primary">#0A84FF</color>
-    <color name="ai_primary_variant">#409CFF</color>
-    <color name="ai_primary_container">#103B66</color>
-    <color name="ai_secondary">#64D2FF</color>
-    <color name="ai_secondary_variant">#64D2FF</color>
-    <color name="ai_secondary_container">#143947</color>
-    <color name="ai_tertiary">#BF5AF2</color>
-    <color name="ai_tertiary_container">#44234F</color>
+    <color name="ai_primary">#93C4E3</color>
+    <color name="ai_primary_variant">#B6DBF1</color>
+    <color name="ai_primary_container">#243F52</color>
+    <color name="ai_secondary">#C6A45C</color>
+    <color name="ai_secondary_variant">#E5C788</color>
+    <color name="ai_secondary_container">#403526</color>
+    <color name="ai_tertiary">#D3B26F</color>
+    <color name="ai_tertiary_container">#483B27</color>
 
-    <color name="ai_on_bg">#F2F2F7</color>
-    <color name="ai_on_surface">#F2F2F7</color>
-    <color name="ai_on_surface_muted">#D1D1D6</color>
-    <color name="ai_muted">#98989D</color>
-    <color name="ai_on_primary">#FFFFFF</color>
+    <color name="ai_on_bg">#F4F6F6</color>
+    <color name="ai_on_surface">#F4F6F6</color>
+    <color name="ai_on_surface_muted">#C9D5DB</color>
+    <color name="ai_muted">#B1C1C9</color>
+    <color name="ai_on_primary">#12222C</color>
     <color name="ai_on_primary_container">#D9ECFF</color>
 
-    <color name="ai_outline">#48484A</color>
-    <color name="ai_outline_soft">#38383A</color>
+    <color name="ai_outline">#647886</color>
+    <color name="ai_outline_soft">#3A4850</color>
     <color name="ai_sheen">#12FFFFFF</color>
-    <color name="ai_glow">#200A84FF</color>
-    <color name="ai_ripple">#330A84FF</color>
+    <color name="ai_glow">#236F9BB6</color>
+    <color name="ai_ripple">#386F9BB6</color>
     <color name="ai_shadow">#66000000</color>
 
-    <color name="ai_success">#30D158</color>
-    <color name="ai_warning">#FFD60A</color>
-    <color name="ai_error">#FF453A</color>
+    <color name="ai_success">#79D1B5</color>
+    <color name="ai_warning">#E9C572</color>
+    <color name="ai_error">#FF9D8B</color>
     <color name="ai_error_ripple">#33FF453A</color>
     <color name="status_text">#64D2FF</color>
+    <color name="gold">#C6A45C</color>
+    <color name="gold_light">#EACD92</color>
+    <color name="gold_ink">#E6C785</color>
+    <color name="gold_edge">#88724B</color>
+    <color name="gold_line">#584F3D</color>
+    <color name="silver_edge">#42535E</color>
+    <color name="steel">#9DC8E4</color>
+    <color name="steel_dark">#325B76</color>
+    <color name="steel_light">#689BB9</color>
+    <color name="metal_glint">#F2DAAA</color>
+    <color name="compass_face">#1A252C</color>
 </resources>

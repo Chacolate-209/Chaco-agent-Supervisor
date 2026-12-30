@@ -255,7 +255,7 @@ query_focus | 本次最相关的 2 条摘要
 会话续接 | 使用当前 conversation history，不再维护关键词 RecentWorkContext 副本
 ```
 
-Scout 推荐个人记忆时，主管调用 `memory_search`；它只查事实和实体图，历史性的 domain/subcategory 只是排序提示。历史会话和结构化时间记录由 `memory_timeline` 按日期查询；working 不再混入事实检索。当前会话默认笔记是 `shared/` 里的普通文件（`shared/<conversation_id>.md`），由 `session_memory` 读写并自动带入上下文；较早对话由独立内部压缩层按轮次折叠成摘要（状态为摘要 + 折叠游标），不写进笔记文件。回答路径与压缩层共用 `CHACO_HISTORY_TURNS`（默认 12）作为最近窗口并作为压缩 keep；触发阈值默认比窗口多 6 轮。唤醒推送另存为内部 `wake_pushes.json` 并按系统记录注入，不混入模型笔记。执行器收到的是已确认任务包约束、当前项目护栏和全局工作约束；未删除、未忽略的经验节点默认可参与经验卡召回。
+Scout 推荐个人记忆时，主管调用 `memory_search`；它只查事实和实体图，历史性的 domain/subcategory 只是排序提示。历史会话和结构化时间记录由 `memory_timeline` 按日期查询；working 不再混入事实检索。主管私用笔记在 `diary/`（全局私用目录，旧 `session_memory` 的根目录），由 `file` 工具按需读写，不再自动带入上下文；`work/` 是当前会话的主管工作目录。较早对话仍由独立压缩层按轮次折叠并保存摘要（状态为摘要 + 折叠游标），但不再自动注入，只在主管主动调用 `memory_timeline` 时作为附加资料块返回。主管最近对话和 `final_answer` 历史共用 `CHACO_HISTORY_TURNS`（默认 12）与 `CHACO_HISTORY_BUDGET_CHARS`（默认 12000）；压缩触发阈值默认比窗口多 6 轮。唤醒推送另存为内部 `wake_pushes.json`，不自动注入主管上下文。`context scout` 保留为记忆查询提醒。执行器收到的是已确认任务包约束、当前项目护栏和全局工作约束；未删除、未忽略的经验节点默认可参与经验卡召回。
 
 ## 8. 引用与可解释性
 

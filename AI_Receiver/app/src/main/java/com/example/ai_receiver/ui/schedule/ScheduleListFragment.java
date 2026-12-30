@@ -41,6 +41,7 @@ public class ScheduleListFragment extends Fragment {
     private ApiService api;
     private LinearLayout container;
     private TextView emptyHint;
+    private View reloadSchedule;
     private ProgressBar progress;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
@@ -50,6 +51,8 @@ public class ScheduleListFragment extends Fragment {
         View view = inflater.inflate(R.layout.fragment_schedule_list, group, false);
         container = view.findViewById(R.id.scheduleContainer);
         emptyHint = view.findViewById(R.id.emptyHint);
+        reloadSchedule = view.findViewById(R.id.reloadSchedule);
+        reloadSchedule.setOnClickListener(v -> load());
         progress = view.findViewById(R.id.progressSchedule);
         api = ApiClient.getApiService(requireContext());
         return view;
@@ -64,12 +67,15 @@ public class ScheduleListFragment extends Fragment {
     private void load() {
         progress.setVisibility(View.VISIBLE);
         emptyHint.setVisibility(View.GONE);
+        reloadSchedule.setVisibility(View.GONE);
         api.getScheduleOverview().enqueue(new Callback<Map<String, Object>>() {
             @Override
             public void onResponse(Call<Map<String, Object>> call, Response<Map<String, Object>> response) {
                 mainHandler.post(() -> {
+                    if (getView() == null) return;
                     progress.setVisibility(View.GONE);
                     if (!response.isSuccessful() || response.body() == null) {
+                        showLoadError();
                         Toast.makeText(getContext(), NetworkError.fromResponse(response), Toast.LENGTH_SHORT).show();
                         return;
                     }
@@ -81,39 +87,46 @@ public class ScheduleListFragment extends Fragment {
             @Override
             public void onFailure(Call<Map<String, Object>> call, Throwable t) {
                 mainHandler.post(() -> {
+                    if (getView() == null) return;
                     progress.setVisibility(View.GONE);
+                    showLoadError();
                     Toast.makeText(getContext(), NetworkError.fromThrowable(t), Toast.LENGTH_SHORT).show();
                 });
             }
         });
     }
 
+    private void showLoadError() {
+        container.removeAllViews();
+        reloadSchedule.setVisibility(View.VISIBLE);
+    }
+
     private void render(Map<String, Object> data) {
         container.removeAllViews();
         int shown = 0;
-        shown += renderSection("已过期", asList(data.get("overdue")), true);
-        shown += renderSection("今天", asList(data.get("today")), false);
-        shown += renderSection("未来", asList(data.get("upcoming")), false);
+        shown += renderSection("已过期", asList(data.get("overdue")), true, R.color.ai_error);
+        shown += renderSection("今天", asList(data.get("today")), false, R.color.gold_ink);
+        shown += renderSection("未来", asList(data.get("upcoming")), true, R.color.gold_ink);
         emptyHint.setVisibility(shown == 0 ? View.VISIBLE : View.GONE);
     }
 
-    private int renderSection(String title, List<Map<String, Object>> items, boolean overdue) {
+    private int renderSection(String title, List<Map<String, Object>> items, boolean showDate, int titleColor) {
         if (items.isEmpty()) {
             return 0;
         }
         TextView header = new TextView(requireContext());
-        header.setText(title);
-        header.setTextColor(requireContext().getColor(R.color.ai_muted));
-        header.setTextSize(12f);
+        header.setText(title + "  ·  " + items.size());
+        header.setTextColor(requireContext().getColor(titleColor));
+        header.setTextSize(14f);
         header.setPadding(dp(4), dp(12), 0, dp(6));
         container.addView(header);
         for (Map<String, Object> item : items) {
-            container.addView(buildRow(item, overdue));
+            container.addView(buildRow(item, showDate));
         }
         return items.size();
     }
 
-    private View buildRow(Map<String, Object> item, boolean overdue) {
+    private View buildRow(Map<String, Object> item, boolean showDate) {
         View row = LayoutInflater.from(requireContext()).inflate(R.layout.item_schedule_row, container, false);
         String id = str(item.get("id"));
         String date = str(item.get("date"));
@@ -123,7 +136,7 @@ public class ScheduleListFragment extends Fragment {
         String why = str(item.get("wake_why"));
 
         TextView time = row.findViewById(R.id.tvRowTime);
-        time.setText(shortTime(date, overdue));
+        time.setText(shortTime(date, showDate));
 
         ((TextView) row.findViewById(R.id.tvRowAffair)).setText(affair.isEmpty() ? "（无事项）" : affair);
 
@@ -210,12 +223,12 @@ public class ScheduleListFragment extends Fragment {
         });
     }
 
-    private String shortTime(String date, boolean overdue) {
+    private String shortTime(String date, boolean showDate) {
         if (date.length() < 16) {
             return date;
         }
         String clock = date.substring(11, 16);
-        return overdue ? date.substring(5, 10) + " " + clock : clock;
+        return showDate ? date.substring(5, 10) + " " + clock : clock;
     }
 
     private String statusLabel(String status) {

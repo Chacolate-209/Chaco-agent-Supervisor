@@ -18,7 +18,7 @@ _NOTE_WRITE_LOCK = threading.RLock()
 
 def _roots(workspace: str | Path | None) -> dict[str, Path]:
     data = Path(DATA_PATH).resolve()
-    roots = {"shared": data / "supervisor_library"}
+    roots = {"diary": data / "supervisor_library"}
     if workspace:
         root = Path(workspace).expanduser().resolve()
         workspaces = data / "workspaces"
@@ -49,14 +49,14 @@ def _safe_path(root: Path, parts: list[str]) -> Path:
 
 
 def is_library_reference(value: str) -> bool:
-    return value.partition("/")[0] in {"shared", "workspace"} and "/" in value
+    return value.partition("/")[0] in {"diary", "workspace"} and "/" in value
 
 
 def resolve_library_file(reference: str, workspace: str | Path | None) -> Path:
     scope, _, relative = reference.partition("/")
     root = _roots(workspace).get(scope)
     if root is None or not relative:
-        raise ValueError("请使用目录中的 shared/ 或 workspace/ 文件引用")
+        raise ValueError("请使用目录中的 diary/ 或 workspace/ 文件引用")
     path = _safe_path(root, relative.split("/"))
     if not path.is_file():
         raise FileNotFoundError("文件已移动或不存在，请查看最新目录")
@@ -66,7 +66,7 @@ def resolve_library_file(reference: str, workspace: str | Path | None) -> Path:
 def render_library_inventory(workspace: str | Path | None, *, limit: int = 60) -> str:
     sections = []
     for scope, root in _roots(workspace).items():
-        label = "主管共享仓库" if scope == "shared" else "项目工作区（由执行智能体读取）"
+        label = "主管资料目录" if scope == "diary" else "项目工作区（由执行智能体读取）"
         lines = [f"【{label}文件目录】"]
         pending = [root]
         scanned = 0
@@ -109,8 +109,8 @@ def render_library_inventory(workspace: str | Path | None, *, limit: int = 60) -
 def read_library_file(reference: str) -> str:
     from server.app.core_tool.file.file_agent.tools.file_text_reader import read_file_text
 
-    if not reference.startswith("shared/"):
-        raise ValueError("记忆工具只读 shared/ 仓库文件。工作区文件请交给执行智能体读取。")
+    if not reference.startswith("diary/"):
+        raise ValueError("记忆工具只读 diary/ 目录文件。工作区文件请交给执行智能体读取。")
     path = resolve_library_file(reference, None)
     if path.stat().st_size > 12_000_000:
         raise ValueError("文件超过 12 MB，请交给执行智能体分段处理")
@@ -122,12 +122,12 @@ def read_library_file(reference: str) -> str:
 
 def save_library_file(reference: str, content: str) -> str:
     scope, _, filename = reference.partition("/")
-    if scope != "shared" or "/" in filename:
-        raise ValueError("请使用 shared/文件名.md 或 shared/文件名.txt")
-    root = _roots(None)["shared"]
+    if scope != "diary" or "/" in filename:
+        raise ValueError("请使用 diary/文件名.md 或 diary/文件名.txt")
+    root = _roots(None)["diary"]
     path = _safe_path(root, [filename])
     if path.suffix.lower() not in {".md", ".txt"} or len(filename) > 100:
-        raise ValueError("共享仓库支持保存 .md 和 .txt，文件名最多 100 字符")
+        raise ValueError("资料目录支持保存 .md 和 .txt，文件名最多 100 字符")
     if not content.strip() or len(content) > _MAX_TEXT_CHARS:
         raise ValueError("请提供正文，每份文档最多 12000 字符")
     root.mkdir(parents=True, exist_ok=True)
@@ -158,12 +158,12 @@ def _conversation_note_filename(conversation_id: object) -> str:
 
 
 def conversation_note_ref(conversation_id: object) -> str:
-    """Reference for the current conversation's default note in ``shared/``."""
-    return f"shared/{_conversation_note_filename(conversation_id)}"
+    """Reference for the current conversation's default note in ``diary/``."""
+    return f"diary/{_conversation_note_filename(conversation_id)}"
 
 
 def _conversation_note_path(conversation_id: object) -> Path:
-    root = _roots(None)["shared"]
+    root = _roots(None)["diary"]
     return _safe_path(root, [_conversation_note_filename(conversation_id)])
 
 

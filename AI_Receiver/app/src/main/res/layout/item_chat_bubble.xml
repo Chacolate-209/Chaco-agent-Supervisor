@@ -5,8 +5,8 @@
     android:layout_height="wrap_content"
     android:paddingTop="7dp"
     android:paddingBottom="7dp"
-    android:paddingStart="16dp"
-    android:paddingEnd="16dp">
+    android:paddingStart="0dp"
+    android:paddingEnd="0dp">
 
     <!-- AI头像 -->
     <com.google.android.material.imageview.ShapeableImageView
@@ -18,7 +18,7 @@
         android:contentDescription="@string/chat_assistant_avatar"
         android:src="@drawable/ic_ai_assistant"
         android:padding="6dp"
-        android:elevation="2dp"
+        android:elevation="0dp"
         android:scaleType="centerCrop"
         app:shapeAppearanceOverlay="@style/ShapeAppearance.Circle"
         app:strokeColor="@color/ai_outline_soft"
@@ -31,10 +31,10 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginStart="8dp"
-        android:layout_marginBottom="5dp"
+        android:paddingBottom="5dp"
         android:fontFamily="sans-serif-medium"
         android:text="@string/chat_assistant_identity"
-        android:textColor="@color/ai_muted"
+        android:textColor="@color/gold_ink"
         android:textSize="12sp"
         app:layout_constraintStart_toEndOf="@+id/aiAvatar"
         app:layout_constraintTop_toTopOf="parent" />
@@ -45,7 +45,7 @@
         android:layout_height="wrap_content"
         android:layout_marginStart="8dp"
         android:background="@drawable/bg_message_ai"
-        android:elevation="1dp"
+        android:elevation="0dp"
         android:orientation="vertical"
         android:padding="14dp"
         app:layout_constrainedWidth="true"
@@ -67,6 +67,6 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        app:layout_constraintGuide_percent="0.75" />
+        app:layout_constraintGuide_percent="0.95" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>

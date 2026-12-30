@@ -2,22 +2,22 @@
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
     <item
         android:id="@+id/nav_home"
-        android:icon="@drawable/ic_nav_home"
+        android:icon="@drawable/cmd_chat"
         android:title="@string/tab_chat" />
     <item
         android:id="@+id/nav_agent_workbench"
-        android:icon="@drawable/ic_assistant"
+        android:icon="@drawable/cmd_roles"
         android:title="@string/tab_workbench" />
     <item
         android:id="@+id/nav_data_upload"
-        android:icon="@drawable/ic_timeline"
+        android:icon="@drawable/cmd_timeline"
         android:title="@string/tab_timeline" />
     <item
         android:id="@+id/nav_schedule"
-        android:icon="@drawable/ic_schedule"
+        android:icon="@drawable/cmd_schedule"
         android:title="@string/tab_schedule" />
     <item
         android:id="@+id/nav_file_manager"
-        android:icon="@drawable/ic_file_manager"
+        android:icon="@drawable/cmd_files"
         android:title="@string/tab_files" />
 </menu>

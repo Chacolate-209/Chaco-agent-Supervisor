@@ -1,16 +1,18 @@
-<?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item>
-        <shape android:shape="rectangle">
-            <solid android:color="@color/ai_surface_elevated" />
+    <item >
+        <shape>
+            <gradient android:angle="315" android:startColor="@color/ai_surface" android:centerColor="@color/ai_surface_alt" android:endColor="@color/ai_surface" />
         </shape>
     </item>
-
-    <item
-        android:height="1dp"
-        android:gravity="bottom">
+    <item android:height="1dp" android:gravity="bottom">
+        <shape>
+            <gradient android:angle="0" android:startColor="@color/gold" android:centerColor="@color/metal_glint" android:endColor="@color/gold" />
+        </shape>
+    </item>
+    <item android:height="3dp" android:width="34dp" android:gravity="bottom|center_horizontal">
         <shape android:shape="rectangle">
-            <solid android:color="@color/ai_outline_soft" />
+            <solid android:color="@color/gold_light" />
+            <corners android:radius="0dp" />
         </shape>
     </item>
 </layer-list>

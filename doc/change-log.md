@@ -2,6 +2,18 @@
 
 ```text
 日期：2026-12-27
+变更：修复 final_answer 最近对话跨会话读取；明确 final_answer 为完成情况摘要、最终回复独立结合执行结果与角色上下文生成
+模块：task-router, prompt
+改动：
+- `task_processor.py` 的 `_final_answer` 调用 `_get_history_manager_text` 时补传 `session_id=self.current_session_id or None` 与 `conversation_id=self.current_conversation_id or None`，与 `_build_recent_history_context_item` 保持一致；不再读全表 `chat_history` 最近 6 条。
+- `final_answer_prompt.py` 将 `<主管草稿>` 改为 `<主管完成情况摘要>`，fallback 与规则同步：摘要只交代结论/状态，最终生成结合用户请求、可靠执行结果、资料池、任务包状态与当前会话最近对话，写成完整、必要、自然的用户回复；保留“不新增事实、不改完成状态、冲突以执行结果为准”。
+- `supervisor_prompt_v2.py` 的 final_answer 工具说明改为“结束本轮并简要说明完成情况，最终回复由系统生成”，明确 content 不必复杂、不要写成成品回复。
+- 测试 `server/scripts/test_final_answer_style.py` 增加回归用例，校验 final_answer 历史查询绑定当前 session/conversation、limit=6。
+验证：`test_final_answer_style.py` 全部通过；相关 Python 文件 `py_compile` 通过；同步 `server/app` 到 unpacked 目录。
+```
+
+```text
+日期：2026-12-27
 变更：会话包匹配窗口改为最近 8 次执行，包列表仍只保留 5 个
 模块：delegate-agent
 改动：`agent_threads.py` 增加 `RECENT_PACKAGE_WINDOW = 8`，`RECENT_PACKAGE_LIMIT` 仍为 5。`recent_packages` 只保留最近 8 次执行内出现过的包，并按最近执行排序后截到 5 个。重复执行同一个包时，仍可让另一个包在 8 次执行窗口内保留，但不会超过 5 个包的上限。
@@ -3117,4 +3129,13 @@
 - SettingsView 模型页顶部新增「接口厂商」卡片：厂商胶囊（套餐标「套餐」）、点击自动填 Base URL 并拉模型；模型胶囊点选填入 Model Name；可重新「拉取模型」；API Key 仍填原字段，保存仍走原接口（写入 server/.env，重启生效）。
 验证：headless Chrome 渲染 /settings?tab=model 出现 12 个厂商胶囊；接口实测 opencode-go 20 个、opencode-zen 28 个实时模型；deepseek 无 Key 时回退常用模型。
 说明：Anthropic messages / Responses 等非 chat-completions 方言的模型未列入该入口（客户端是 chat.completions）。
+```
+
+```text
+日期：2026-12-27
+变更：远程工作台文件面板重做（P0 + 多选/新建/重命名/移动）+ CLI 工作区规则按"推荐不强制"重写
+模块：chat-ui, master-api, chaco-worker
+改动：① 前端 HelperWorkbenchView 删除遗留死代码与无入口的仓库发送 modal（sourcePicker/sessionList/fileSessionId/importArtifact/pushLog/send/pollUntilDone 等约 500 行）；② 文件面板改为：单击选中（多选）、双击进入目录/下载、按钮下载走 fetch+blob（带成功提示）、面包屑分段可点、显示 mtime、目录优先排序、默认隐藏 inbox/storage/temp/AGENTS.md/CLAUDE.md（「内部」勾选显示）、「CLI 目录」快捷跳到 sessions/<cli>；③ 新增工具栏：新建文件夹、重命名（单选）、移动（多选，目标目录 prompt）、删除（多选）；④ 上传冲突：提示 确定=覆盖 / 取消=自动改名，批量逐文件报结果不中断；⑤ Worker 新增 POST /v1/panel/workspace/files/mkdir、/move（含目录防自嵌套、目标存在 409、overwrite），上传支持 conflict=error|overwrite|rename，列表支持 internal=1；⑥ 主系统新增 /workspace/browse/mkdir、/workspace/browse/move 路由并透传 conflict/internal；⑦ 修正「拉取落到收件箱」错误文案（拉取=下载是同一件事）；⑧ terminal_session 的 AGENTS.md/CLAUDE.md 规则文本重写：cwd=sessions、每个 CLI 一个文件夹（多会话共用）、其他 CLI 文件夹和 sessions 内文件视为共享参考资料可直接用、要修改就复制到自己文件夹（明确"惯例，非沙箱"）。
+验证：chat 前端构建通过；实测 root 列表默认 ['sessions','README.md']，internal=1 显示 inbox/storage/temp/AGENTS.md/CLAUDE.md；mkdir/上传三次（error→409、overwrite→成功、rename→a (1).txt）/move（成功、目标存在 409、overwrite 成功）/download（README.md 200）/删除目录全部通过。
+后续：安装包未重打（源码运行态：主系统 7000、Worker 7100 token devtoken123）。
 ```

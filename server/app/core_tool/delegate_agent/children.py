@@ -2193,14 +2193,15 @@ def _child_request_headers(child: Dict[str, Any]) -> Dict[str, str]:
     return headers
 
 
-def list_child_workspace_files(child_id: str, path: str = "") -> Dict[str, Any]:
+def list_child_workspace_files(child_id: str, path: str = "", internal: bool = False) -> Dict[str, Any]:
     """List one directory inside the Worker workspace."""
     child = get_child(child_id)
     if not child:
         return {"success": False, "error": "child_not_found"}
     url = f"{child_base_url(child)}/v1/panel/workspace/files"
+    params = {"path": path, "internal": "1" if internal else "0"}
     try:
-        resp = _WORKER_HTTP.get(url, headers=_child_request_headers(child), params={"path": path}, timeout=30)
+        resp = _WORKER_HTTP.get(url, headers=_child_request_headers(child), params=params, timeout=30)
         data = resp.json() if resp.content else {}
     except Exception as exc:
         return {"success": False, "error": str(exc)}
@@ -2230,15 +2231,22 @@ def download_child_workspace_file(child_id: str, path: str) -> Dict[str, Any]:
     return {"success": True, "filename": Path(rel).name, "content": resp.content, "rel_path": rel}
 
 
-def upload_child_workspace_file(child_id: str, path: str, filename: str, content: bytes) -> Dict[str, Any]:
+def upload_child_workspace_file(
+    child_id: str,
+    path: str,
+    filename: str,
+    content: bytes,
+    conflict: str = "error",
+) -> Dict[str, Any]:
     """Push one file into a directory of the Worker workspace."""
     child = get_child(child_id)
     if not child:
         return {"success": False, "error": "child_not_found"}
     url = f"{child_base_url(child)}/v1/panel/workspace/files"
     files = {"file": (str(filename or "upload.bin"), content, "application/octet-stream")}
+    data = {"path": path, "conflict": str(conflict or "error")}
     try:
-        resp = _WORKER_HTTP.post(url, headers=_child_request_headers(child), data={"path": path}, files=files, timeout=120)
+        resp = _WORKER_HTTP.post(url, headers=_child_request_headers(child), data=data, files=files, timeout=120)
         data = resp.json() if resp.content else {}
     except Exception as exc:
         return {"success": False, "error": str(exc)}
@@ -2247,6 +2255,51 @@ def upload_child_workspace_file(child_id: str, path: str, filename: str, content
     if resp.status_code >= 400:
         data.setdefault("status_code", resp.status_code)
         return data
+    return data
+
+
+def create_child_workspace_dir(child_id: str, path: str) -> Dict[str, Any]:
+    """Create one directory inside the Worker workspace."""
+    child = get_child(child_id)
+    if not child:
+        return {"success": False, "error": "child_not_found"}
+    url = f"{child_base_url(child)}/v1/panel/workspace/files/mkdir"
+    try:
+        resp = _WORKER_HTTP.post(
+            url, headers=_child_request_headers(child), json={"path": path}, timeout=30
+        )
+        data = resp.json() if resp.content else {}
+    except Exception as exc:
+        return {"success": False, "error": str(exc)}
+    if not isinstance(data, dict):
+        return {"success": False, "error": "invalid_response"}
+    if resp.status_code >= 400:
+        data.setdefault("status_code", resp.status_code)
+    return data
+
+
+def move_child_workspace_entry(
+    child_id: str, from_path: str, to_path: str, *, overwrite: bool = False
+) -> Dict[str, Any]:
+    """Rename or move one entry inside the Worker workspace."""
+    child = get_child(child_id)
+    if not child:
+        return {"success": False, "error": "child_not_found"}
+    url = f"{child_base_url(child)}/v1/panel/workspace/files/move"
+    try:
+        resp = _WORKER_HTTP.post(
+            url,
+            headers=_child_request_headers(child),
+            json={"from": from_path, "to": to_path, "overwrite": bool(overwrite)},
+            timeout=60,
+        )
+        data = resp.json() if resp.content else {}
+    except Exception as exc:
+        return {"success": False, "error": str(exc)}
+    if not isinstance(data, dict):
+        return {"success": False, "error": "invalid_response"}
+    if resp.status_code >= 400:
+        data.setdefault("status_code", resp.status_code)
     return data
 
 

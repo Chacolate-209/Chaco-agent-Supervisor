@@ -25,7 +25,7 @@
 ```text
 用途 | 给执行模型看的已确认任务说明，不保存调度器内部字段
 位置 | task_input.meta.confirmed_task_package；稳定目标写入 TASK.md，本轮增量与本轮护栏写入 CURRENT_TURN.md
-包含 | title、functional_scope（成果用途域）、user_goal、background、requirements、scope、materials、deliverables、success_criteria、constraints、assumptions、open_questions
+包含 | title、user_goal、functional_scope、requirements、deliverables、success_criteria、constraints、materials
 不包含 | executor、execution_plan、result_policy、队列、执行目标、系统权限、会话/线程 id
 非主管入口 | Workbench 等直接执行入口未显式组包时，由后端从当前 query 生成最小包；主管调度必须显式组包，且 open_questions 非空会集中追问
 生命周期 | 包不自动结束，只由用户在前端删除；包内稳定成果目标不随轮次改变，增量完善续用原包，独立成果或显著独立的专业阶段可另建包
@@ -35,7 +35,7 @@
 
 ```text
 包语义 | 一个包围绕一个明确成果，可包含多个紧密相关、难度适中的组成产物；按复杂度、独立验收能力和拆分收益灵活决定，不按产物数量机械拆分
-工作区 | 主管工作区 data/chaco/supervisor：**所有会话共享唯一一个**，主管 + toolkit 使用；toolkit 可全局读、解析 PDF/Word/Excel/PPT/图片，把文件复制进暂存区，只做查找/读取/解析/复制，不创作。CLI 使用会话工作区：**新建会话时选择，不选则用默认目录**（<chaco data>/workspaces/<cid>），一个会话一个目录，所有 CLI 共用
+工作区 | 主管在每个会话的 work/ 内准备资料和保存日志，diary/ 全局私用，library/ 和 materials/ 只读。各 CLI 共用用户为本会话选择的项目目录，主管不浏览该目录。
 文件入口 | Worker 面板（主系统模式）文件页支持在整个仓库内切换文件夹、显示文件图标、一键跳到「主管目录」；上传与拖拽都只写主管工作目录（materials/inbox/），不支持写任意位置；CLI 会话工作区不在仓库浏览范围内；要交给 CLI 时把路径写进 package.materials，开轮时复制进 CLI 会话工作区的包材料目录
 包位置 | `<会话工作区>/.chaco/tasks/<package_id>`，所以每个 CLI 在自己的 cwd 下都能看到任务包；未设置会话工作区时拒绝派发（status=workspace_required），主管必须先追问
 第一层：选包 | 主管根据「最近任务包」只读清单（package_id、标题、成果范围、参与智能体、运行状态、最近结果、最近产出）决定续包或新建；续包只回 package_id，不重写包。跨项目相似经验由记忆经验卡召回，不复用其他会话的 package_id
@@ -58,7 +58,7 @@
 判断顺序 | 先看资料与做法是否足够，再决定要不要调研；调研本身不是交付物
 0 | 资料够、做法明确 → 直接建交付包派工，不调研
 1 | 交付物复杂、做法不确定（PPT/方案/研究型内容）→ delegate_agent(consult) 问一次「怎么做、怎么拆」，附上已知任务简报，建议写进 requirements
-2 | 缺项目内资料 → 建「资料收集」包交给 toolkit（全局读+复制到会话工作区）；缺外部资料 → 建「资料收集」包交给 CLI 调研
+2 | 缺资料时先查知识库或用 file 读允许的目录。需要项目内文件、外部调研或专业处理时交给 CLI。
 3 | 资料与做法齐了 → 按成果关联度、复杂度、独立验收能力与拆分收益决定包的粒度，按标签分给对应智能体
 上限 | consult 一轮最多一次；资料包最多一个；调研不超过两轮
 ```
@@ -91,7 +91,7 @@ work_notes.md | 跨轮保留的项目节点（决策、做法、风险、交付�
 none | 模块不接收资料块；日程、角色创建、Workbench 角色管理等控制型模块使用
 summary | 只用摘要做检索词扩展或关联判断；知识检索、联网搜索使用
 full | 模块在当前进程直接读取正文；文件引用、最终回答和核对使用
-material | 将完整正文固化到任务包后再执行；delegate_agent 对 toolkit 与外部 CLI 统一使用
+派单 | 主管只传任务说明和明确列出的资料文件，任务包接收文件副本。会议通过 meeting 读消息或发言。
 选择规则 | 只选择顶层 block，相关性排序同时参考摘要和有限正文预览，避免分块子项挤占候选窗口
 审计规则 | input 表示已交付，consumed 表示模块实际采用，derived 表示输出确由这些块派生
 ```
@@ -108,14 +108,14 @@ material | 将完整正文固化到任务包后再执行；delegate_agent 对 to
 ## 对话上下文压缩
 
 ```text
-当前方式 | HistoryManager 只提供最近原始对话，task_processor 在规划/执行提示中截取最近 4-5 轮、约 2000 字
-已有保护 | 讨论或未确认执行时路由到 final_answer，不进入 delegate_agent
-统一调度（设计） | 终态「干活」统一走 delegate_agent 调度器；资料工具仍在组织层；详设 doc/modules/delegate-agent/unified-scheduler.md
-Skills 预选 | 主对话面板预选 skills 带入执行拟删除；执行侧自选；配置目录仍保留
-当前缺口 | 普通执行任务的多轮需求草案仍没有独立缓存；角色创建已通过 data/role_builder/drafts.json 按会话持久化
-推荐方向 | 在 task-router 增加短期 conversation task draft，持续保存目标、范围、资料、交付、约束和未决问题
-确认执行 | 用户明确开始执行时，用 task draft + 最新消息生成 confirmed_task_package，再交给执行模块
-边界 | 该草稿仍是短期组织层状态，不替代长期记忆，不进入 agent_toolkit 内部记忆系统
+对话 | 主管与最终表达共用 CHACO_HISTORY_TURNS 和 CHACO_HISTORY_BUDGET_CHARS，默认最近 12 轮、12000 字符，只包含用户输入和最终回答。
+轮次记录 | 本轮日志置顶，结束后转为普通资料块。完整日志和过长返回保存在 work/logs/。
+临时展开 | 日程简表、会议消息、角色草稿在工具返回时展开，收口或停止后清理。草稿本身由角色工具保管。
+上下文 | 可用智能体和近期任务包单独展示，context scout 提供线索，日程、角色草稿与私用笔记正文按需读取。
+防空转 | 只展示最近 5 个步骤，较早步骤合并计数。重复请求会被拦截，连续 3 步无进展提醒，连续 6 步无进展说明原因并收口。
+停止 | 前端 POST /api/chat/stop。请求必须匹配客户端、会话和任务标识，已执行的操作保留。
+时间 | 主管默认有 900 秒处理时间，等待 CLI 可单独延长，总时间不超过 4500 秒。详见 decision-spec.md。
+验证 | server/scripts/test_supervisor_boundaries.py 和 test_supervisor_fs_and_turnlog.py
 ```
 
 ## 相关文件
@@ -128,7 +128,7 @@ server/app/core_tool/core/role_builder_tool.py | 角色访谈草稿、完整性�
 server/app/core_tool/core/recent_work_context.py | conversation-scoped Block 状态，保存跨轮次可恢复的资料块选择
 server/app/prompt/supervisor_prompt_v2.py | 工具契约唯一真源：工具表、字段白名单、静态路由提示、步骤渲染与修复提示
 `doc/modules/task-router/decision-spec.md` | 主管决策规范：一轮一个决定、追问五维、调研分级、任务包与协作规约、代码校验矩阵
-server/app/prompt/final_answer_prompt.py | 两段式收口的第二段：把主管草稿写成用户可见回复
+server/app/prompt/final_answer_prompt.py | 两段式收口的第二段：把主管完成情况摘要结合执行结果与资料池写成用户可见回复
 server/app/prompt/task_prompts.py | 当前提示的稳定导出入口
 server/app/core_tool/core/task_io.py | TaskIn 协议
 server/app/data_context/data_manager.py | block 分块、完整父块恢复、候选列表与渲染
@@ -142,7 +142,7 @@ server/app/data_context/data_manager.py | block 分块、完整父块恢复、�
 think | 一句话进度说明（≤40 字），进入 think_pool 驱动前端进度提示；被前置校验改判时会附带更正说明
 前置校验 | _prepare_task_plan_for_execution(apply_guardrails=True) 在字段过滤前调用 _apply_route_guardrails_v2；缺具体时刻的日程、无目录范围的主机文件查找会被改写成 final_answer 追问
 提示词语言 | 全部中文，且静态规则只写一次；每步只渲染事实（已执行步骤 + 一句下一步提示），不再追加英文规则补丁
-两段式 | final_answer.content 是草稿；final_answer_prompt 只做表达改写，不新增事实、不删要点、不改变完成状态
+两段式 | final_answer.content 是简要完成情况摘要；final_answer_prompt 结合执行结果、资料池与角色上下文生成完整、必要的最终回复，不新增事实、不删要点、不改变完成状态
 ```
 
 ## 验证记录

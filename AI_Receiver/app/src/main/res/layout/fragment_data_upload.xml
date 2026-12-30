@@ -42,9 +42,9 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
                 app:cardBackgroundColor="@color/ai_surface_elevated"
-                app:cardCornerRadius="18dp"
+                app:shapeAppearance="@style/ShapeAppearance.CommandPanel"
                 app:cardElevation="0dp"
-                app:strokeColor="@color/ai_outline_soft"
+                app:strokeColor="@color/gold_line"
                 app:strokeWidth="1dp">
 
                 <LinearLayout
@@ -102,7 +102,7 @@
                             android:textSize="14sp"
                             android:textStyle="bold"
                             app:backgroundTint="@color/ai_primary_variant"
-                            app:cornerRadius="20dp" />
+                            app:cornerRadius="5dp" />
                     </LinearLayout>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
@@ -112,9 +112,9 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
                 app:cardBackgroundColor="@color/ai_surface"
-                app:cardCornerRadius="16dp"
+                app:shapeAppearance="@style/ShapeAppearance.CommandPanel"
                 app:cardElevation="0dp"
-                app:strokeColor="@color/ai_outline_soft"
+                app:strokeColor="@color/gold_line"
                 app:strokeWidth="1dp">
 
                 <LinearLayout
@@ -131,7 +131,7 @@
                         android:text="附加图片"
                         android:textAllCaps="false"
                         android:textSize="14sp"
-                        app:cornerRadius="14dp"
+                        app:cornerRadius="5dp"
                         app:icon="@android:drawable/ic_menu_gallery"
                         app:iconGravity="textStart"
                         app:iconPadding="6dp"

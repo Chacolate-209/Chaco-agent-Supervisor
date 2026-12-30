@@ -343,6 +343,7 @@ class HistoryManager:
         limit: int = 5,
         session_id: Optional[str] = None,
         conversation_id: Optional[str] = None,
+        dialogue_only: bool = False,
     ) -> List[Dict[str, Any]]:
         normalized_conversation_id = normalize_conversation_id(conversation_id) if conversation_id is not None else None
         sql = """
@@ -351,6 +352,8 @@ class HistoryManager:
         """
         params: List[Any] = []
         clauses: List[str] = []
+        if dialogue_only:
+            clauses.extend(["COALESCE(client_type, '') != 'system'", "TRIM(user_input) != ''"])
         if session_id:
             clauses.append("session_id = ?")
             params.append(session_id)

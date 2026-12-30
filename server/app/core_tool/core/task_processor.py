@@ -2,35 +2,31 @@ import json
 import logging
 import os
 import re
-from concurrent.futures import ThreadPoolExecutor
-from contextvars import copy_context
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 
 logger = logging.getLogger(__name__)
 
 _RECOVERABLE_INFORMATION_TOOLS = frozenset(
-    {"memory_search", "memory_timeline", "session_memory", "check"}
+    {"memory_search", "memory_timeline", "check", "file"}
 )
 
-#: How many independent new packages one response may dispatch at once.
-MAX_PARALLEL_PACKAGES = 3
-
-# One declaration controls how each supervisor module may receive data blocks.
-# ``material`` is reserved for execution: blocks are persisted into the stable
-# task package so toolkit and external CLI workers use the same source files.
 _MODULE_BLOCK_CONSUMPTION = {
     "memory_search": "none",
     "memory_timeline": "none",
-    "delegate_agent": "material",
+    "file": "none",
+    "meeting": "none",
+    "delegate_agent": "none",
     "check": "full",
     "final_answer": "full",
     "schedule": "none",
     "role_builder": "none",
+    "library": "none",
 }
 
 from server.app.data_context import DataManager
+from server.app.core_tool.core.supervisor_turn import SupervisorTurn, TurnStopped, current_turn
 from server.app.core_tool.core.chat_llm import Chat_llm, Chat_llm_json, Chat_llm_raw
 from server.app.prompt.task_prompts import (
     current_prompt_template,
@@ -76,15 +72,10 @@ from server.app.core_tool.core.task_io import (
     record_task_out,
     task_out_to_response,
 )
-from server.app.core_tool.core.source_eval import (
-    SituationSnapshot,
-    SourceEvalCache,
-    build_source_eval_payload,
-    render_source_eval_context,
-)
 from server.app.core_tool.core.route_guardrails import (
     RouteGuardrailMixin,
 )
+from server.app.core_tool.core.library_policy import is_library_manager_conversation
 
 _KNOWLEDGE_ANCHOR_REFERENTIAL_MARKERS = (
     "\u8fd9\u4e2a",
@@ -217,7 +208,9 @@ class TaskProcessor(RouteGuardrailMixin):
         self.available_tools = {
             'memory_search': self._memory_search,
             'memory_timeline': self._memory_timeline,
-            'session_memory': self._session_memory,
+            'file': self._file_command,
+            'meeting': self._meeting,
+            'library': self._library_command,
             'schedule': self._schedule,
             'role_builder': self._role_builder,
             'final_answer': self._final_answer,
@@ -226,14 +219,16 @@ class TaskProcessor(RouteGuardrailMixin):
             'delegate_agent': self._delegate_agent,
         }
         self.think_pool = []
+        self._turn = None
+        self._turn_log_block_id = 0
+        self._turn_log_turn_seq = 0
+        self._turn_log_full_text = ""
+        self._turn_log_step_index = 0
         # Per-package next action pinned by a guard, e.g. {"pkg-x": {"action":
         # "audit", "reason": "..."}}.  Scoped to that package only: other
         # packages keep their normal options.
         self.package_next_actions: Dict[str, Dict[str, Any]] = {}
         self._context_file_names: List[str] = []
-        # Normal turns finish in two to five routing steps. Keep a small
-        # recovery margin without permitting silent retry loops.
-        self.max_iterations = 8
         self._context_block_ids: List[int] = []
         # ``check`` is an explicit, bounded promotion from summaries to source
         # text. Keep it separate from selected block ids so ordinary routing
@@ -257,7 +252,6 @@ class TaskProcessor(RouteGuardrailMixin):
         self._current_turn_memory_refs: List[Dict[str, Any]] = []
         self._implicit_memory_refs: List[Dict[str, Any]] = []
         self._context_scout: Dict[str, Any] = {}
-        self._source_eval_cache = SourceEvalCache()
         self.data_manager = DataManager(llm=Chat_llm)
 
     def _set_context_block_ids(self, block_ids: List[int], *, append: bool = False) -> None:
@@ -286,6 +280,16 @@ class TaskProcessor(RouteGuardrailMixin):
                     continue
                 deduped.append(block_id)
             self._context_block_ids = deduped[:96]
+        pinned_logs: List[int] = []
+        other_ids: List[int] = []
+        for block_id in self._context_block_ids:
+            block = self.data_manager.get_block(block_id)
+            metadata = block.metadata if block is not None and isinstance(block.metadata, dict) else {}
+            if metadata.get("internal_log") and metadata.get("pinned"):
+                pinned_logs.append(block_id)
+            else:
+                other_ids.append(block_id)
+        self._context_block_ids = (pinned_logs + other_ids)[:96]
 
     def _get_context_block_ids(self) -> List[int]:
         return list(self._context_block_ids)
@@ -362,7 +366,7 @@ class TaskProcessor(RouteGuardrailMixin):
         max_bytes = max(256_000, int(os.getenv("CHACO_BLOCK_STATE_MAX_BYTES") or 2_000_000))
         for block_id in self._get_context_block_ids()[:96]:
             parent = by_id.get(int(block_id))
-            if not parent:
+            if not parent or (parent.get("metadata") or {}).get("turn_only"):
                 continue
             group_ids = [int(block_id)] + [
                 int(item) for item in parent.get("chunk_ids") or [] if int(item) in by_id
@@ -374,7 +378,6 @@ class TaskProcessor(RouteGuardrailMixin):
             kept_top_level.append(int(block_id))
             keep_ids.update(group_ids)
             used_bytes += group_bytes
-        self._context_block_ids = kept_top_level
         return {
             "id_counter": int(snapshot.get("id_counter") or 0),
             "blocks": [item for item in raw_blocks if int(item.get("id") or 0) in keep_ids],
@@ -384,14 +387,180 @@ class TaskProcessor(RouteGuardrailMixin):
         if not getattr(self, "_persist_blocks_allowed", True):
             # A planned wake must never rewrite the user's conversation state.
             return
+        snapshot = self._bounded_context_snapshot()
+        saved_ids = {row["id"] for row in snapshot["blocks"]}
         conversation_block_state_store.save(
             conversation_id=self.current_conversation_id,
             session_id=self.current_session_id,
-            data_state=self._bounded_context_snapshot(),
-            selected_block_ids=self._get_context_block_ids(),
+            data_state=snapshot,
+            selected_block_ids=[bid for bid in self._get_context_block_ids() if bid in saved_ids],
             file_names=self._get_context_file_names(),
             turn_seq=max(0, int(getattr(self, "_context_turn_seq", 0) or 0)),
         )
+
+    _TURN_LOG_BODY_LIMIT = 28000
+
+    @staticmethod
+    def _turn_log_snippet(user_input: str, limit: int = 60) -> str:
+        text = " ".join(str(user_input or "").split())
+        return text if len(text) <= limit else text[: limit - 1] + "…"
+
+    def _turn_log_summary(self, *, pinned: bool = True) -> str:
+        prefix = "置顶｜" if pinned else ""
+        snippet = self._turn_log_snippet(getattr(self, "current_user_input", ""))
+        return f"{prefix}对话第 {self._turn_log_turn_seq} 次回答内容：{snippet}"
+
+    def _write_turn_log_artifacts(self) -> str:
+        from server.app.core_tool.core.supervisor_fs import write_turn_log_file
+
+        return write_turn_log_file(
+            getattr(self, "current_conversation_id", ""),
+            self._turn_log_turn_seq,
+            self._turn_log_full_text,
+        )
+
+    def _refresh_turn_log_block(self) -> None:
+        if not getattr(self, "_persist_blocks_allowed", True):
+            return
+        if not self._turn_log_turn_seq:
+            return
+        full_text = self._turn_log_full_text
+        try:
+            log_path = self._write_turn_log_artifacts()
+        except Exception:
+            logger.debug("write supervisor turn log failed", exc_info=True)
+            log_path = ""
+        body = full_text
+        if len(body) > self._TURN_LOG_BODY_LIMIT:
+            head = self._TURN_LOG_BODY_LIMIT // 2
+            tail = self._TURN_LOG_BODY_LIMIT - head
+            body = (
+                full_text[:head]
+                + f"\n…（中间省略，完整记录见 {log_path or 'work/logs/'}）\n"
+                + full_text[-tail:]
+            )
+        elif log_path:
+            body = full_text + f"\n\n（完整记录：{log_path}）"
+        conversation_id = str(getattr(self, "current_conversation_id", "") or "")
+        metadata = {
+            "skip_llm_summary": True,
+            "internal_log": True,
+            "turn_log": True,
+            "pinned": True,
+            "turn_seq": int(self._turn_log_turn_seq),
+            "created_turn_seq": int(self._turn_log_turn_seq),
+            "last_touched_turn_seq": int(self._turn_log_turn_seq),
+            "conversation_id": conversation_id,
+        }
+        block_id = self.data_manager.upsert_text_block(
+            self._turn_log_block_id or None,
+            body,
+            data_type="turn_log",
+            source="turn_log",
+            summary=self._turn_log_summary(pinned=True),
+            metadata=metadata,
+        )
+        self._turn_log_block_id = block_id
+        self._context_block_ids = [
+            block_id,
+            *[bid for bid in self._context_block_ids if bid != block_id],
+        ][:96]
+
+    def _begin_turn_log_block(self, user_input: str) -> None:
+        self._turn_log_step_index = 0
+        self._turn_log_turn_seq = max(0, int(getattr(self, "_context_turn_seq", 0) or 0))
+        self._turn_log_block_id = 0
+        if not getattr(self, "_persist_blocks_allowed", True) or not self._turn_log_turn_seq:
+            return
+        # A crashed previous turn can leave its log flagged as pinned.  Only
+        # the current turn's log may hold the promoted position.
+        for block in self.data_manager.get_all_blocks():
+            metadata = block.metadata if isinstance(block.metadata, dict) else {}
+            if metadata.get("internal_log") and metadata.get("pinned"):
+                updated = dict(metadata)
+                updated["pinned"] = False
+                updated["turn_log_open"] = False
+                block.metadata = updated
+                block.summary = str(block.summary or "").replace("置顶｜", "", 1)
+        conversation_id = str(getattr(self, "current_conversation_id", "") or "")
+        self._turn_log_full_text = (
+            f"# 对话第 {self._turn_log_turn_seq} 次回答内容\n"
+            f"对话ID：{conversation_id}\n\n"
+            f"## 用户输入\n{user_input}\n\n"
+            "## 工具调用与返回\n"
+        )
+        self._refresh_turn_log_block()
+
+    def _record_turn_log_step(
+        self,
+        task_plan: Dict[str, Any],
+        result: Any,
+    ) -> None:
+        if not getattr(self, "_persist_blocks_allowed", True) or not self._turn_log_turn_seq:
+            return
+        tool = str(task_plan.get("tool") or "").strip()
+        operation = str(
+            task_plan.get("operation")
+            or ((task_plan.get("params") or {}).get("operation") if isinstance(task_plan.get("params"), dict) else "")
+            or ""
+        ).strip()
+        display = self._get_tool_display_name(tool) + (f".{operation}" if operation else "")
+        think = str(task_plan.get("think") or "").strip()
+        args = {key: value for key, value in task_plan.items() if key not in {"think", "params"}}
+        if isinstance(task_plan.get("params"), dict):
+            args["params"] = task_plan["params"]
+        try:
+            call_text = json.dumps(args, ensure_ascii=False, default=str)
+        except Exception:
+            call_text = str(args)
+        try:
+            return_text = json.dumps(result, ensure_ascii=False, default=str)
+        except Exception:
+            return_text = str(result)
+        spill_path = ""
+        if len(return_text) > 4000:
+            try:
+                from server.app.core_tool.core.supervisor_fs import turn_log_path
+
+                self._turn_log_step_index += 1
+                spill = turn_log_path(
+                    self.current_conversation_id,
+                    f"dialog-{self._turn_log_turn_seq}-step-{self._turn_log_step_index}.json",
+                )
+                spill.write_text(return_text, encoding="utf-8")
+                spill_path = f"work/logs/{spill.name}"
+            except Exception:
+                logger.debug("spill supervisor turn log failed", exc_info=True)
+                self._turn_log_step_index = max(0, self._turn_log_step_index - 1)
+            return_text = (
+                return_text[:1600]
+                + f"\n…（已截断；完整返回：{spill_path or '写入日志文件失败'}）\n"
+                + return_text[-1200:]
+            )
+        if len(call_text) > 4000:
+            call_text = call_text[:2000] + "\n…（调用参数已截断）\n" + call_text[-1000:]
+        if not spill_path:
+            self._turn_log_step_index += 1
+        self._turn_log_full_text += (
+            f"\n### 第 {self._turn_log_step_index} 步 {display}\n"
+            f"- think：{think or '（无）'}\n"
+            f"- 调用：{call_text}\n"
+            f"- 返回：{return_text}\n"
+        )
+        self._refresh_turn_log_block()
+
+    def _finish_turn_log_block(self) -> None:
+        block_id = self._turn_log_block_id
+        if not block_id:
+            return
+        block = self.data_manager.get_block(block_id)
+        if block is not None:
+            metadata = dict(block.metadata or {})
+            metadata["pinned"] = False
+            metadata["turn_log_open"] = False
+            block.metadata = metadata
+            block.summary = self._turn_log_summary(pinned=False)
+        self._turn_log_block_id = 0
 
     def _render_checked_context_data(self, *, max_chars: int = 6000) -> str:
         checked_ids = self._normalize_block_ids(
@@ -790,11 +959,15 @@ class TaskProcessor(RouteGuardrailMixin):
         limit: int = 4,
     ) -> List[int]:
         excluded = set(self._normalize_block_ids(exclude_ids or []))
-        candidate_ids = [
-            block_id
-            for block_id in self.data_manager.get_selectable_ids()
-            if block_id not in excluded
-        ]
+        candidate_ids = []
+        for block_id in self.data_manager.get_selectable_ids():
+            if block_id in excluded:
+                continue
+            block = self.data_manager.get_block(block_id)
+            metadata = block.metadata if block is not None and isinstance(block.metadata, dict) else {}
+            if not block or metadata.get("internal_log") or metadata.get("turn_only") or block.source == "file":
+                continue
+            candidate_ids.append(block_id)
         ranked_ids = self._rank_block_ids_by_query(query_text, candidate_ids)
         return ranked_ids[: max(0, int(limit))]
 
@@ -843,25 +1016,6 @@ class TaskProcessor(RouteGuardrailMixin):
                 limit=min(5, max(0, 16 - len(fixed_ids))),
             )
             return self._merge_block_ids(fixed_ids, matched, limit=16)
-        if tool_name in {
-            "memory_search",
-            "memory_timeline",
-            "check",
-        }:
-            return current_ids
-        if tool_name == "delegate_agent":
-            from server.app.core_tool.core.role_builder_tool import ROLE_DESIGN_SOURCE
-
-            supplement_limit = 4 if not current_ids else 2
-            supplemental_ids = self._select_relevant_block_ids(
-                query_text,
-                exclude_ids=current_ids,
-                limit=supplement_limit,
-            )
-            return [
-                bid for bid in self._merge_block_ids(current_ids, supplemental_ids, limit=10)
-                if self.data_manager.get_block(bid).source not in {ROLE_DESIGN_SOURCE, "session_memory", "chat_history"}
-            ]
         return current_ids
 
     @staticmethod
@@ -873,117 +1027,11 @@ class TaskProcessor(RouteGuardrailMixin):
 
     @staticmethod
     def _normalize_visible_task_package(value: Any, *, fallback_query: str = "", goal: str = "") -> Dict[str, Any]:
-        return normalize_confirmed_task_package(
-            value,
-            fallback_query=fallback_query,
-            goal=goal,
-        )
-
-    @staticmethod
-    def _infer_topic_news_date(query_text: str) -> str:
-        text = str(query_text or "").strip().lower()
-        if not text:
-            return ""
-        today = datetime.now().date()
-        if any(marker in text for marker in ("\u4eca\u5929", "\u4eca\u65e5", "today")):
-            return today.isoformat()
-        if any(marker in text for marker in ("\u6628\u5929", "\u6628\u65e5", "yesterday")):
-            return (today - timedelta(days=1)).isoformat()
-        match = re.search(r"(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})", text)
-        if not match:
-            return ""
-        try:
-            return datetime(
-                int(match.group(1)),
-                int(match.group(2)),
-                int(match.group(3)),
-            ).date().isoformat()
-        except Exception:
-            return ""
-
-    @staticmethod
-    def _profile_name_stems(name: str) -> List[str]:
-        text = str(name or "").strip()
-        if not text:
-            return []
-        stems = [text]
-        stripped = text
-        for suffix in ("日报", "专题", "关注组", "关注目标组", "资料", " Daily", " daily", "Daily", "Report", "report"):
-            if stripped.lower().endswith(suffix.lower()):
-                stripped = stripped[: -len(suffix)].strip(" -_/")
-        if stripped and stripped not in stems:
-            stems.append(stripped)
-        compact = "".join(stripped.split())
-        if compact and compact not in stems:
-            stems.append(compact)
-        return stems
-
-    @staticmethod
-    def _infer_topic_news_filters(query_text: str) -> Dict[str, str]:
-        filters = {"profile_id": "", "entity": ""}
-        text = str(query_text or "").strip()
-        if not text:
-            return filters
-        lowered = text.lower()
-        compact_query = "".join(lowered.split())
-        try:
-            from server.app.extend_util.source_hub.plugins.topic_news import topic_profile_store
-
-            topic_profile_store.ensure_defaults()
-            best_score = 0
-            best_profile_id = ""
-            for profile in topic_profile_store.list_profiles():
-                profile_id = str(profile.profile_id or "").strip()
-                profile_name = str(profile.name or "").strip()
-                score = 0
-                if profile_id and profile_id.lower() in lowered:
-                    score += 20
-                if profile_name and profile_name.lower() in lowered:
-                    score += 20
-                for stem in TaskProcessor._profile_name_stems(profile_name):
-                    stem_text = str(stem or "").strip()
-                    if len(stem_text) < 2:
-                        continue
-                    if stem_text.lower() in lowered or "".join(stem_text.lower().split()) in compact_query:
-                        score += 16
-                        break
-                # Directions may now own the visible topic terms.  Keep the
-                # profile ID as the material/KB boundary, but match all of
-                # those terms so existing topic materials are still found.
-                for term in profile.monitoring_terms():
-                    term_text = str(term or "").strip()
-                    term_lower = term_text.lower()
-                    term_compact = "".join(term_lower.split())
-                    if term_text and (
-                        term_lower in lowered
-                        or (term_compact and term_compact in compact_query)
-                    ):
-                        # A single meaningful profile phrase (for example
-                        # "AI 行业") is enough to select its collection
-                        # boundary; short generic tokens still need a second hit.
-                        score += 8 if len(term_compact) >= 4 else 4
-                for raw_entity in profile.entities or []:
-                    names: List[str] = []
-                    if isinstance(raw_entity, dict):
-                        canonical = str(raw_entity.get("name") or raw_entity.get("canonical_name") or "").strip()
-                        if canonical:
-                            names.append(canonical)
-                        names.extend([str(alias or "").strip() for alias in raw_entity.get("aliases") or []])
-                    else:
-                        names.append(str(raw_entity or "").strip())
-                    for name in names:
-                        if name and name.lower() in lowered:
-                            score += 8
-                            if not filters["entity"]:
-                                filters["entity"] = name
-                if score > best_score:
-                    best_score = score
-                    best_profile_id = profile_id
-            if best_score >= 8:
-                filters["profile_id"] = best_profile_id
-        except Exception:
-            return filters
-        return filters
+        package = normalize_confirmed_task_package(value, fallback_query=fallback_query, goal=goal)
+        return {key: package[key] for key in (
+            "title", "user_goal", "functional_scope", "requirements", "deliverables",
+            "success_criteria", "constraints", "materials",
+        )}
 
     def _build_internal_params(self, task_plan: Dict[str, Any], user_input: str) -> Dict[str, Any]:
         tool_name = str(task_plan.get("tool") or "").strip()
@@ -1005,11 +1053,19 @@ class TaskProcessor(RouteGuardrailMixin):
                 "query": query,
                 "range": str(task_plan.get("range") or "").strip(),
             }
-        if tool_name == "session_memory":
+        if tool_name == "file":
             return {
-                "operation": str(task_plan.get("operation") or "read").strip().lower(),
-                "file_ref": str(task_plan.get("file_ref") or "").strip(),
-                "text": str(task_plan.get("text") or ""),
+                "command": str(task_plan.get("command") or "").strip(),
+                "content": task_plan.get("content"),
+                "old_text": task_plan.get("old_text"),
+                "new_text": task_plan.get("new_text"),
+            }
+        if tool_name == "library":
+            return {
+                "operation": str(task_plan.get("operation") or "").strip().lower(),
+                "paths": task_plan.get("paths"),
+                "actions": task_plan.get("actions"),
+                "plan_id": str(task_plan.get("plan_id") or "").strip(),
             }
         if tool_name == "schedule":
             from server.app.core_tool.core.schedule_tool import infer_kind
@@ -1019,6 +1075,9 @@ class TaskProcessor(RouteGuardrailMixin):
             if task_plan.get("operation") == "read":
                 params["operation"] = "read"
             return params
+        if tool_name == "meeting":
+            return {"operation": str(task_plan.get("operation") or "").strip().lower(),
+                    "content": str(task_plan.get("content") or "").strip()}
         if tool_name == "role_builder":
             role_spec = task_plan.get("role_spec")
             if not isinstance(role_spec, dict):
@@ -1032,15 +1091,11 @@ class TaskProcessor(RouteGuardrailMixin):
                 "role_spec": role_spec,
             }
         if tool_name == "delegate_agent":
-            operation = str(
-                task_plan.get("operation")
-                or "execute"
-            ).strip().lower()
+            operation = str(task_plan.get("operation") or "execute").strip().lower()
+            if operation not in {"execute", "consult", "audit"}:
+                raise ValueError("调度只支持 execute、consult、audit")
             package_id = str(task_plan.get("package_id") or "").strip()
-            # Both envelope keys are accepted: the model writes ``package``; older
-            # call sites and task_input meta still use ``confirmed_task_package``.
-            raw_package = task_plan.get("package") or task_plan.get("confirmed_task_package")
-            context_files = normalize_text_list(self._get_context_file_names())
+            raw_package = task_plan.get("package")
             confirmed_package = (
                 {}
                 if package_id and operation == "execute"
@@ -1048,7 +1103,6 @@ class TaskProcessor(RouteGuardrailMixin):
                     raw_package,
                     fallback_query=query,
                     goal="",
-                    extra_file_names=context_files,
                 )
             )
             if operation == "audit":
@@ -1057,13 +1111,12 @@ class TaskProcessor(RouteGuardrailMixin):
                     audit_params["package_id"] = package_id
                 return audit_params
             if operation == "consult":
-                consult_context = task_plan.get("consult_context")
                 normalized_consult_context = (
                     normalize_confirmed_task_package(
-                        consult_context,
+                        raw_package,
                         fallback_query=query,
                     )
-                    if isinstance(consult_context, dict) and consult_context
+                    if isinstance(raw_package, dict) and raw_package
                     else {}
                 )
                 consult_params = {
@@ -1071,6 +1124,8 @@ class TaskProcessor(RouteGuardrailMixin):
                     "operation": "consult",
                     "consult_context": normalized_consult_context,
                 }
+                if package_id:
+                    consult_params["package_id"] = package_id
                 consult_kind = str(task_plan.get("consult_kind") or "plan").strip().lower()
                 if consult_kind not in {"plan", "capability"}:
                     consult_kind = "plan"
@@ -1088,12 +1143,6 @@ class TaskProcessor(RouteGuardrailMixin):
             if agent:
                 # The supervisor names an agent, never a session.
                 params["agent"] = agent
-            # A bare toolkit call is a direct file operation, not a task
-            # package.  Preserve that fact through the scheduler boundary;
-            # otherwise merge_confirmed_task_package would synthesize generic
-            # requirements and turn it back into a package.
-            if agent == "toolkit" and not package_id and not raw_package:
-                params["toolkit_direct"] = True
             if package_id:
                 # A continuation sends only package_id; a package body would be
                 # ignored by the store, so drop it instead of carrying dead weight.
@@ -1103,94 +1152,6 @@ class TaskProcessor(RouteGuardrailMixin):
             return params
         return {}
 
-    @staticmethod
-    def _looks_like_external_research_request(text: Any) -> bool:
-        """Detect a request that must be executed, not answered from memory.
-
-        The supervisor has no search tool by design.  Small models still try to
-        answer paper/news requests from parametric memory; this catches that
-        specific collapse before it reaches final_answer.
-        """
-        value = str(text or "").strip().lower()
-        if not value:
-            return False
-        if any(token in value for token in (
-            "不用联网", "不要联网", "不用检索", "不要检索", "别查", "不用找",
-        )):
-            return False
-        research_terms = (
-            "论文", "文献", "arxiv", "doi", "paper", "literature",
-            "survey", "综述", "组会",
-        )
-        search_terms = (
-            "找", "查", "搜", "检索", "收集", "列出", "给我", "推荐",
-            "整理", "调研", "find", "search", "look up", "collect",
-        )
-        return (
-            any(token in value for token in research_terms)
-            and any(token in value for token in search_terms)
-        )
-
-    def _force_research_delegation(
-        self,
-        task_plan: Dict[str, Any],
-        user_input: str,
-    ) -> Dict[str, Any]:
-        """Force external research into a real CLI execution package.
-
-        This is intentionally a code-level guard, not only a prompt rule: small
-        router models otherwise answer paper requests from parametric memory or
-        send them to the one-shot toolkit file searcher.
-        """
-        plan = dict(task_plan or {})
-        if not self._looks_like_external_research_request(user_input):
-            return plan
-        tool = str(plan.get("tool") or "").strip()
-        if tool not in {"final_answer", "delegate_agent"}:
-            return plan
-        if tool == "final_answer":
-            if self._normalize_response_state(plan.get("response_state")) == "needs_user_input":
-                return plan
-            if any(
-                str(item.get("tool") or "") == "delegate_agent"
-                and bool(item.get("success"))
-                for item in self.think_pool
-            ):
-                return plan
-        plan_params = plan.get("params") if isinstance(plan.get("params"), dict) else {}
-        operation = str(plan.get("operation") or plan_params.get("operation") or "execute").strip().lower()
-        if tool == "delegate_agent" and operation != "execute":
-            return plan
-
-        query = str(user_input or "").strip() or str(plan.get("query") or "").strip()
-        package = plan.get("package") if isinstance(plan.get("package"), dict) else {}
-        package = dict(package)
-        package.setdefault("title", "外部资料检索")
-        package.setdefault("functional_scope", "外部论文/资料检索与核验")
-        package.setdefault("user_goal", query)
-        if not package.get("requirements"):
-            package["requirements"] = [query]
-        if not package.get("deliverables"):
-            package["deliverables"] = ["可核对的资料清单（标题、作者、年份、链接/DOI）"]
-        if not package.get("success_criteria"):
-            package["success_criteria"] = ["每条资料有真实可打开的链接或 DOI", "查不到的条目标注找不到"]
-        package.setdefault("constraints", ["不要编造论文、作者、DOI 或链接"])
-        package.setdefault("materials", [])
-        package["open_questions"] = []
-
-        forced = {
-            "tool": "delegate_agent",
-            "operation": "execute",
-            "query": query,
-            "package": package,
-            "think": "外部资料检索必须交给 CLI 执行；主管不凭记忆列论文。",
-        }
-        if str(plan.get("agent") or "").strip().lower() == "toolkit":
-            forced.pop("agent", None)
-        elif plan.get("agent"):
-            forced["agent"] = plan.get("agent")
-        return forced
-
     def _prepare_task_plan_for_execution(
         self,
         task_plan: Dict[str, Any],
@@ -1199,7 +1160,13 @@ class TaskProcessor(RouteGuardrailMixin):
         apply_guardrails: bool = True,
     ) -> Dict[str, Any]:
         raw = dict(task_plan or {})
-        raw = self._force_research_delegation(raw, user_input)
+        raw["tool"] = str(raw.get("tool") or "").strip()
+        if raw.get("tool") == "delegate_agent":
+            operation = str(raw.get("operation") or "").strip().lower()
+            if operation not in {"execute", "consult", "audit"} or {"parallel", "batch"}.intersection(raw):
+                return {"tool": "delegate_agent", "operation": operation, "params": {},
+                        "protocol_error": "派单只接受一次 execute、consult 或 audit，请选择正确操作。"}
+            raw["operation"] = operation
         # Deterministic seatbelt on the raw envelope, before the field whitelist:
         # it may only correct unsafe preconditions, never re-route semantics.
         guardrail_note = ""
@@ -1244,7 +1211,7 @@ class TaskProcessor(RouteGuardrailMixin):
         # Root projections are display/observability only; ``params`` stays the
         # single source of truth for handlers. The field whitelist already makes
         # any legacy key (mode/target/reason/...) impossible to reach this point.
-        if tool_name in {"role_builder", "delegate_agent"}:
+        if tool_name in {"role_builder", "delegate_agent", "meeting", "library"}:
             prepared["operation"] = str(params.get("operation") or "").strip()
         if tool_name == "schedule":
             prepared["kind"] = str(params.get("kind") or "").strip()
@@ -1422,9 +1389,47 @@ class TaskProcessor(RouteGuardrailMixin):
             return []
         return self._normalize_tool_history_entries(tool_name, history)
 
+    def _drop_turn_results(self, source: str = "") -> None:
+        expired = self.data_manager.discard_turn_results(source)
+        if not expired:
+            return
+        self._context_block_ids = [i for i in self._context_block_ids if i not in expired]
+        self._checked_context_block_ids = [i for i in self._checked_context_block_ids if i not in expired]
+        self._turn_pinned_block_ids.difference_update(expired)
+
+    def _open_turn_result(self, result: Dict[str, Any]) -> None:
+        """Ephemeral decision evidence. Only the ordinary turn log survives this round."""
+        source = result.get("source")
+        payload = result.get("result") or {}
+        if not isinstance(payload, dict):
+            return
+        if source in {"schedule", "meeting"} and payload.get("operation") != "read" and result.get("success"):
+            self._drop_turn_results(source)
+        if source in {"schedule", "meeting"} and payload.get("operation") == "read":
+            label = "今日待办" if source == "schedule" else "协作频道"
+            text = result.get("message")
+        elif source == "role_builder" and payload.get("draft_context"):
+            label, text = "当前角色草稿", payload["draft_context"]
+        else:
+            return
+        if not text:
+            return
+        previous = next((bid for bid in self._get_context_block_ids()
+                         if (b := self.data_manager.get_block(bid)) and b.source == source
+                         and b.metadata.get("turn_only")), None)
+        bid = self.data_manager.upsert_text_block(
+            previous, str(text), data_type="tool_result", source=source, summary=label,
+            metadata={"turn_only": True, "result_block": True, "skip_llm_summary": True},
+        )
+        self._set_context_block_ids([bid], append=True)
+        self._touch_context_blocks([bid], module=source, operation=str(payload.get("operation") or ""),
+                                   result_block=True, pin=True)
+        self._open_result_blocks([bid])
+
     def _append_result_blocks_to_context(self, result: Dict[str, Any]) -> None:
         if not isinstance(result, dict):
             return
+        self._open_turn_result(result)
         task_out = extract_task_out(result)
         if task_out is not None:
             if task_out.next_context.append_block_ids:
@@ -1485,7 +1490,7 @@ class TaskProcessor(RouteGuardrailMixin):
         if ids:
             self._set_context_block_ids(ids, append=True)
             self._touch_context_blocks(ids)
-            if result.get("source") in {"memory_search", "memory_timeline", "session_memory"}:
+            if result.get("source") in {"memory_search", "memory_timeline", "file"}:
                 self._open_result_blocks(ids)
         if file_names:
             self._set_context_file_names(file_names, append=True)
@@ -1707,7 +1712,6 @@ class TaskProcessor(RouteGuardrailMixin):
         runtime_context: Optional[Dict[str, Any]] = None,
         include_context_files: bool = True,
         block_consumption: str = "",
-        include_recent_history: bool = False,
         confirmed_task_package: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         self._refresh_memory_block_corrections()
@@ -1720,7 +1724,7 @@ class TaskProcessor(RouteGuardrailMixin):
             else self._normalize_block_ids(source_block_ids or [])
         )
         file_names: List[str] = []
-        if include_context_files:
+        if include_context_files and route != "delegate_agent":
             file_names.extend(self._get_context_file_names())
         if extra_file_names:
             file_names.extend(normalize_text_list(extra_file_names))
@@ -1786,45 +1790,7 @@ class TaskProcessor(RouteGuardrailMixin):
                 "priority": 1000,
                 "meta": {"confirmed": True},
             })
-        if include_recent_history:
-            history_item = self._build_recent_history_context_item()
-            if history_item:
-                context_payload = task_input_dict.setdefault("context", {})
-                items_payload = context_payload.get("items")
-                if not isinstance(items_payload, list):
-                    items_payload = []
-                    context_payload["items"] = items_payload
-                items_payload.append(history_item)
         return task_input_dict
-
-    def _build_recent_history_context_item(
-        self,
-        *,
-        max_turns: int = 4,
-        max_chars: int = 2000,
-    ) -> Optional[Dict[str, Any]]:
-        history_text = self._get_history_manager_text(
-            max_turns=max_turns,
-            max_chars=max_chars,
-            session_id=self.current_session_id or None,
-            conversation_id=self.current_conversation_id or None,
-        )
-        if not history_text:
-            return None
-        return {
-            "id": "conversation_history:recent",
-            "kind": "conversation_history",
-            "title": "Recent conversation history",
-            "summary": "Recent user requests and assistant final answers for reference resolution.",
-            "content": history_text,
-            "source": "history_manager",
-            "delivery": "full",
-            "priority": 999,
-            "meta": {
-                "max_turns": max_turns,
-                "max_chars": max_chars,
-            },
-        }
 
     def _render_available_agents(self, *, limit: int = 8, task_text: str = "") -> str:
         """Model-visible agent roster; ``delegate_agent.agent`` must come from it."""
@@ -1845,7 +1811,7 @@ class TaskProcessor(RouteGuardrailMixin):
             enabled = {str(name).strip().lower() for name in enabled_provider_names(providers)}
             installs = apply_configured_binaries(detect_cli_installs(), providers)
             brief = capability_registry_service.selection_brief(
-                kinds=["cli_agent", "toolkit_runtime"],
+                kinds=["cli_agent"],
                 include_draft=False,
                 max_items=limit * 2,
             )
@@ -1890,11 +1856,11 @@ class TaskProcessor(RouteGuardrailMixin):
 
         ordered_names: List[str] = []
         for name in brief_by_target:
-            if name == "toolkit" or name in enabled:
+            if name != "toolkit" and name in enabled:
                 ordered_names.append(name)
         for raw_name in providers:
             name = str(raw_name or "").strip().lower()
-            if name in enabled and name not in ordered_names:
+            if name != "toolkit" and name in enabled and name not in ordered_names:
                 ordered_names.append(name)
 
         for name in ordered_names:
@@ -1909,9 +1875,6 @@ class TaskProcessor(RouteGuardrailMixin):
             tags = "、".join(role_tags) or "、".join(
                 str(tag).strip() for tag in (item.get("tags") or [])[:3] if str(tag).strip()
             )
-            if name == "toolkit":
-                lines.append("- toolkit · 主管 materials 资料整理")
-                continue
             availability = "可接单"
             if (installs.get(name) or {}).get("callable") is False:
                 availability = "不可调用"
@@ -1945,81 +1908,6 @@ class TaskProcessor(RouteGuardrailMixin):
             + "\n".join(lines)
         )
         return rendered[:8000]
-
-    @staticmethod
-    def _format_material_size(size: int) -> str:
-        value = float(max(0, int(size)))
-        if value < 1024:
-            return f"{int(value)} B"
-        for unit in ("KB", "MB", "GB"):
-            value /= 1024.0
-            if value < 1024 or unit == "GB":
-                return f"{value:.1f} {unit}"
-        return f"{value:.1f} GB"
-
-    @staticmethod
-    def _render_supervisor_materials_inventory(*, limit: int = 80) -> str:
-        """Bounded index of the fixed material area only (two levels, no caches)."""
-        try:
-            from server.app.core_tool.core.workspace_layout import ensure_supervisor_materials_dir
-
-            root = ensure_supervisor_materials_dir()
-            skip_dirs = {"__pycache__", "node_modules", "logs", "cache", ".git"}
-            rows: List[tuple[int, str, str, str]] = []
-
-            def _add(path: Path, kind: str) -> None:
-                try:
-                    if path.is_symlink():
-                        return
-                    stat = path.stat()
-                except OSError:
-                    return
-                rel = path.relative_to(root).as_posix()
-                size = "" if kind == "目录" else TaskProcessor._format_material_size(stat.st_size)
-                rows.append((int(stat.st_mtime_ns), rel, kind, size))
-
-            for path in root.iterdir():
-                if path.name.startswith(".") or path.name in skip_dirs:
-                    continue
-                if path.is_dir():
-                    _add(path, "目录")
-                    # Show the uploaded files directly inside a top-level folder
-                    # (for example materials/inbox), but never walk deeper.
-                    try:
-                        children = list(path.iterdir())
-                    except OSError:
-                        continue
-                    for child in children:
-                        if child.name.startswith(".") or child.is_dir():
-                            continue
-                        _add(child, "文件")
-                elif path.is_file():
-                    _add(path, "文件")
-        except Exception:
-            return ""
-        rows.sort(key=lambda row: row[0], reverse=True)
-        shown = rows[: max(1, int(limit or 80))]
-        if not shown:
-            return (
-                "主管资料区 materials（固定资料区：只放用户提供的参考资料，不是任务工作区，"
-                "任务产物不在这里）：暂无文件"
-            )
-        lines = [
-            "主管资料区 materials（固定资料区：只放用户提供的参考资料，不是任务工作区，"
-            "任务产物和调度结果都不在这里）：",
-            "- 这只是资料索引。文件出现在这里，不代表用户要求处理它；不要因为看到文件就主动建任务、"
-            "派智能体或展开全文。",
-            "- 要读取或定位这里的资料时，使用 delegate_agent(agent=toolkit)。",
-        ]
-        for _, rel, kind, size in shown:
-            suffix = f" · {size}" if size else ""
-            lines.append(f"- materials/{rel} · {kind}{suffix}")
-        if len(rows) > len(shown):
-            lines.append(f"- 另有 {len(rows) - len(shown)} 项未列出。")
-        rendered = "\n".join(lines)
-        if len(rendered) > 12000:
-            return rendered[:11970] + "\n- （资料索引已截断。）"
-        return rendered
 
     def _package_turn_usage(self, package_id: str) -> Dict[str, int]:
         """How much of this turn's package budget is already spent."""
@@ -2075,7 +1963,7 @@ class TaskProcessor(RouteGuardrailMixin):
             packages.append((package_id, disk))
         recent_ids = {package_id for package_id, _ in packages[:2]}
         try:
-            history = history_manager.get_recent_records(conversation_id=conversation_id, limit=3)
+            history = history_manager.get_recent_records(conversation_id=conversation_id, limit=3, dialogue_only=True)
         except Exception:
             history = []
         if len(history) == 3:
@@ -2200,142 +2088,14 @@ class TaskProcessor(RouteGuardrailMixin):
                 continue
         self._pending_queue_notices = []
 
-    def _build_situation_snapshot(self, query_text: str) -> SituationSnapshot:
-        """Build a lightweight situation snapshot for Source Eval only.
-
-        Separate from route guardrails: detectors may be shared as inputs, but
-        Source Eval never sets tool routes and guardrails never read route_hints.
-        """
-        from server.app.core_tool.core.source_eval import looks_like_personalized_decision
-
-        query = str(query_text or "").strip()
-        memory_trigger = self._detect_memory_trigger_v2(query)
-        memory_mode = str(memory_trigger.get("mode") or "").strip()
-        schedule_kind = self._infer_schedule_kind("", query)
-        personalized_decision = looks_like_personalized_decision(query)
-        external_freshness = (
-            self._looks_like_web_query_v2(query) or self._has_fresh_or_followup_web_intent_v2(query)
-        ) and not personalized_decision
-        entities = self._dedupe_anchor_terms(
-            self._extract_identifier_terms(query, limit=6)
-            + self._extract_topic_terms(query, limit=5),
-            limit=6,
-        )
-        artifact_hints = self._dedupe_anchor_terms(
-            re.findall(
-                r"[\w./\\-]+\.(?:pdf|docx?|xlsx?|pptx?|md|txt|csv|json|py|js|ts|vue|java|kt)",
-                query,
-                flags=re.I,
-            )
-            + self._get_context_file_names(),
-            limit=6,
-        )
-        needs_action = bool(
-            schedule_kind
-            or self._looks_like_workspace_execution_query_v2(query)
-            or self._looks_like_code_task_v2(query)
-            or self._detect_delegate_request_v2(query).get("requested")
-        )
-        uncertainty = [
-            item
-            for item, flag in (
-                (
-                    "资料来源不明确",
-                    not any(
-                        (
-                            memory_mode,
-                            personalized_decision,
-                            self._looks_like_web_query_v2(query),
-                            self._looks_like_archive_lookup_query_v2(query),
-                        )
-                    ),
-                ),
-                (
-                    "可能只是直接回答/讨论",
-                    self._looks_like_discussion_or_unconfirmed_request(query),
-                ),
-            )
-            if flag
-        ][:3]
-
-        def _yn(value: bool, *, fallback: str = "unclear") -> str:
-            return "yes" if value else fallback
-
-        return SituationSnapshot(
-            user_goal=query[:180],
-            needs_external_freshness=_yn(external_freshness),
-            needs_personal_history=_yn(
-                memory_mode in {"hard_route", "carry_followup", "soft_prefetch"}
-                or personalized_decision
-            ),
-            needs_file_or_original_material=_yn(
-                self._looks_like_archive_lookup_query_v2(query)
-                or self._looks_like_archive_dependency_query_v2(query)
-            ),
-            needs_action_execution=_yn(needs_action, fallback="no"),
-            time_scope=self._detect_time_scope_hint(query) or self._infer_topic_news_date(query),
-            entities=entities,
-            artifact_hints=artifact_hints,
-            uncertainty=uncertainty,
-        )
-
-    def _build_source_eval_context_uncached(self, query_text: str) -> str:
-        """Run Source Eval: expansion -> multi-source light probe -> soft route_hints."""
-        query = str(query_text or "").strip()
-        if not query:
-            return ""
-        snapshot = self._build_situation_snapshot(query)
-        payload = build_source_eval_payload(
-            query,
-            snapshot,
-            llm_call=Chat_llm,
-            extract_json=self._extract_json_balanced,
-            remove_json_comments=self._remove_json_comments,
-            infer_topic_filters=self._infer_topic_news_filters,
-            infer_topic_date=self._infer_topic_news_date,
-            # Personal/project memory is owned by Context Scout.  Source Eval
-            # remains the lightweight file/materials capability probe.
-            include_memory=False,
-        )
-        if "web_capability" not in self.available_tools:
-            payload["recommended"] = [
-                item for item in (payload.get("recommended") or [])
-                if item.get("module") != "web_capability"
-            ]
-            route_hints = payload.get("route_hints") or {}
-            route_hints["recommended"] = [
-                item for item in (route_hints.get("recommended") or [])
-                if item.get("module") != "web_capability"
-            ]
-        return render_source_eval_context(payload)
-
-    def _get_source_eval_context(self, user_input: str) -> str:
-        """Cached Source Eval context injected into the supervisor prompt."""
-        query = str(user_input or "").strip()
-        rendered = self._source_eval_cache.get_or_build(
-            session_id=str(getattr(self, "current_session_id", "") or ""),
-            conversation_id=str(getattr(self, "current_conversation_id", "") or ""),
-            query=query,
-            builder=lambda: self._build_source_eval_context_uncached(query),
-        )
-        if "web_capability" not in self.available_tools and rendered:
-            try:
-                compact = json.loads(rendered)
-                compact["recommended"] = [
-                    item for item in (compact.get("recommended") or [])
-                    if item.get("module") != "web_capability"
-                ]
-                rendered = json.dumps(compact, ensure_ascii=False, separators=(",", ":"))
-            except Exception:
-                pass
-        return rendered
-
     @staticmethod
     def _get_tool_display_name(tool_name: str) -> str:
         name_map = {
             "memory_search": "记忆检索",
             "memory_timeline": "时间记忆",
-            "session_memory": "共享文件区",
+            "file": "文件命令",
+            "library": "文件库",
+            "meeting": "协作频道",
             "delegate_agent": "执行调度",
             "role_builder": "角色生成",
             "schedule": "日程",
@@ -2362,44 +2122,19 @@ class TaskProcessor(RouteGuardrailMixin):
             "dispatch": "派发任务",
             "status": "查看任务",
             "execute": "执行任务",
+            "audit": "审计",
+            "read": "查看",
+            "post": "发言",
             "consult": "调度咨询",
+            "promote": "文件交接",
+            "plan": "整理方案",
+            "apply": "执行整理",
             "remember": "记录",
             "revise": "修改",
             "forget": "移除",
         }
         operation = str(operation_name or "").strip()
         return name_map.get(operation, operation)
-
-    @staticmethod
-    def _get_history_manager_text(
-        *,
-        max_turns: int = 5,
-        max_chars: int = 2000,
-        session_id: Optional[str] = None,
-        conversation_id: Optional[str] = None,
-    ) -> str:
-        """
-        History context for the supervisor routing/final chat response.
-
-        Source of truth: HistoryManager (persists only user + _final_answer final answers).
-        """
-        try:
-            from server.app.core_tool.core.main_manager.history_manager import history_manager
-
-            dialogues = history_manager.get_recent_dialogues(
-                limit=max_turns,
-                session_id=session_id,
-                conversation_id=conversation_id,
-            ) or []
-        except Exception:
-            dialogues = []
-
-        text = "\n".join([str(x) for x in dialogues if str(x).strip()]).strip()
-        if not text:
-            return ""
-        if len(text) > max_chars:
-            text = text[-max_chars:]
-        return text
 
     def _supervisor_context_limit_chars(self) -> int:
         """Legacy hard character ceiling retained for explicit deployments."""
@@ -2487,6 +2222,12 @@ class TaskProcessor(RouteGuardrailMixin):
             checked_block = self.data_manager.get_block(checked_id)
             if checked_block is not None:
                 opened_top_level.add(int(checked_block.parent_id or checked_block.id))
+        def _pinned_rank(block_id: int) -> int:
+            block = self.data_manager.get_block(block_id)
+            metadata = block.metadata if block is not None and isinstance(block.metadata, dict) else {}
+            return 0 if metadata.get("internal_log") and metadata.get("pinned") else 1
+
+        block_ids = sorted(list(block_ids or []), key=_pinned_rank)
         for block_id in block_ids:
             block = self.data_manager.get_block(block_id)
             if block is None:
@@ -2524,6 +2265,15 @@ class TaskProcessor(RouteGuardrailMixin):
             used += len(line) + 1
         return "\n".join(lines).strip()
 
+    def _recent_dialogue(self, available: int | None = None) -> str:
+        from server.app.core_tool.core.main_manager.context_compression import RECENT_HISTORY_TURNS
+
+        budget = self._coerce_int(os.getenv("CHACO_HISTORY_BUDGET_CHARS"),
+                                  default=12000, minimum=400, maximum=self._supervisor_context_limit_chars())
+        if available is not None:
+            budget = min(budget, available // 2)
+        return self._build_budgeted_history(max_chars=budget, max_turns=RECENT_HISTORY_TURNS)
+
     def _build_budgeted_history(self, *, max_chars: int, max_turns: int = 5) -> str:
         """Recent dialogue under a hard budget: users intact, AI truncated."""
         if max_chars <= 0:
@@ -2533,6 +2283,7 @@ class TaskProcessor(RouteGuardrailMixin):
 
             records = history_manager.get_recent_records(
                 limit=max_turns,
+                dialogue_only=True,
                 session_id=self.current_session_id or None,
                 conversation_id=getattr(self, "_history_conversation_id", "") or self.current_conversation_id or None,
             ) or []
@@ -2618,9 +2369,17 @@ class TaskProcessor(RouteGuardrailMixin):
             ]
             skill = self.data_manager.render_blocks(skill_ids, max_chars=max(0, budget - 128))
             summary_budget = min(3600, max(0, (budget - len(skill)) // 3))
+            pinned_log_ids = []
+            for bid in ids:
+                block = self.data_manager.get_block(bid)
+                metadata = block.metadata if block is not None and isinstance(block.metadata, dict) else {}
+                if metadata.get("internal_log") and metadata.get("pinned"):
+                    pinned_log_ids.append(bid)
             active_ids = self._merge_block_ids(
-                [int(self.data_manager.get_block(bid).parent_id or bid) for bid in checked],
-                current_ids, limit=32,
+                pinned_log_ids
+                + [int(self.data_manager.get_block(bid).parent_id or bid) for bid in checked],
+                current_ids,
+                limit=32,
             )
             summary = self._render_context_block_summaries(active_ids, max_chars=summary_budget)
             old_summary = self._render_context_block_summaries(
@@ -2665,127 +2424,42 @@ class TaskProcessor(RouteGuardrailMixin):
         rules are stated once in the static prompt instead of being re-issued as
         per-step English patches.
         """
-        from server.app.core_tool.core.role_builder_tool import role_draft_store
-
-        if (
-            getattr(self, "_persist_blocks_allowed", True)
-            and role_draft_store.get_record(self._role_design_key())
-        ):
-            self._pin_role_design_skill()
         self._refresh_memory_block_corrections()
         think_history = render_executed_steps(self.think_pool)
         loop_hint = render_loop_hint(self.think_pool)
+        active_turn = getattr(self, "_turn", None)
+        if active_turn and (hint := active_turn.hint()):
+            think_history += "\n" + hint
+        if active_turn and active_turn.streak >= 3:
+            loop_hint = (
+                (loop_hint + "\n" if loop_hint else "")
+                + "已连续多步没有有效进展。请换策略获取新的依据，或收口说明当前状态和缺口。"
+            )
         if loop_hint:
             think_history = f"{think_history}\n下一步提示：{loop_hint}"
 
-        selectable_ids = self.data_manager.get_selectable_ids()
         package_actions = self._render_package_actions()
-        data_pool_status = f"资料池：已收集 {len(selectable_ids)} 个资料块"
-        if not selectable_ids:
-            data_pool_status += "（还没有已选资料块，不要用 check 展开）"
-        conversation_workspace = ""
-        try:
-            from server.app.core_tool.delegate_agent.agent_threads import conversation_agent_store
-
-            conversation_workspace = conversation_agent_store.get_conversation_workspace(
-                str(self.current_conversation_id or "")
-            )
-            data_pool_status += "\n会话工作区（CLI 的工作目录）：" + (
-                conversation_workspace or "尚未分配（首次派单时会自动创建）"
-            )
-        except Exception:
-            pass
-        materials_inventory = self._render_supervisor_materials_inventory()
-        if materials_inventory:
-            data_pool_status += "\n" + materials_inventory
-        from server.app.core_tool.core.supervisor_library import (
-            ensure_conversation_note,
-            render_conversation_note_context,
-            render_library_inventory,
-        )
-
-        note_ref = ensure_conversation_note(self.current_conversation_id)
-        data_pool_status += "\n" + render_library_inventory(conversation_workspace)
-        data_pool_status += f"\n当前会话默认笔记文件：{note_ref}（内容每轮自动带入；可用 session_memory 读写）。"
-        note_context = render_conversation_note_context(self.current_conversation_id)
-        if note_context:
-            data_pool_status += "\n" + note_context
-        try:
-            from server.app.core_tool.core.main_manager.context_compression import (
-                context_compression_store,
-            )
-
-            compressed_context = context_compression_store.render_context(
-                self.current_conversation_id
-            )
-        except Exception:
-            compressed_context = ""
-        if compressed_context:
-            data_pool_status += "\n" + compressed_context
-        try:
-            from server.app.core_tool.core.main_manager.wake_push_log import (
-                wake_push_log,
-            )
-
-            push_context = wake_push_log.render_context(self.current_conversation_id)
-        except Exception:
-            push_context = ""
-        if push_context:
-            data_pool_status += "\n" + push_context
-        source_eval_context = self._get_source_eval_context(user_input)
-        if source_eval_context:
-            data_pool_status += "\n资料源评估：\n"
-            data_pool_status += source_eval_context
         scout_text = render_context_scout(getattr(self, "_context_scout", {}))
-        if scout_text:
-            data_pool_status += "\n" + scout_text
-        if package_actions:
-            data_pool_status = package_actions + "\n\n" + data_pool_status
-        context_file_names = self._get_context_file_names()
-        if context_file_names:
-            shown_files = context_file_names[:10]
-            data_pool_status += "\n可用文件：\n"
-            data_pool_status += "\n".join([f"- {name}" for name in shown_files])
-            if len(context_file_names) > len(shown_files):
-                data_pool_status += f"\n（另有 {len(context_file_names) - len(shown_files)} 个文件未列出）"
-        package_roster = self._render_package_roster(task_text=user_input)
-        if package_roster:
-            data_pool_status += (
-                "\n最近任务包（续包就直接回 package_id，不要重写 package）：\n" + package_roster
-            )
-        agent_roster = self._render_available_agents(task_text=user_input)
-        if agent_roster:
-            data_pool_status += "\n" + agent_roster
-        try:
-            from server.app.core_tool.core.role_builder_tool import render_draft_context
+        from server.app.core_tool.core.supervisor_fs import render_fs_context
 
-            role_draft_context = render_draft_context(
-                self._role_design_key()
-            )
-        except Exception:
-            role_draft_context = ""
-        if role_draft_context:
-            data_pool_status += "\n角色创建进度：\n" + role_draft_context[:6000]
+        workspace_state = render_fs_context(str(self.current_conversation_id or ""))
+        package_roster = self._render_package_roster(task_text=user_input) or "（无）"
+        agent_roster = self._render_available_agents(task_text=user_input) or "（无）"
         # Reserve room for dialogue, then give its unused space back to blocks.
         skeleton = current_prompt_template.format(
-            data_pool_status=data_pool_status,
+            workspace_state=workspace_state,
             context_block_data="（无）",
             checked_context_data="None",
             conversation_history="（无）",
             prompt=prompt,
             think_history=think_history,
+            agent_roster=agent_roster,
+            package_roster=package_roster,
+            context_scout=scout_text or "（无）",
+            package_actions=package_actions or "（无）",
         )
         available = max(0, self._supervisor_context_limit_chars() - len(skeleton))
-        from server.app.core_tool.core.main_manager.context_compression import (
-            RECENT_HISTORY_TURNS,
-        )
-
-        history_turns = RECENT_HISTORY_TURNS
-        history_budget = min(
-            max(400, int(os.getenv("CHACO_HISTORY_BUDGET_CHARS", "12000"))),
-            int(available * 0.5),
-        )
-        history = self._build_budgeted_history(max_chars=history_budget, max_turns=history_turns)
+        history = self._recent_dialogue(available)
         block_budget = max(0, available - len(history))
         a_tokens, b_tokens = self._block_context_thresholds()
         context_block_data, checked_context_data = self._fit_context_blocks_to_budget(
@@ -2796,12 +2470,16 @@ class TaskProcessor(RouteGuardrailMixin):
         )
         conversation_history = history or "（无）"
         full_prompt = current_prompt_template.format(
-            data_pool_status=data_pool_status,
+            workspace_state=workspace_state,
             context_block_data=context_block_data,
             checked_context_data=checked_context_data,
             conversation_history=conversation_history,
             prompt=prompt,
             think_history=think_history,
+            agent_roster=agent_roster,
+            package_roster=package_roster,
+            context_scout=scout_text or "（无）",
+            package_actions=package_actions or "（无）",
         )
         return full_prompt
 
@@ -2910,11 +2588,7 @@ class TaskProcessor(RouteGuardrailMixin):
 
     @staticmethod
     def _extract_json_payload(text: str) -> str:
-        """Return the first balanced JSON value (object *or* array).
-
-        A batch dispatch is a top-level array, so the object-only extractor
-        would silently keep just the first envelope.
-        """
+        """Keep arrays intact for rejection, never dispatch their first object."""
         raw = str(text or "")
         first_object = raw.find("{")
         first_array = raw.find("[")
@@ -2966,71 +2640,8 @@ class TaskProcessor(RouteGuardrailMixin):
                 if "Invalid control character" not in str(exc):
                     raise
                 task_plan = json.loads(json_str, strict=False)
-            # A named ``batch`` field is easier for the model than a top-level
-            # array, which conflicts with its "one JSON object" prior.
-            if isinstance(task_plan, dict) and isinstance(task_plan.get("batch"), list):
-                batch_items = []
-                for element in task_plan.get("batch") or []:
-                    if len(batch_items) >= MAX_PARALLEL_PACKAGES:
-                        break
-                    if not isinstance(element, dict):
-                        continue
-                    wrapped = {
-                        "tool": "delegate_agent",
-                        "operation": str(element.get("operation") or "execute"),
-                        **{key: value for key, value in element.items() if key != "operation"},
-                    }
-                    prepared_item = self._prepare_task_plan_for_execution(wrapped, userinput)
-                    if str(prepared_item.get("tool") or "") != "delegate_agent":
-                        continue
-                    prepared_params = prepared_item.get("params") if isinstance(prepared_item.get("params"), dict) else {}
-                    if str(prepared_params.get("operation") or "execute").strip().lower() != "execute":
-                        continue
-                    if str(prepared_params.get("package_id") or "").strip():
-                        continue
-                    if not isinstance(prepared_params.get("package"), dict) or not prepared_params.get("package"):
-                        continue
-                    batch_items.append(prepared_item)
-                if batch_items:
-                    return {
-                        "tool": "delegate_agent",
-                        "operation": "execute",
-                        "parallel": batch_items,
-                        "think": f"并行派发 {len(batch_items)} 个任务包",
-                    }
-
-            if isinstance(task_plan, list):
-                # A batch is a list of delegate_agent.execute envelopes: only
-                # new, independent packages may run together.
-                items = []
-                for raw_item in task_plan:
-                    if len(items) >= MAX_PARALLEL_PACKAGES:
-                        break
-                    if not isinstance(raw_item, dict):
-                        continue
-                    if str(raw_item.get("tool") or "").strip() != "delegate_agent":
-                        continue
-                    prepared_item = self._prepare_task_plan_for_execution(raw_item, userinput)
-                    if str(prepared_item.get("tool") or "") != "delegate_agent":
-                        continue
-                    prepared_params = prepared_item.get("params") if isinstance(prepared_item.get("params"), dict) else {}
-                    if str(prepared_params.get("operation") or "execute").strip().lower() != "execute":
-                        continue
-                    if str(prepared_params.get("package_id") or "").strip():
-                        continue
-                    if not isinstance(prepared_params.get("package"), dict) or not prepared_params.get("package"):
-                        continue
-                    items.append(prepared_item)
-                if items:
-                    return {
-                        "tool": "delegate_agent",
-                        "operation": "execute",
-                        "parallel": items,
-                        "think": f"并行派发 {len(items)} 个任务包",
-                    }
-                return self._fallback_direct_reply_plan(response)
             if not isinstance(task_plan, dict):
-                return self._fallback_direct_reply_plan(response)
+                return {"tool": "delegate_agent", "protocol_error": "一次只能提交一个工具对象，请重新选择。"}
 
             if "tool" not in task_plan:
                 content = str(task_plan.get("content") or "").strip()
@@ -3051,16 +2662,14 @@ class TaskProcessor(RouteGuardrailMixin):
     def _execute_task_plan(self, task_plan: Dict[str, Any], user_input: str) -> Dict[str, Any]:
         """Execute a normalized task plan."""
         tool_name = task_plan.get('tool', '')
+        if task_plan.get("protocol_error"):
+            return self._build_agent_response(success=False, source="call_guard", message=task_plan["protocol_error"])
         if tool_name in self.available_tools:
             return self.available_tools[tool_name](task_plan, user_input)
-        else:
-                    return self._build_agent_response(
-                success=False,
-                message=f"Unknown tool selected: {tool_name}",
-                steps=[],
-                source="task_processor",
-                result={"tool": tool_name},
-            )
+        return self._build_agent_response(
+            success=False, message=f"Unknown tool selected: {tool_name}",
+            steps=[], source="task_processor", result={"tool": tool_name},
+        )
 
     def _check_data(self, task_plan: Dict[str, Any], user_input: str) -> Dict[str, Any]:
         """Inject the full content of selected data blocks into context.
@@ -3201,8 +2810,7 @@ class TaskProcessor(RouteGuardrailMixin):
 
         try:
             from server.app.prompt.main_prompt import get_main_prompt_text
-
-            history_text = self._get_history_manager_text(max_turns=6, max_chars=2400)
+            history_text = self._recent_dialogue()
             context_text = ""
             if selected_ids:
                 context_text = self.data_manager.render_blocks(
@@ -3216,7 +2824,7 @@ class TaskProcessor(RouteGuardrailMixin):
                         data_sources.append(block.source)
 
             execution_lines: List[str] = []
-            for item in self.think_pool:
+            for item in self.think_pool[-12:]:
                 if not isinstance(item, dict):
                     continue
                 tool_name = str(item.get("tool") or "").strip()
@@ -3262,13 +2870,15 @@ class TaskProcessor(RouteGuardrailMixin):
                 history_text=history_text,
                 task_state_text=self._render_package_roster(limit=3),
             )
-            content = Chat_llm_raw(
+            presentation = dict(
                 message=user_prompt,
                 prompt=prompt,
                 history="",
                 flag=1,
                 temperature=0.4,
             )
+            content = (self._turn.model_call(Chat_llm_raw, **presentation)
+                       if self._turn else Chat_llm_raw(**presentation))
             content = str(content or "").strip() or candidate_message or "任务已完成。"
 
             result_payload = {
@@ -3284,6 +2894,8 @@ class TaskProcessor(RouteGuardrailMixin):
                 result=result_payload,
                 response_state=response_state,
             )
+        except TurnStopped:
+            raise
         except Exception as e:
             fallback_text = candidate_message or "I could not finish that step cleanly. Please repeat the request."
             result_payload = {
@@ -3314,73 +2926,164 @@ class TaskProcessor(RouteGuardrailMixin):
         file_names.extend(normalize_text_list(payload.get("file_names") or []))
         return TaskProcessor._normalize_block_ids(block_ids), normalize_text_list(file_names)
 
-    def _session_memory(self, task_plan: Dict[str, Any], user_input: str) -> Dict[str, Any]:
-        del user_input
-        params = task_plan.get("params") if isinstance(task_plan.get("params"), dict) else {}
-        action = str(params.get("operation") or "read").strip().lower()
-        requested_ref = str(params.get("file_ref") or "").strip()
-        reference = requested_ref
-        is_default_note = not reference
+    def _meeting(self, task_plan: Dict[str, Any], user_input: str) -> Dict[str, Any]:
+        from server.app.core_tool.delegate_agent.meeting import supervisor_channel
+
+        params = task_plan.get("params") or {}
+        operation = params.get("operation")
+        text = params.get("content") if operation == "post" else ""
+        if operation not in {"read", "post"} or (operation == "post" and not text):
+            return self._build_agent_response(success=False, source="meeting", message="使用 read 读取，post 发言需要 content。")
         try:
-            if reference == "meeting" and action in {"read", "save"}:
-                from server.app.core_tool.delegate_agent.meeting import supervisor_channel
+            message = supervisor_channel(self.current_conversation_id, text)
+        except (OSError, ValueError, RuntimeError) as exc:
+            return self._build_agent_response(success=False, source="meeting", message=str(exc))
+        return self._build_agent_response(success=True, source="meeting", message=message,
+                                          result={"operation": operation})
 
-                text = str(params.get("text") or "").strip() if action == "save" else ""
-                if action == "save" and not text:
-                    raise ValueError("请输入要发送的频道消息")
-                content = supervisor_channel(self.current_conversation_id, text)
-                return self._build_agent_response(
-                    success=True, message=content, source="session_memory",
-                    result={"file_ref": reference},
-                )
-            from server.app.core_tool.core.supervisor_library import (
-                conversation_note_ref,
-                ensure_conversation_note,
-                read_conversation_note,
-                read_library_file,
-                save_library_file,
+    def _file_command(self, task_plan: Dict[str, Any], user_input: str) -> Dict[str, Any]:
+        """Run one restricted filesystem command for the supervisor."""
+        from server.app.core_tool.core.supervisor_fs import run_file_command
+
+        params = task_plan.get("params", {}) or {}
+        command = str(params.get("command") or "").strip()
+        if not command:
+            return self._build_agent_response(
+                success=False,
+                message=(
+                    "file 是程序内部的受限文件命令，需要 command；例如 ls work、"
+                    "cat diary/notes.md、grep 关键词 work、extract library/资料.pdf。"
+                ),
+                source="file",
             )
+        outcome = run_file_command(
+            str(getattr(self, "current_conversation_id", "") or ""),
+            command,
+            content=params.get("content"),
+            old_text=params.get("old_text"),
+            new_text=params.get("new_text"),
+        )
+        if not outcome.get("success"):
+            return self._build_agent_response(
+                success=False,
+                message=str(outcome.get("message") or "file 命令失败。"),
+                source="file",
+                result={"command": command, "error": str(outcome.get("message") or "")},
+            )
+        output = str(outcome.get("message") or "")
+        if outcome.get("read_result") and output.strip():
+            block_id = self.data_manager.add_data(
+                output,
+                data_type="file",
+                source="file",
+                metadata={
+                    "skip_llm_summary": True,
+                    "summary_override": f"文件 {command[:80]}",
+                    "file_command": command,
+                },
+            )
+            return self._build_agent_response(
+                success=True,
+                message=f"已执行 {command}，正文在资料块 #{block_id}。",
+                source="file",
+                result={
+                    "command": command,
+                    "read_result": True,
+                    "data_block_ids": [block_id],
+                    "output": output,
+                },
+            )
+        return self._build_agent_response(
+            success=True,
+            message=output,
+            source="file",
+            result={"command": command, "read_result": False, "changed": outcome.get("changed", True)},
+        )
 
-            if is_default_note:
-                reference = conversation_note_ref(self.current_conversation_id)
-                ensure_conversation_note(self.current_conversation_id)
-            if action == "save":
-                save_library_file(reference, str(params.get("text") or ""))
+    def _library_command(self, task_plan: Dict[str, Any], user_input: str) -> Dict[str, Any]:
+        """Home-only, managed file-library handoff and organization."""
+        from server.app.core_tool.core.library_ops import (
+            apply_plan,
+            create_plan,
+            promote_exchange_files,
+        )
+
+        conversation_id = str(getattr(self, "current_conversation_id", "") or "").strip()
+        if not is_library_manager_conversation(conversation_id):
+            return self._build_agent_response(
+                success=False,
+                message="文件库管理仅在主页会话可用；当前会话没有该权限。",
+                source="library",
+                result={"error": "forbidden"},
+            )
+        params = task_plan.get("params", {}) or {}
+        operation = str(params.get("operation") or "").strip().lower()
+        try:
+            if operation == "promote":
+                outcome = promote_exchange_files(conversation_id, params.get("paths"))
+                lines = []
+                for item in outcome.get("results") or []:
+                    if item.get("success"):
+                        lines.append(f"已入库：{item.get('from')} → {item.get('to')}")
+                    else:
+                        lines.append(f"失败：{item.get('from')}：{item.get('error') or '未知原因'}")
+                message = str(outcome.get("message") or "")
+                if lines:
+                    message += "\n" + "\n".join(lines)
                 return self._build_agent_response(
-                    success=True, message=f"已保存 {reference}", source="session_memory",
-                    result={"file_ref": reference},
+                    success=bool(outcome.get("success")),
+                    message=message,
+                    source="library",
+                    result={"operation": "promote", **outcome},
                 )
-            if action == "read":
-                if is_default_note:
-                    content = read_conversation_note(self.current_conversation_id, max_chars=12000)
-                    title = "当前会话默认笔记"
-                else:
-                    content = read_library_file(reference)
-                    title = reference
-                if not content.strip():
-                    return self._build_agent_response(
-                        success=True,
-                        message=f"{title}为空。",
-                        source="session_memory",
-                        result={"file_ref": reference, "data_block_ids": []},
-                    )
-                block_id = self.data_manager.add_data(
-                    content, data_type="document", source="session_memory",
-                    metadata={
-                        "skip_llm_summary": True,
-                        "summary_override": f"{title}（读取快照） · {content[:120]}",
-                    },
+            if operation == "plan":
+                outcome = create_plan(conversation_id, params.get("actions"))
+                plan_id = str(outcome.get("plan_id") or "")
+                preview = "\n".join(str(line) for line in (outcome.get("preview") or []))
+                message = (
+                    f"整理方案已生成（确认码：{plan_id}），尚未修改任何文件。\n"
+                    f"{preview}\n"
+                    f"请用户回复「确认整理 {plan_id}」后再执行。"
                 )
                 return self._build_agent_response(
-                    success=True, message=f"已读取 {title}，正文在资料块 #{block_id}。",
-                    source="session_memory", result={"data_block_ids": [block_id]},
+                    success=True,
+                    message=message,
+                    source="library",
+                    result={"operation": "plan", **outcome},
                 )
-            raise ValueError("operation 只支持 read 或 save")
+            if operation == "apply":
+                outcome = apply_plan(
+                    conversation_id,
+                    params.get("plan_id"),
+                    user_input,
+                )
+                lines = []
+                for item in outcome.get("applied") or []:
+                    if item.get("action") == "delete":
+                        lines.append(f"已删除进回收站：{item.get('path')}")
+                    else:
+                        lines.append(f"已{item.get('action')}：{item.get('from')} → {item.get('to')}")
+                message = str(outcome.get("message") or "")
+                if lines:
+                    message += "\n" + "\n".join(lines)
+                return self._build_agent_response(
+                    success=bool(outcome.get("success")),
+                    message=message,
+                    source="library",
+                    result={"operation": "apply", **outcome},
+                )
+            return self._build_agent_response(
+                success=False,
+                message="library 只支持 promote、plan、apply。",
+                source="library",
+                result={"operation": operation, "error": "unknown_operation"},
+            )
         except Exception as exc:
             return self._build_agent_response(
                 success=False,
-                message=str(exc),
-                source="session_memory",
+                message=f"文件库操作失败：{exc}",
+                source="library",
+                result={"operation": operation, "error": str(exc)},
             )
 
     def _memory_search(self, task_plan: Dict[str, Any], user_input: str) -> Dict[str, Any]:
@@ -3637,6 +3340,24 @@ class TaskProcessor(RouteGuardrailMixin):
             "warnings": warnings,
             "summary": summary,
         }
+        older_context = ""
+        try:
+            from server.app.core_tool.core.main_manager.context_compression import (
+                context_compression_store,
+            )
+
+            older_context = str(
+                context_compression_store.render_context(
+                    getattr(self, "_history_conversation_id", "")
+                    or self.current_conversation_id
+                )
+                or ""
+            ).strip()
+        except Exception:
+            older_context = ""
+        if older_context:
+            payload["older_context"] = older_context
+            summary += " 另附较早对话摘要，需要时展开对应资料块。"
         block_ids: List[int] = []
         if records and self.data_manager is not None:
             block_ids.append(
@@ -3655,9 +3376,22 @@ class TaskProcessor(RouteGuardrailMixin):
                     },
                 )
             )
+        if older_context and self.data_manager is not None:
+            block_ids.append(
+                self.data_manager.add_data(
+                    older_context,
+                    data_type="memory_timeline",
+                    source="memory_timeline",
+                    metadata={
+                        "skip_llm_summary": True,
+                        "summary_override": "较早对话压缩摘要（按需返回，系统整理，可能不完整）",
+                        "scope": scope,
+                    },
+                )
+            )
         payload["data_block_ids"] = block_ids
         return self._build_agent_response(
-            success=bool(records),
+            success=bool(records or older_context),
             message=summary,
             steps=[{
                 "action": "timeline_plan",
@@ -3696,7 +3430,12 @@ class TaskProcessor(RouteGuardrailMixin):
 
     def _role_builder(self, task_plan: Dict[str, Any], user_input: str) -> Dict[str, Any]:
         """Guide a multi-turn role interview and create a Workbench profile."""
-        from server.app.core_tool.core.role_builder_tool import author_role, role_draft_store, run as run_role_builder
+        from server.app.core_tool.core.role_builder_tool import (
+            author_role,
+            render_draft_context,
+            role_draft_store,
+            run as run_role_builder,
+        )
         from server.app.core_tool.delegate_agent.agent_threads import conversation_agent_store
 
         if not getattr(self, "_persist_blocks_allowed", True):
@@ -3721,11 +3460,17 @@ class TaskProcessor(RouteGuardrailMixin):
                 role_draft_store.clear(draft_key)
             block_id = self._pin_role_design_skill()
             role_draft_store.update(draft_key, {})
+            draft_context = render_draft_context(draft_key)
+            message = f"ROLE_SKILL_LOADED：已完整加载并置顶角色设计 Skill，资料块 [{block_id}]。"
             return self._build_agent_response(
                 success=True,
-                message=f"ROLE_SKILL_LOADED：已完整加载并置顶角色设计 Skill，资料块 [{block_id}]。",
+                message=message,
                 source="role_builder",
-                result={"operation": "begin", "skill_block_id": block_id},
+                result={
+                    "operation": "begin",
+                    "skill_block_id": block_id,
+                    "draft_context": draft_context,
+                },
             )
         if operation not in {"refine", "author", "create", "cancel"}:
             return self._build_agent_response(success=False, message="不支持的角色创建操作。", source="role_builder")
@@ -3745,14 +3490,24 @@ class TaskProcessor(RouteGuardrailMixin):
             )
         success_flag = bool(result.get("success", False)) if isinstance(result, dict) else False
         message = str(result.get("message") or "") if isinstance(result, dict) else ""
+        draft_context = ""
+        if operation in {"refine", "author"} and role_draft_store.get_record(draft_key):
+            self._pin_role_design_skill()
+            draft_context = render_draft_context(draft_key)
         if operation == "cancel" or (success_flag and result.get("result", {}).get("created")):
             self._unpin_role_design_skill()
+            self._drop_turn_results("role_builder")
         return self._build_agent_response(
             success=success_flag,
             message=message or ("角色设置已处理。" if success_flag else "角色设置失败。"),
             steps=[],
             source="role_builder",
-            result=result.get("result", {}) if isinstance(result, dict) else {},
+            result=(
+                {
+                    **(result.get("result", {}) if isinstance(result, dict) else {}),
+                    **({"draft_context": draft_context} if draft_context else {}),
+                }
+            ),
         )
 
     @staticmethod
@@ -3777,30 +3532,6 @@ class TaskProcessor(RouteGuardrailMixin):
             lines.append("状态：" + status)
         if package_id:
             lines.append("任务包：" + package_id)
-        executor = str(payload.get("executor") or result.get("executor") or "").strip().lower()
-        if executor == "toolkit":
-            work_dir = str(payload.get("work_dir") or "").strip()
-            if work_dir:
-                lines.append("工作目录：" + work_dir)
-            history_items = [
-                str(item.get("summary") or item.get("tool_name") or item.get("name") or "").strip()
-                for item in list(payload.get("execution_history") or [])[-5:]
-                if isinstance(item, dict)
-            ]
-            history_text = "；".join(item for item in history_items if item)
-            if history_text:
-                lines.append("执行步骤：" + history_text[:600])
-            toolkit_files = [
-                str(item).strip()
-                for item in (
-                    payload.get("file_names")
-                    or payload.get("result", {}).get("file_names")
-                    or []
-                )
-                if str(item).strip()
-            ][:8]
-            if toolkit_files:
-                lines.append("文件：" + "；".join(toolkit_files))
         for label, key, limit in (
             ("产物", "artifacts", 12),
             ("验证", "verification", 8),
@@ -3863,39 +3594,30 @@ class TaskProcessor(RouteGuardrailMixin):
         """Hand off an objective to the CLI-selecting scheduler middle layer."""
         from server.app.core_tool.delegate_agent.service import delegate_agent_service
 
-        parallel_items = task_plan.get("parallel")
-        if isinstance(parallel_items, list) and parallel_items:
-            return self._delegate_agent_batch(parallel_items, user_input)
-
         params = task_plan.get("params", {}) or {}
         operation = str(
-            params.get("operation") or task_plan.get("operation") or "execute"
+            params.get("operation") or task_plan.get("operation") or ""
         ).strip().lower()
-        if operation not in {"execute", "consult", "audit"}:
-            operation = "execute"
-        if operation == "consult":
-            consultation_count = sum(
-                1
-                for item in self.think_pool
-                if str(item.get("tool") or "") == "delegate_agent"
-                and str(item.get("operation") or "").strip().lower() == "consult"
+        if task_plan.get("protocol_error") or operation not in {"execute", "consult", "audit"}:
+            return self._build_agent_response(
+                success=False, source="call_guard",
+                message=task_plan.get("protocol_error") or "未知的调度操作，请检查操作名。",
             )
-            # The current plan is already in think_pool when execution begins.
-            if consultation_count > 1:
-                return {
-                    "success": False,
-                    "message": "本轮已经完成或尝试过一次咨询；请基于现有建议作出调度决定，不重复开启讨论组。",
-                    "steps": [],
-                    "source": "delegate_agent.consultation",
-                    "result": {"operation": "consult", "duplicate_blocked": True},
-                }
+        requested_agent = str(params.get("agent") or "").strip()
+        if requested_agent.lower() == "toolkit":
+            return {
+                "success": False,
+                "message": "toolkit 已从主管侧移除；资料和文件请直接用 file 工具，执行任务请派给 CLI 智能体。",
+                "steps": [],
+                "source": "delegate_agent",
+                "result": {"operation": operation, "error": "agent_not_accepted"},
+            }
         query_text = (
             params.get("query")
             or task_plan.get("query")
             or user_input
         )
 
-        selected_ids = self._resolve_module_block_ids("delegate_agent", query_text)
         package_id = str(params.get("package_id") or "").strip()
         raw_package_for_match = params.get("package") if isinstance(params.get("package"), dict) else {}
         current_package_title = str(
@@ -3979,6 +3701,15 @@ class TaskProcessor(RouteGuardrailMixin):
                             "requires_audit": True,
                         },
                     }
+                if audit_steps:
+                    verdict = prior[audit_steps[-1]].get("audit_status")
+                    if verdict != "needs_fix":
+                        return self._build_agent_response(
+                            success=False, source="delegate_agent.package_budget",
+                            message="最近审计未判定 needs_fix，不能再次执行，请汇报当前结论。",
+                            result={"operation": "execute", "budget_blocked": True,
+                                    "package_id": package_id, "requires_final": True},
+                        )
             if operation == "audit":
                 if len(audit_steps) >= 2:
                     self._note_package_action(
@@ -4031,7 +3762,7 @@ class TaskProcessor(RouteGuardrailMixin):
                     and prior.get("success") is True
                 ):
                     return {
-                        "success": True,
+                        "success": False,
                         "message": (
                             "该任务包本轮已成功执行；不要重复派单，直接进行验收/审计或交付。"
                         ),
@@ -4046,7 +3777,6 @@ class TaskProcessor(RouteGuardrailMixin):
 
         # A continuation only sends package_id + this turn's query.  The
         # stable contract is loaded from disk by DelegateAgentService.
-        context_files = normalize_text_list(self._get_context_file_names())
         # Prefer original user utterance for goal when supervisor expanded query is long.
         user_goal_seed = str(user_input or "").strip() or str(query_text or "").strip()
         raw_package = params.get("package")
@@ -4067,8 +3797,34 @@ class TaskProcessor(RouteGuardrailMixin):
                 raw_package,
                 fallback_query=user_goal_seed,
                 goal="",
-                extra_file_names=context_files,
             )
+        if operation == "consult" and not confirmed_task_package and package_id:
+            try:
+                from server.app.core_tool.delegate_agent.agent_threads import conversation_agent_store
+                from server.app.core_tool.delegate_agent.task_packages import stable_task_package_store
+
+                workspace_text = str(
+                    conversation_agent_store.get_conversation_workspace(
+                        str(self.current_conversation_id or "")
+                    )
+                    or ""
+                ).strip()
+                if workspace_text:
+                    disk = stable_task_package_store.audit_snapshot(
+                        workspace_text,
+                        package_id,
+                        str(self.current_conversation_id or ""),
+                    )
+                    loaded_contract = (
+                        disk.get("contract") if isinstance(disk.get("contract"), dict) else {}
+                    )
+                    confirmed_task_package = merge_confirmed_task_package(
+                        loaded_contract,
+                        fallback_query=user_goal_seed,
+                        goal="",
+                    )
+            except Exception:
+                confirmed_task_package = {}
         # If model filled package, still prefer short user goal when package goal is empty.
         if confirmed_task_package and not str(confirmed_task_package.get("user_goal") or "").strip():
             confirmed_task_package["user_goal"] = user_goal_seed
@@ -4086,13 +3842,13 @@ class TaskProcessor(RouteGuardrailMixin):
                 confirmed_task_package["requirements"] = reqs[:12]
             query_text = str(confirmed_task_package.get("user_goal") or user_goal_seed)
 
-        context: Dict[str, Any] = {}
+        if confirmed_task_package:
+            confirmed_task_package = self._normalize_visible_task_package(confirmed_task_package, fallback_query=query_text)
+        context: Dict[str, Any] = {"supervisor_handoff": True}
         delegate_request = {"operation": operation}
         requested_agent = str(params.get("agent") or "").strip()
         if requested_agent and operation in {"execute", "consult"}:
             delegate_request["agent"] = requested_agent
-        if bool(params.get("toolkit_direct")) and operation == "execute":
-            delegate_request["toolkit_direct"] = True
         if package_id and operation in {"execute", "audit"}:
             delegate_request["package_id"] = package_id
         elif confirmed_task_package:
@@ -4181,7 +3937,6 @@ class TaskProcessor(RouteGuardrailMixin):
             route="delegate_agent",
             query=query_text,
             goal="",
-            source_block_ids=selected_ids,
             constraints={
                 "work_dir": context.get("work_dir"),
                 "network_enabled": context.get("network_enabled"),
@@ -4189,7 +3944,6 @@ class TaskProcessor(RouteGuardrailMixin):
                 "max_steps": context.get("max_steps"),
             },
             runtime_context=context,
-            include_recent_history=True,
             confirmed_task_package=confirmed_task_package,
         )
         # Ensure TaskIn.meta also carries conversation for scheduler indexing.
@@ -4204,7 +3958,7 @@ class TaskProcessor(RouteGuardrailMixin):
             task_input=task_input,
             request=delegate_request,
             context=context,
-            data_manager=self.data_manager,
+            data_manager=None,
         )
         if operation == "execute" and isinstance(result, dict) and self.think_pool:
             result_payload = result.get("result") if isinstance(result.get("result"), dict) else {}
@@ -4291,173 +4045,6 @@ class TaskProcessor(RouteGuardrailMixin):
                 )
         return "\n".join(lines)
 
-    def _delegate_agent_batch(
-        self, items: List[Dict[str, Any]], user_input: str
-    ) -> Dict[str, Any]:
-        """Dispatch several independent new packages at the same time.
-
-        Only fresh packages reach here (the parser rejects continuations and
-        non-execute operations), so there is no per-package budget to consult:
-        each item is its own package and its own agent slot.
-        """
-        from server.app.core_tool.delegate_agent.service import delegate_agent_service
-
-        conversation_id = str(getattr(self, "current_conversation_id", "") or "").strip()
-        context_files = normalize_text_list(self._get_context_file_names())
-        user_goal_seed = str(user_input or "").strip()
-        # Parallel packages must not pile onto one CLI: the first item keeps the
-        # capability ranking, later items rotate through the remaining roster.
-        providers_cfg: Dict[str, Any] = {}
-        try:
-            from server.app.core_tool.delegate_agent.config import (
-                DelegateAgentConfigStore,
-                schedulable_provider_configs,
-            )
-
-            providers_cfg = schedulable_provider_configs(DelegateAgentConfigStore().load())
-        except Exception:
-            providers_cfg = {}
-        roster = [str(name) for name in providers_cfg]
-
-        def _pick_agent(query_text: str, used: set[str]) -> str:
-            if not roster:
-                return ""
-            order: List[str] = []
-            try:
-                from server.app.core_tool.delegate_agent.local_selection import (
-                    resolve_local_provider_order,
-                )
-
-                order, _meta = resolve_local_provider_order(
-                    task_text=query_text,
-                    providers=providers_cfg,
-                )
-            except Exception:
-                order = []
-            for name in list(order) + [item for item in roster if item not in order]:
-                if name in providers_cfg and name not in used:
-                    return name
-            return ""
-
-        assigned_agents: set[str] = set()
-        specs: List[Dict[str, Any]] = []
-        for item in items[:MAX_PARALLEL_PACKAGES]:
-            params = item.get("params") if isinstance(item.get("params"), dict) else {}
-            query_text = str(params.get("query") or item.get("query") or user_goal_seed).strip()
-            raw_package = params.get("package") if isinstance(params.get("package"), dict) else {}
-            confirmed_package = merge_confirmed_task_package(
-                raw_package,
-                fallback_query=user_goal_seed,
-                goal="",
-                extra_file_names=context_files,
-            )
-            request: Dict[str, Any] = {"operation": "execute", "package": confirmed_package}
-            agent_name = str(params.get("agent") or "").strip()
-            if not agent_name:
-                agent_name = _pick_agent(query_text, assigned_agents)
-            if agent_name:
-                request["agent"] = agent_name
-                assigned_agents.add(agent_name)
-            runtime_context: Dict[str, Any] = {}
-            if conversation_id:
-                runtime_context["conversation_id"] = conversation_id
-                runtime_context["system_conversation_id"] = conversation_id
-            task_input = self._build_task_input(
-                route="delegate_agent",
-                query=query_text,
-                goal="",
-                source_block_ids=[],
-                constraints={},
-                runtime_context=runtime_context,
-                include_recent_history=False,
-                confirmed_task_package=confirmed_package,
-            )
-            if isinstance(task_input, dict) and conversation_id:
-                meta = task_input.get("meta") if isinstance(task_input.get("meta"), dict) else {}
-                meta = dict(meta)
-                meta["conversation_id"] = conversation_id
-                task_input["meta"] = meta
-            specs.append(
-                {
-                    "query": query_text,
-                    "request": request,
-                    "context": runtime_context,
-                    "task_input": task_input,
-                }
-            )
-
-        if not specs:
-            return self._build_agent_response(
-                success=False,
-                message="并行派单没有有效任务包。",
-                steps=[],
-                source="delegate_agent.parallel",
-            )
-
-        def _run_one(spec: Dict[str, Any]) -> Dict[str, Any]:
-            return delegate_agent_service.run_sync(
-                task=spec["query"],
-                task_input=spec["task_input"],
-                request=spec["request"],
-                context=spec["context"],
-                data_manager=None,
-            )
-
-        outcomes: List[Dict[str, Any]] = []
-        with ThreadPoolExecutor(
-            max_workers=min(len(specs), MAX_PARALLEL_PACKAGES),
-            thread_name_prefix="chaco-parallel",
-        ) as pool:
-            futures = [pool.submit(copy_context().run, _run_one, spec) for spec in specs]
-            for future in futures:
-                try:
-                    outcomes.append(future.result())
-                except Exception as exc:
-                    outcomes.append(
-                        {
-                            "success": False,
-                            "message": f"{type(exc).__name__}: {exc}",
-                            "result": {"status": "failed"},
-                        }
-                    )
-
-        entries: List[Dict[str, Any]] = []
-        lines: List[str] = []
-        block_ids: List[int] = []
-        for outcome in outcomes:
-            payload = outcome.get("result") if isinstance(outcome.get("result"), dict) else {}
-            package_id = str(outcome.get("package_id") or payload.get("package_id") or "").strip()
-            message = str(outcome.get("message") or "").strip()
-            entries.append(
-                {
-                    "package_id": package_id,
-                    "success": bool(outcome.get("success")),
-                    "message": message[:800],
-                }
-            )
-            lines.append(
-                f"- {package_id or '未建包'}：{'成功' if outcome.get('success') else '失败'}｜{message[:200]}"
-            )
-            block_ids.extend(self._normalize_block_ids(payload.get("data_block_ids") or []))
-
-        if self.think_pool:
-            package_ids = [entry["package_id"] for entry in entries if entry["package_id"]]
-            self.think_pool[-1]["package_ids"] = package_ids
-            if package_ids:
-                self.think_pool[-1]["package_id"] = package_ids[0]
-
-        return self._build_agent_response(
-            success=any(entry["success"] for entry in entries),
-            message="并行派发完成：\n" + "\n".join(lines),
-            steps=[],
-            source="delegate_agent.parallel",
-            result={
-                "operation": "execute",
-                "parallel": entries,
-                "data_block_ids": block_ids,
-            },
-        )
-
     def _last_package_audit(self, package_id: str) -> Dict[str, Any]:
         """The most recent successful audit step for one package, if any."""
         for item in reversed(self.think_pool):
@@ -4489,11 +4076,17 @@ class TaskProcessor(RouteGuardrailMixin):
 
         audit = self._last_package_audit(package_id)
         status = str(audit.get("audit_status") or "").strip().lower()
+        if status == "needs_fix" and any(
+            row.get("operation") == "execute" and row.get("success") is True
+            and row.get("package_id") == package_id and row.get("step", 0) > audit.get("step", 0)
+            for row in self.think_pool
+        ):
+            return "completed"
         return "failed" if status in {"needs_fix", "blocked"} else "completed"
 
     def _build_budget_exhausted_draft(self, *, package_id: str, blocker_message: str) -> str:
         lines = [
-            "本轮该任务包已经用完允许的额度："
+            "本轮该任务包已停止派单："
             + (blocker_message or "同一轮内不再允许对该任务包派单。")
         ]
         recap = self._package_audit_recap(package_id)
@@ -4530,6 +4123,7 @@ class TaskProcessor(RouteGuardrailMixin):
         persist_blocks: bool = True,
         client_type: str | None = None,
         message_meta: Dict[str, Any] | None = None,
+        cancel_event=None,
     ) -> Dict[str, Any]:
         """Main task-processing loop for supervisor execution.
 
@@ -4541,6 +4135,8 @@ class TaskProcessor(RouteGuardrailMixin):
         """
         from server.app.core_tool.delegate_agent.cli_events import cli_run_event_store
 
+        turn = self._turn = SupervisorTurn(cancel_event)
+        token = current_turn.set(turn)
         pet_turn = None
         pet_turn_completed = False
         try:
@@ -4569,7 +4165,9 @@ class TaskProcessor(RouteGuardrailMixin):
             self._implicit_memory_refs = []
             self._context_scout = {}
             self._memory_refs_reinforced = False
-            self._source_eval_cache.clear()
+            self.package_next_actions.clear()
+            self._begin_turn_log_block(user_input)
+            turn.check()
             try:
                 self._context_scout = build_context_scout(
                     user_input,
@@ -4607,13 +4205,23 @@ class TaskProcessor(RouteGuardrailMixin):
             budget_closed_package = ""
             final_was_rendered = False
 
-            while iteration_count < self.max_iterations:
+            while True:
+                turn.check()
                 iteration_count += 1
+                home_library = is_library_manager_conversation(self.current_conversation_id)
+                prompt_tool_names = [
+                    name
+                    for name in self.available_tools
+                    if name != "library" or home_library
+                ]
                 current_prompt = self._build_current_prompt(
                     user_input,
-                    render_task_processing_prompt(self.available_tools),
+                    render_task_processing_prompt(
+                        prompt_tool_names,
+                        library_manager=home_library,
+                    ),
                 )
-                response = Chat_llm_json(prompt=current_prompt, message=user_input)
+                response = turn.model_call(Chat_llm_json, prompt=current_prompt, message=user_input)
                 task_plan = self._parse_llm_response(response, user_input)
 
                 # Providers occasionally ignore the JSON envelope and answer in
@@ -4625,7 +4233,7 @@ class TaskProcessor(RouteGuardrailMixin):
                         current_prompt,
                         response,
                     )
-                    repaired_response = Chat_llm_json(prompt=repair_prompt, message=user_input)
+                    repaired_response = turn.model_call(Chat_llm_json, prompt=repair_prompt, message=user_input)
                     repaired_plan = self._parse_llm_response(repaired_response, user_input)
                     if not str(repaired_plan.get("direct_reply") or "").strip():
                         task_plan = repaired_plan
@@ -4665,7 +4273,7 @@ class TaskProcessor(RouteGuardrailMixin):
                         "query": str(task_plan.get("query") or user_input or "").strip(),
                         "operation": (
                             operation_name
-                            if task_plan.get("tool") in {"schedule", "role_builder", "delegate_agent", "session_memory"}
+                            if task_plan.get("tool") in {"schedule", "role_builder", "delegate_agent", "meeting", "library"}
                             else ""
                         ),
                         "package_id": str(
@@ -4698,10 +4306,28 @@ class TaskProcessor(RouteGuardrailMixin):
                         },
                     )
 
-                result = self._execute_task_plan(task_plan, user_input)
+                turn.check()
+                call_signature = turn.signature(task_plan, self.current_conversation_id)
+                previously_open = set(self._checked_context_block_ids)
+                duplicate_call = tool_name != "final_answer" and call_signature in turn.calls
+                if duplicate_call:
+                    result = {
+                        "success": False,
+                        "message": "本轮已经执行过相同的调用；不要重复，换参数、换来源或直接收口。",
+                        "steps": [],
+                        "source": "call_guard",
+                        "result": {"duplicate_blocked": True},
+                    }
+                else:
+                    result = turn.run_tool(self._execute_task_plan, task_plan, user_input)
+                    if tool_name != "final_answer":
+                        turn.calls.add(call_signature)
+                if tool_name != "final_answer":
+                    turn.observe(task_plan, result, self.data_manager, previously_open)
                 if isinstance(result, dict):
                     self._capture_memory_refs_from_result(tool_name, result)
                     self._append_result_blocks_to_context(result)
+                    self._record_turn_log_step(task_plan, result)
                     self._persist_conversation_blocks()
 
                 emitted_file_cards = False
@@ -4749,6 +4375,10 @@ class TaskProcessor(RouteGuardrailMixin):
                             )
                     else:
                         outcome_text = str(result or "").strip()
+                    # Ephemeral evidence lives in its own replaceable block.
+                    # A later write must not leave the previous snapshot in the step summary.
+                    if success_flag and tool_name in {"schedule", "meeting"} and operation_name == "read":
+                        outcome_text = "已查询。以本轮最新资料块或后续修改回执为准。"
                     if outcome_text:
                         self.think_pool[-1]["outcome"] = outcome_text[:1200]
                     # Selection/session details are owned by delegate_agent's unified response
@@ -4830,6 +4460,11 @@ class TaskProcessor(RouteGuardrailMixin):
                     final_was_rendered = True
                     break
 
+                turn.check()
+                if turn.streak >= 6:
+                    final_response_state = "failed"
+                    final_content = "连续多次调用没有获得新资料、结果或状态变化，已停止本轮。"
+                    break
                 if isinstance(result, dict) and not result.get("success", False):
                     result_payload = result.get("result") if isinstance(result.get("result"), dict) else {}
                     # A package budget stop is guidance to call audit, not a
@@ -4857,14 +4492,19 @@ class TaskProcessor(RouteGuardrailMixin):
                         final_response_state = self._budget_exhausted_state(budget_package_id)
                         budget_closed_package = budget_package_id
                         break
+                    if (
+                        result_payload.get("duplicate_blocked")
+                        or str(result.get("source") or "") == "call_guard"
+                    ):
+                        final_content = str(
+                            result.get("message") or result.get("content") or ""
+                        )
+                        continue
                     final_content = (
                         result.get("message", "")
                         or result.get("content", "Tool execution failed.")
                     )
-                    if (
-                        tool_name in _RECOVERABLE_INFORMATION_TOOLS
-                        and iteration_count < self.max_iterations
-                    ):
+                    if tool_name in _RECOVERABLE_INFORMATION_TOOLS or result_payload.get("material_error"):
                         if cache_key and emit_internal_progress:
                             message_cache_manager.add_message(
                                 cache_key,
@@ -4900,7 +4540,7 @@ class TaskProcessor(RouteGuardrailMixin):
                 last_step = self.think_pool[-1] if self.think_pool else {}
                 fallback_state = (
                     final_response_state
-                    if budget_closed_package
+                    if budget_closed_package or final_response_state == "failed"
                     else ("failed" if last_step.get("success") is False else "completed")
                 )
                 finalized = self._final_answer(
@@ -4931,7 +4571,15 @@ class TaskProcessor(RouteGuardrailMixin):
                         final_content, package_id=budget_closed_package
                     )
 
+                if turn.streak >= 6 and "没有获得新资料" not in final_content:
+                    final_content += "\n\n连续多次调用没有获得新资料、结果或状态变化，已停止本轮。"
+                self._record_turn_log_step({"tool": "final_answer"}, {
+                    "response_state": final_response_state, "content": final_content,
+                })
+
+            turn.check()
             self._reinforce_used_memory_refs()
+            self._finish_turn_log_block()
 
             if cache_key:
                 message_cache_manager.add_message(
@@ -4983,6 +4631,19 @@ class TaskProcessor(RouteGuardrailMixin):
                 "steps": self.get_think_pool(),
                 "conversation_id": self.current_conversation_id,
             }
+        except TurnStopped as exc:
+            # Never ask the model to rephrase a stop or start another action after cancellation.
+            content = str(exc)
+            self._record_turn_log_step({"tool": "stop"}, {"success": False, "message": content})
+            self._finish_turn_log_block()
+            self._persist_conversation_blocks()
+            if cache_key:
+                message_cache_manager.add_message(cache_key, {
+                    "role": "ai", "type": "message", "content": content, "response_state": "failed",
+                })
+            return {"success": False, "response_state": "failed", "content": content,
+                    "steps": self.get_think_pool(), "conversation_id": self.current_conversation_id,
+                    "memory_refs": [], "cancelled": turn.cancel.is_set()}
         except Exception as e:
             logging.exception("process_task failed: %s", e)
             try:
@@ -5023,6 +4684,10 @@ class TaskProcessor(RouteGuardrailMixin):
             except Exception:
                 pass
             try:
+                self._finish_turn_log_block()
+            except Exception:
+                pass
+            try:
                 self._persist_conversation_blocks()
             except Exception:
                 pass
@@ -5036,6 +4701,9 @@ class TaskProcessor(RouteGuardrailMixin):
             }
 
         finally:
+            current_turn.reset(token)
+            self._turn = None
+            self._drop_turn_results()
             if pet_turn is not None:
                 cli_run_event_store.end_pet_turn(pet_turn, completed=pet_turn_completed)
 

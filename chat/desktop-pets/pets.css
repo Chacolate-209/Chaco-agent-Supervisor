@@ -26,6 +26,11 @@ html, body {
 
 .pet:active { cursor: grabbing; }
 .pet[data-held="true"] { transform: rotate(-6deg) scale(.94, 1.04); z-index: 2; }
+.pet[data-flight="air"] :is(.mascot, .robot) { transform: rotate(9deg) scale(.98, 1.08); }
+.pet[data-flight="air"][data-direction="left"] .robot { transform: rotate(-9deg) scale(.98, 1.08); }
+.pet[data-flight="impact"] :is(.mascot, .robot) { transform: scale(1.23, .78); }
+.pet:is([data-flight="air"], [data-flight="impact"]) .eyes::before,
+.pet:is([data-flight="air"], [data-flight="impact"]) .eyes::after { height: 2px; top: 5px; }
 .pet[data-provider="claude"] { --accent: #cc8b6c; }
 .pet[data-provider="deepseek_harness"] { --accent: #656cce; }
 .pet[data-provider="opencode"] { --accent: #658f79; }

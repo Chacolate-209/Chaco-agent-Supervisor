@@ -4,7 +4,7 @@ from pathlib import Path
 
 from quart import request, Blueprint, jsonify, Response, stream_with_context
 
-from server.app.core_tool.core.chat_glm import give_chat
+from server.app.core_tool.core.chat_glm import give_chat, task_processor_dispatch_queue
 from server.app.core_tool.core.execution_lanes import (
     RejectedExecutionError,
     build_rejected_execution_payload,
@@ -389,6 +389,19 @@ async def chat():
                 message="当前聊天请求较多，请稍后再试。",
             )
         ), 503
+
+
+@mod.route('/stop', methods=['POST'])
+async def stop_supervisor_turn():
+    data = await request.get_json(silent=True)
+    if not isinstance(data, dict) or not all(data.get(k) for k in ("client_id", "conversation_id", "request_id")):
+        return jsonify({"error": "缺少任务或会话标识"}), 400
+    client_type = _normalize_chat_client_type(data.get("client_type"))
+    accepted = task_processor_dispatch_queue.cancel(
+        str(data["request_id"]), f"{client_type}_{data['client_id']}",
+        normalize_conversation_id(data["conversation_id"]),
+    )
+    return jsonify({"accepted": accepted}), 200 if accepted else 404
 
 
 @mod.route('/sendMessage', methods=['POST'])

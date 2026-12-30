@@ -37,19 +37,32 @@ class AtomicJSONStorage(JSONStorage):
     def __init__(self, path, **kwargs):
         super().__init__(path, **kwargs)
         self._atomic_path = str(path)
+        self._io_lock = threading.RLock()
+
+    def read(self):
+        # JSONStorage shares a seekable handle between readers and the projector.
+        with self._io_lock:
+            return super().read()
+
+    def close(self):
+        with self._io_lock:
+            super().close()
 
     def write(self, data):
+        with self._io_lock:
+            self._replace(data)
+
+    def _replace(self, data):
         temp_path = self._atomic_path + ".tmp"
         with open(temp_path, "w", encoding="utf-8") as handle:
             json.dump(data, handle, ensure_ascii=False)
             handle.flush()
             os.fsync(handle.fileno())
+        self._handle.close()
         try:
-            self._handle.close()
-        except Exception:
-            pass
-        os.replace(temp_path, self._atomic_path)
-        self._handle = open(self._atomic_path, "r+", encoding="utf-8")
+            os.replace(temp_path, self._atomic_path)
+        finally:
+            self._handle = open(self._atomic_path, "r+", encoding="utf-8")
 
 
 # Fact-level memory strength.  The old entity weight decay only controlled graph

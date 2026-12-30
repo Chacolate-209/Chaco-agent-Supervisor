@@ -250,8 +250,20 @@
                 placeholder="描述要查询或执行的任务"
                 :maxLength="2000"
               />
-              <a-button 
-                size="large" 
+              <a-button
+                v-if="state.isWaitingResponse"
+                size="large"
+                :disabled="!state.requestId || state.stopping"
+                :loading="state.stopping"
+                title="停止本轮任务"
+                aria-label="停止本轮任务"
+                @click="stopSupervisorTurn"
+              >
+                <template #icon><StopOutlined /></template>
+              </a-button>
+              <a-button
+                v-else
+                size="large"
                 @click="handleSendWithPrevent"
                 :disabled="!state.inputText"
                 type="primary"
@@ -303,6 +315,7 @@ import { computed, reactive, ref, nextTick, onMounted, onUnmounted, defineAsyncC
 import { useRoute, useRouter } from 'vue-router'
 import {
   SendOutlined,
+  StopOutlined,
   PlusOutlined,
   FolderAddOutlined
 } from '@ant-design/icons-vue'
@@ -436,6 +449,8 @@ const state = reactive({
   loadingConversations: false,
   refreshTimer: null,
   isWaitingResponse: false,
+  requestId: '',
+  stopping: false,
   pendingResponseGroupId: ''
 })
 
@@ -1779,6 +1794,32 @@ const connectChatSSE = (clientId) => {
   state.chatEventSource = eventSource
 }
 
+const stopSupervisorTurn = async () => {
+  const id = state.requestId
+  if (!id || !state.isWaitingResponse || state.stopping) return
+  state.stopping = true
+  try {
+    const response = await fetch('/api/chat/stop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        request_id: id, client_id: state.clientId, conversation_id: state.conversationId
+      })
+    })
+    if (response.status === 404) {
+      await syncChatMessages()
+      if (state.requestId === id && state.isWaitingResponse) {
+        replacePendingMessageGroup(state.pendingResponseGroupId, '本轮已结束，请查看会话记录。', 'message')
+      }
+    } else if (!response.ok) {
+      throw new Error('停止请求未成功，请重试')
+    }
+  } catch (error) {
+    if (state.requestId === id) state.stopping = false
+    message.error(error.message || '停止请求失败')
+  }
+}
+
 const sendMessage = async ({ restoreDraftOnError = false } = {}) => {
   const text = state.inputText.trim()
   if (!text || state.isWaitingResponse) {
@@ -1811,6 +1852,8 @@ const sendMessage = async ({ restoreDraftOnError = false } = {}) => {
 
   try {
     clearResponseFallbackTimer()
+    state.requestId = ''
+    state.stopping = false
     state.isWaitingResponse = true
     currentChatSyncAfter = Math.max(0, Date.now() / 1000 - 2)
     startResponseFallbackTimer(aiMessageGroupId)
@@ -1845,6 +1888,10 @@ const sendMessage = async ({ restoreDraftOnError = false } = {}) => {
 
     const data = await response.json()
 
+    if (data.request_id && state.pendingResponseGroupId === aiMessageGroupId) {
+      state.requestId = data.request_id
+      clearResponseFallbackTimer()
+    }
     if (data.client_id) {
       const nextClientId = data.client_id
       const needsReconnect = (

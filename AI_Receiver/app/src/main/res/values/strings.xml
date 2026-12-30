@@ -6,11 +6,11 @@
     <string name="nav_header_subtitle">android.studio@android.com</string>
     <string name="nav_header_desc">Navigation header</string>
     <string name="action_settings">设置</string>
-    <string name="menu_home">对话</string>
+    <string name="menu_home">CHACO</string>
     <string name="menu_gallery">关系构建</string>
     <string name="menu_account">账目统计</string>
     <string name="menu_schedule">开启日程</string>
-    <string name="menu_agent_workbench">角色工作台</string>
+    <string name="menu_agent_workbench">工作台</string>
     <string name="menu_timeline">时间轴</string>
     <string name="menu_quick_note">速记</string>
     <string name="tab_chat">对话</string>
@@ -27,8 +27,17 @@
     <string name="chat_action_history">切换会话</string>
     <string name="chat_action_new_conversation">新建会话</string>
     <string name="chat_action_clear">清空当前会话</string>
-        <string name="chat_assistant_avatar">Chaco 助手头像</string>
+    <string name="chat_assistant_avatar">Chaco 助手头像</string>
     <string name="chat_assistant_identity">Chaco · 助手</string>
-    <string name="chat_input_hint_task">描述目标、材料和期望结果…</string>
+    <string name="chat_input_hint_task">给 Chaco 发消息…</string>
     <string name="chat_welcome">你好，我是 Chaco。可以和我讨论问题，也可以直接交代一个任务。</string>
+    <string name="chat_intro">今天想做点什么？</string>
+    <string name="chat_plan">安排今天的日程</string>
+    <string name="chat_find">查找工作区文件</string>
+    <string name="chat_summary">整理一份工作小结</string>
+    <string name="draft_plan">帮我安排今天的日程，优先考虑以下事项：</string>
+    <string name="draft_find">帮我在工作区查找相关文件，关键词是：</string>
+    <string name="draft_summary">请根据以下内容，整理完成事项和下一步计划：</string>
+    <string name="schedule_retry">重新加载</string>
+    <string name="schedule_error">暂时无法获取日程</string>
 </resources>

@@ -74,7 +74,7 @@ function createDesktopPetManager({ getMainWindow, getOrigin, onOpen, onError, re
         const row = { ...pet, conversationId, key, attention, hidden: position.hiddenUntil > Date.now() }
         renderedPets.set(key, row)
         if (!petsByDisplay.has(position.displayId)) petsByDisplay.set(position.displayId, [])
-        petsByDisplay.get(position.displayId).push({ ...row, x: position.x, dropTop: position.dropTop, drift: position.drift })
+        petsByDisplay.get(position.displayId).push({ ...row, x: position.x, dropTop: position.dropTop, vx: position.vx, vy: position.vy })
       }
     }
     for (const key of positions.keys()) {
@@ -233,10 +233,10 @@ function createDesktopPetManager({ getMainWindow, getOrigin, onOpen, onError, re
     Menu.buildFromTemplate(items).popup({ window: entry.window })
   }
 
-  function move(event, key, localCenter, cursorOffsetY, drift = 0) {
+  function move(event, key, localCenter, cursorOffsetY, vx = 0, vy = 0) {
     const [id, entry] = senderEntry(event)
     if (!entry?.pets.some((row) => row.key === key)
-      || ![localCenter, cursorOffsetY, drift].every(Number.isFinite)) return
+      || ![localCenter, cursorOffsetY, vx, vy].every(Number.isFinite)) return
     const cursor = screen.getCursorScreenPoint()
     const display = screen.getDisplayNearestPoint(cursor)
     if (display.id === id) {
@@ -247,7 +247,8 @@ function createDesktopPetManager({ getMainWindow, getOrigin, onOpen, onError, re
       displayId: display.id,
       x: cursor.x - display.workArea.x,
       dropTop: cursor.y - display.workArea.y - cursorOffsetY,
-      drift: Math.max(-150, Math.min(150, drift))
+      vx,
+      vy
     })
     syncWindows()
   }

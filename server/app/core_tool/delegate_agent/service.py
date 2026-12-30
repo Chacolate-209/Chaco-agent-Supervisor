@@ -48,7 +48,8 @@ from .schedule import (
     toolkit_broad_scan_request,
     toolkit_cannot_deliver,
 )
-from .task_packages import PackageBusyError, stable_task_package_store
+from .task_packages import PackageBusyError, SupervisorMaterialError, stable_task_package_store
+from server.app.core_tool.core.supervisor_turn import current_turn
 from .toolkit_runner import build_toolkit_runtime_context, run_toolkit_executor
 from .token_usage import token_usage_manager
 from server.app.core_tool.core.global_params import (
@@ -92,6 +93,8 @@ class DelegateAgentService:
         self.config_store = DelegateAgentConfigStore()
         self._queue_lock = threading.RLock()
         self._queue_workers: set[str] = set()
+        # Cancellation tokens stay in memory, never in persisted package JSON.
+        self._queued_turns = {}
         self._queue_recovery_started = False
 
     @staticmethod
@@ -327,6 +330,11 @@ class DelegateAgentService:
             )
             completed_normally = True
             return result
+        except SupervisorMaterialError as exc:
+            return {
+                "success": False, "source": "delegate_agent.materials",
+                "message": str(exc), "result": {"material_error": True},
+            }
         except ConversationWorkspaceRequired:
             return {
                 "success": False,
@@ -343,34 +351,55 @@ class DelegateAgentService:
         except PackageBusyError:
             if not package_id:
                 raise
-            receipt = stable_task_package_store.enqueue_request(
-                workspace_dir=workspace_dir,
-                package_id=package_id,
-                conversation_id=conversation_id,
-                payload={
-                    "task": str(task or ""),
-                    "task_input": self._queue_task_input(task_input),
-                    "request": request_payload,
-                    "context": runtime_context,
-                },
-            )
+            supervisor = current_turn.get()
+            with self._queue_lock:
+                receipt = stable_task_package_store.enqueue_request(
+                    workspace_dir=workspace_dir,
+                    package_id=package_id,
+                    conversation_id=conversation_id,
+                    payload={
+                        "task": str(task or ""),
+                        "task_input": self._queue_task_input(task_input),
+                        "request": request_payload,
+                        "context": runtime_context,
+                    },
+                )
+                queue_id = str(receipt["queue_id"])
+                if supervisor:
+                    self._queued_turns[queue_id] = supervisor
             self._ensure_queue_recovery_started()
             # The caller waits for its own turn instead of being told "queued":
             # a package is advanced in FIFO order and the supervisor answers only
             # once this turn has actually run.  The TUI shows the CLI transcript
             # while we wait, so a long wait is visible rather than a hang.
-            return self._drain_queued_request(
-                workspace_dir=str(workspace_dir),
-                package_id=package_id,
-                queue_id=str(receipt.get("queue_id") or ""),
-                receipt=receipt,
-            )
+            try:
+                return self._drain_queued_request(
+                    workspace_dir=str(workspace_dir), package_id=package_id,
+                    queue_id=queue_id, receipt=receipt,
+                )
+            finally:
+                if supervisor:
+                    with self._queue_lock:
+                        self._queued_turns.pop(queue_id, None)
         finally:
             if completed_normally and package_id:
                 self._start_package_queue_worker(
                     workspace_dir=str(workspace_dir),
                     package_id=package_id,
                 )
+
+    def _run_claim(self, *, request, **kwargs):
+        # Either the waiting caller or a worker can claim this queue entry.
+        # Do not propagate the caller's cancellation into a different task.
+        with self._queue_lock:
+            owner = self._queued_turns.get(request["_queue_id"])
+        token = current_turn.set(owner)
+        try:
+            if owner:
+                owner.check()
+            return self._run_single_sync(request=request, **kwargs)
+        finally:
+            current_turn.reset(token)
 
     def _start_package_queue_worker(self, *, workspace_dir: str, package_id: str) -> None:
         key = f"{Path(workspace_dir).resolve()}::{package_id}"
@@ -406,7 +435,7 @@ class DelegateAgentService:
                     queued_request["package_id"] = package_id
                     queued_request["_queue_id"] = queue_id
                     try:
-                        outcome = self._run_single_sync(
+                        outcome = self._run_claim(
                             task=str(payload.get("task") or ""),
                             task_input=dict(payload.get("task_input") or {}),
                             request=queued_request,
@@ -467,7 +496,14 @@ class DelegateAgentService:
     ) -> Dict[str, Any]:
         """Advance the package FIFO until this request has actually run."""
         deadline = time.monotonic() + QUEUE_DRAIN_TIMEOUT_SECONDS
+        supervisor = current_turn.get()
         while time.monotonic() < deadline:
+            if supervisor and supervisor.stopped():
+                stable_task_package_store.mark_queued_request(
+                    workspace_dir=workspace_dir, package_id=package_id, queue_id=queue_id,
+                    status="cancelled", only_if_queued=True, message="主管已停止本轮。",
+                )
+                supervisor.check()
             claim = stable_task_package_store.claim_next_queued_request(
                 workspace_dir=workspace_dir,
                 package_id=package_id,
@@ -485,7 +521,7 @@ class DelegateAgentService:
             queued_request["package_id"] = package_id
             queued_request["_queue_id"] = claimed_id
             try:
-                outcome = self._run_single_sync(
+                outcome = self._run_claim(
                     task=str(payload.get("task") or ""),
                     task_input=dict(payload.get("task_input") or {}),
                     request=queued_request,
@@ -1021,6 +1057,8 @@ class DelegateAgentService:
             or (not str(request_payload.get("package_id") or "").strip()
                 and not toolkit_cannot_deliver(request_package))
         )
+        if runtime_context.get("supervisor_handoff") and requested_target == TOOLKIT_TARGET:
+            return {"success": False, "message": "主管只能派单给已启用的 CLI。", "source": "delegate_agent"}
         if requested_target == TOOLKIT_TARGET and toolkit_broad_scan_request(str(task or "")):
             toolkit_direct = False
         if requested_target == TOOLKIT_TARGET and not toolkit_direct:
@@ -2947,9 +2985,26 @@ class DelegateAgentService:
         context_items: List[Any] = []
         current_context_guardrails: List[str] = []
         context_obj = getattr(task_input, "context", None)
+        material_paths: List[Path] = []
+        explicit_only = runtime_context.get("supervisor_handoff") is True
+        if explicit_only:
+            from server.app.core_tool.core.supervisor_fs import resolve_handoff_file
+
+            # Continuations use the package's own versioned copies.
+            if not requested_package_id:
+                for item in contract.get("materials") or []:
+                    ref = str(item.get("path") or "").strip()
+                    if not ref:
+                        continue
+                    try:
+                        path = resolve_handoff_file(conversation_id, ref)
+                    except (ValueError, RuntimeError, OSError) as exc:
+                        raise SupervisorMaterialError(f"资料交接失败：{ref}。{exc}") from exc
+                    if path not in material_paths:
+                        material_paths.append(path)
         if context_obj is not None:
             file_names.extend(str(item) for item in list(getattr(context_obj, "file_names", []) or []))
-            if str(getattr(context_obj, "consumption_mode", "") or "") == "material":
+            if explicit_only or str(getattr(context_obj, "consumption_mode", "") or "") == "material":
                 for raw_item in list(getattr(context_obj, "items", []) or []):
                     item = raw_item.to_dict() if hasattr(raw_item, "to_dict") else dict(raw_item or {}) if isinstance(raw_item, dict) else {}
                     if str(item.get("kind") or "") == "scoped_context_guardrails":
@@ -2960,6 +3015,8 @@ class DelegateAgentService:
                                 for line in guardrail_text.splitlines()
                                 if line.strip()
                             )
+                    if explicit_only:
+                        continue
                     block_id = item.get("block_id")
                     if block_id is not None and data_manager is not None:
                         try:
@@ -2981,7 +3038,9 @@ class DelegateAgentService:
             if isinstance(material, dict) and material.get("path"):
                 file_names.append(str(material.get("path")))
 
-        material_paths: List[Path] = []
+        # Never fall back to host, project, or legacy library aliases for the supervisor.
+        if explicit_only:
+            file_names.clear()
         seen_materials: set[str] = set()
         for raw_path in file_names:
             source = self._resolve_material_source_path(raw_path, workspace=Path(workspace_dir))
@@ -3017,6 +3076,7 @@ class DelegateAgentService:
                 "package_resolution": package_resolution,
             },
             material_files=material_paths,
+            require_materials=explicit_only,
             context_items=context_items,
             current_context_guardrails=current_context_guardrails,
         )

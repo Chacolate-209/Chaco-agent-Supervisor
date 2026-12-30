@@ -1,0 +1,6 @@
+<resources>
+    <style name="ChacoSystemBars" parent="Theme.Material3.DayNight">
+        <item name="android:navigationBarColor">@color/ai_surface_elevated</item>
+        <item name="android:windowLightNavigationBar">@bool/lightNavigationBar</item>
+    </style>
+</resources>

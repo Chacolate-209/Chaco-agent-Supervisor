@@ -557,7 +557,7 @@ def run_bidding(
     current_context_guardrails: List[str] | None = None,
     consult_kind: str = "",
 ) -> Dict[str, Any]:
-    """Send one question to 1-4 allowed CLIs and collect compact opinions."""
+    """Send one question to at most four allowed CLIs and collect compact opinions."""
     mode = str(consult_kind or request.get("consult_kind") or "bid").strip().lower()
     if mode not in {"bid", "capability"}:
         mode = "bid"

@@ -215,6 +215,12 @@ def run_cli(
     out.  Inheriting the server's stdin lets a provider wait indefinitely for a
     terminal confirmation that no user can answer.
     """
+    from server.app.core_tool.core.supervisor_turn import current_turn
+
+    supervisor = current_turn.get()
+    if supervisor and supervisor.stopped():
+        return {"success": False, "cancelled": True, "returncode": -4,
+                "message": "CLI cancelled", "stdout": "", "stderr": "", "duration_ms": 0}
     started = time.time()
     cwd = _resolve_cwd(workdir)
     resolved_args = _resolve_command_executable(command_args)
@@ -333,11 +339,12 @@ def run_cli(
             deadline = started + max(1, int(timeout_sec or 1))
             while proc.poll() is None:
                 now = time.time()
-                if active_run_id:
+                stopped = bool(supervisor and supervisor.stopped())
+                if active_run_id or stopped:
                     try:
                         from ..run_controller import cli_run_controller
 
-                        if cli_run_controller.is_cancel_requested(active_run_id):
+                        if stopped or cli_run_controller.is_cancel_requested(active_run_id):
                             _terminate_process_tree(proc)
                             try:
                                 proc.wait(timeout=5)
@@ -347,6 +354,8 @@ def run_cli(
                             for reader in readers:
                                 reader.join(timeout=2)
                             stdout, stderr = "".join(stdout_parts), "".join(stderr_parts)
+                            if active_run_id:
+                                cli_run_controller.detach_process(active_run_id)
                             return {
                                 "success": False,
                                 "message": "CLI cancelled",

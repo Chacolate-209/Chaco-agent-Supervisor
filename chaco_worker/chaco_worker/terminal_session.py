@@ -26,17 +26,22 @@ IDLE_TTL_SECONDS = 6 * 60 * 60
 SESSION_CAPTURE_TIMEOUT_SECONDS = 10 * 60
 _CLI_WORKSPACE_RULES = """# Worker CLI workspace rules
 
-You are `{cli}`. The shared working directory is `<workspace>/sessions/`; every
-CLI works here, so you can read any folder and use its content.
+You are `{cli}`. The shared working directory is `<workspace>/sessions/`.
+Every CLI runs here and keeps its files in one folder per CLI (for example
+`claude/`, `codex/`, `opencode/`, `deepseek_harness/`); all sessions of the
+same CLI share that folder.
 
-- Your own folder is `{cli}/` inside this directory. Create, edit, rename, move
-  and delete files freely there.
-- Other CLIs keep their files in their own folder (`claude/`, `codex/`,
-  `opencode/`, ...). Read them, copy from them, reference them — but do not
-  modify, rename or delete anything that is not yours.
+This is a convention, not a sandbox:
+
+- Put files you create, edit, move or delete in your own folder `{cli}/`.
+  That is where the user will look for your output.
+- Other CLIs' folders, and any other file under `sessions/`, are shared
+  reference material. Read them, quote them, use them directly as needed.
+- If a reference file needs changes, copy it into your own `{cli}/` folder
+  first and edit the copy there, so the original stays intact for its owner.
 - `<workspace>/inbox/` is shared transfer space; reading it is always fine.
-- Files the user may pull back to the main system belong in your own folder.
 """
+
 
 
 def _spawn_pty(argv: list[str], *, cwd: str, rows: int, cols: int, env: dict[str, str] | None = None):

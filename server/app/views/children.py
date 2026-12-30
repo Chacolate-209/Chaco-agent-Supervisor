@@ -341,7 +341,8 @@ async def list_child_terminal_files_route(child_id: str, terminal_id: str):
 @children_bp.route("/<child_id>/workspace/browse", methods=["GET"])
 async def list_child_workspace_files_route(child_id: str):
     path = str(request.args.get("path") or "")
-    result = await asyncio.to_thread(children_api.list_child_workspace_files, child_id, path)
+    internal = str(request.args.get("internal") or "").strip().lower() in {"1", "true", "yes"}
+    result = await asyncio.to_thread(children_api.list_child_workspace_files, child_id, path, internal)
     return jsonify(result), (200 if result.get("success") else int(result.get("status_code") or 400))
 
 
@@ -374,6 +375,29 @@ async def upload_child_workspace_file_route(child_id: str):
         str(form.get("path") or ""),
         str(upload.filename or "upload.bin"),
         payload,
+        str(form.get("conflict") or "error"),
+    )
+    return jsonify(result), (200 if result.get("success") else int(result.get("status_code") or 400))
+
+
+@children_bp.route("/<child_id>/workspace/browse/mkdir", methods=["POST"])
+async def create_child_workspace_dir_route(child_id: str):
+    body = await request.get_json(silent=True) or {}
+    result = await asyncio.to_thread(
+        children_api.create_child_workspace_dir, child_id, str((body or {}).get("path") or "")
+    )
+    return jsonify(result), (200 if result.get("success") else int(result.get("status_code") or 400))
+
+
+@children_bp.route("/<child_id>/workspace/browse/move", methods=["POST"])
+async def move_child_workspace_entry_route(child_id: str):
+    body = await request.get_json(silent=True) or {}
+    result = await asyncio.to_thread(
+        children_api.move_child_workspace_entry,
+        child_id,
+        str((body or {}).get("from") or ""),
+        str((body or {}).get("to") or ""),
+        overwrite=bool((body or {}).get("overwrite")),
     )
     return jsonify(result), (200 if result.get("success") else int(result.get("status_code") or 400))
 

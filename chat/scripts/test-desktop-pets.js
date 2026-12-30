@@ -109,16 +109,45 @@ app.whenReady().then(async () => {
     assert.equal(reportedRegions.length, 3)
     assert(reportedRegions.every((region) => region.height < 100 && region.width < 100))
     await sendMouse('mouseReleased', x - 110, raisedY, 0)
-    assert(await overlay.webContents.executeJavaScript(`
-      document.querySelector('.pet').getAnimations().some(animation => {
-        const start = animation.effect.getKeyframes()[0].transform
-        return Number(start?.match(/translateY\\(-([\\d.]+)px\\)/)?.[1]) > 224
-          && Number(start?.match(/translateX\\(([\\d.]+)px\\)/)?.[1]) > 0
-      })
-    `))
+    await waitFor(() => overlay.webContents.executeJavaScript(`{
+      const firstThrow = pets.values().next().value
+      firstThrow.flight?.vx < -400 && firstThrow.element.dataset.frame === 'land'
+    }`))
     await waitFor(() => reportedRegions[0].y >= beforeDrag.y - 4)
     assert.equal(clicked, null)
     overlay.webContents.debugger.detach()
+
+    const collision = await overlay.webContents.executeJavaScript(`(() => {
+      const [first, second, third] = pets.values()
+      const floor = floorTop(first)
+      const right = innerWidth - width
+      const now = performance.now()
+      for (const [index, pet] of [first, second, third].entries()) {
+        pet.flight = null
+        pet.x = 100 + index * 64
+        pet.walking = false
+      }
+      throwPet(first, floor, 2000)
+      for (let step = 0; step < 10; step += 1) {
+        stepFlights([first, second, third], floor, right, flightStep, now)
+      }
+      draw()
+      const cascade = [first, second, third].map(pet => ({
+        vx: pet.flight?.vx, top: pet.flight?.top, frame: pet.element.dataset.frame
+      }))
+      first.x = right - 1
+      first.flight.top = 1
+      first.flight.vx = 1800
+      first.flight.vy = -1700
+      stepFlights([first], floor, right, flightStep, now)
+      const rebounds = first.flight.vx < 0 && first.flight.vy > 0 && first.x === right && first.flight.top === 0
+      stepFlights([first, second, third], floor, right, flightStep, now + 5300)
+      const settled = [first, second, third].every(pet => !pet.flight)
+      return { cascade, rebounds, settled, floor }
+    })()`)
+    assert(collision.cascade.every(pet => pet.frame === 'land' && pet.top < collision.floor))
+    assert(collision.cascade[2].vx > 500, JSON.stringify(collision))
+    assert(collision.rebounds && collision.settled)
 
     manager.setConversations(['test-a'])
     await waitFor(async () => await overlay.webContents.executeJavaScript('document.querySelectorAll(".pet").length') === 2)
@@ -240,7 +269,7 @@ app.whenReady().then(async () => {
         const idleHidden = getComputedStyle(pet.element.querySelector('.mascot img')).display === 'none'
         pet.press = null
 
-        dropPet(pet, { fromTop: floorTop(pet) - 300, released: true })
+        dropPet(pet, { fromTop: floorTop(pet) - 300 })
         const fall = pet.fall
         fall.pause()
         const duration = fall.effect.getTiming().duration

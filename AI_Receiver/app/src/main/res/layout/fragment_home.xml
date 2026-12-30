@@ -25,10 +25,10 @@
             android:layout_height="wrap_content"
             android:background="@drawable/home_top_bar_silver"
             android:paddingStart="16dp"
-            android:paddingEnd="16dp"
-            android:minHeight="68dp"
-            android:paddingTop="10dp"
-            android:paddingBottom="10dp">
+            android:paddingEnd="6dp"
+            android:minHeight="60dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp">
 
             <LinearLayout
                 android:id="@+id/conversationTitleGroup"
@@ -47,6 +47,8 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="sans-serif-medium"
+                    android:maxLines="1"
+                    android:ellipsize="end"
                     android:text="@string/tab_chat"
                     android:textColor="@color/ai_on_surface"
                     android:textSize="16sp" />
@@ -89,53 +91,35 @@
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintTop_toTopOf="parent">
 
-                <!-- 新建会话按钮 -->
-                <com.google.android.material.floatingactionbutton.FloatingActionButton
+                <androidx.appcompat.widget.AppCompatImageButton
                     android:id="@+id/newConversationButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="4dp"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:padding="13dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="@string/chat_action_new_conversation"
-                    app:backgroundTint="@color/ai_control_fill"
-                    app:fabCustomSize="40dp"
-                    app:maxImageSize="18dp"
-                    app:srcCompat="@android:drawable/ic_menu_add"
-                    app:tint="@color/ai_on_surface_muted"
-                    app:elevation="0dp"
-                    app:borderWidth="0dp"
-                    app:rippleColor="@color/ai_outline_soft" />
+                    app:srcCompat="@drawable/cmd_compose"
+                    app:tint="@color/gold_ink" />
 
-                <!-- 历史记录按钮 -->
-                <com.google.android.material.floatingactionbutton.FloatingActionButton
+                <androidx.appcompat.widget.AppCompatImageButton
                     android:id="@+id/historySelectButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="4dp"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:padding="13dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="@string/chat_action_history"
-                    app:backgroundTint="@color/ai_control_fill"
-                    app:fabCustomSize="40dp"
-                    app:maxImageSize="18dp"
-                    app:srcCompat="@android:drawable/ic_menu_recent_history"
-                    app:tint="@color/ai_on_surface_muted"
-                    app:elevation="0dp"
-                    app:borderWidth="0dp"
-                    app:rippleColor="@color/ai_outline_soft" />
+                    app:srcCompat="@drawable/cmd_history"
+                    app:tint="@color/ai_primary" />
 
-                <!-- 清除按钮 -->
-                <com.google.android.material.floatingactionbutton.FloatingActionButton
+                <androidx.appcompat.widget.AppCompatImageButton
                     android:id="@+id/clearHistoryButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:padding="13dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="@string/chat_action_clear"
-                    app:backgroundTint="@color/ai_control_fill"
-                    app:fabCustomSize="40dp"
-                    app:maxImageSize="18dp"
-                    app:srcCompat="@android:drawable/ic_menu_delete"
-                    app:tint="@color/ai_on_surface_muted"
-                    app:elevation="0dp"
-                    app:borderWidth="0dp"
-                    app:rippleColor="@color/ai_outline_soft" />
-
+                    app:srcCompat="@drawable/cmd_trash"
+                    app:tint="@color/ai_muted" />
             </LinearLayout>
 
         </androidx.constraintlayout.widget.ConstraintLayout>
@@ -158,6 +142,17 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@+id/topBar" />
 
+    <include
+        android:id="@+id/chatIntro"
+        layout="@layout/chat_intro"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        app:layout_constraintWidth_max="480dp"
+        app:layout_constraintTop_toBottomOf="@id/topBar"
+        app:layout_constraintBottom_toTopOf="@id/typingIndicatorCard"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
     <!-- 正在输入指示器 -->
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/typingIndicatorCard"
@@ -166,7 +161,7 @@
         android:layout_marginStart="16dp"
         android:layout_marginBottom="8dp"
         android:visibility="gone"
-        app:cardCornerRadius="16dp"
+        app:cardCornerRadius="5dp"
         app:cardElevation="0dp"
         app:cardBackgroundColor="@color/ai_surface_elevated"
         app:strokeWidth="0dp"
@@ -208,10 +203,10 @@
         android:layout_marginStart="16dp"
         android:layout_marginEnd="16dp"
         android:layout_marginBottom="12dp"
-        app:cardCornerRadius="24dp"
-        app:cardElevation="2dp"
+        app:cardCornerRadius="7dp"
+        app:cardElevation="0dp"
         app:cardBackgroundColor="@android:color/transparent"
-        app:strokeWidth="1dp"
+        app:strokeWidth="0dp"
         app:strokeColor="@color/ai_outline_soft"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
@@ -230,11 +225,11 @@
                 android:id="@+id/messageEditText"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:background="@drawable/home_input_field_bg"
+                android:background="@android:color/transparent"
                 android:hint="@string/chat_input_hint_task"
                 android:inputType="textMultiLine"
                 android:maxLines="5"
-                android:minHeight="44dp"
+                android:minHeight="48dp"
                 android:paddingStart="16dp"
                 android:paddingEnd="16dp"
                 android:paddingTop="8dp"
@@ -251,16 +246,16 @@
             <!-- 发送按钮 -->
             <androidx.appcompat.widget.AppCompatImageButton
                 android:id="@+id/sendButton"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:layout_marginStart="6dp"
                 android:contentDescription="发送"
                 android:background="@drawable/home_send_button_bg_selector"
                 android:enabled="false"
-                android:padding="10dp"
+                android:padding="12dp"
                 android:scaleType="centerInside"
-                android:tint="@color/home_send_icon_tint"
-                app:srcCompat="@drawable/ic_send"
+                app:tint="@color/home_send_icon_tint"
+                app:srcCompat="@drawable/cmd_send"
                 app:layout_constraintBottom_toBottomOf="parent"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintTop_toTopOf="parent" />

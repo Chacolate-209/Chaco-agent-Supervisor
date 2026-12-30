@@ -360,12 +360,13 @@ public class FileListActivity extends AppCompatActivity {
         TextView chip = new TextView(this);
         chip.setText(label);
         chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        chip.setPadding(dp(14), dp(7), dp(14), dp(7));
+        chip.setPadding(dp(14), dp(8), dp(14), dp(8));
+        chip.setMinHeight(dp(44));
         chip.setGravity(Gravity.CENTER);
 
         if (selected) {
             chip.setBackgroundResource(R.drawable.file_chip_selected);
-            chip.setTextColor(ContextCompat.getColor(this, R.color.ai_on_primary));
+            chip.setTextColor(ContextCompat.getColor(this, R.color.ai_on_primary_container));
         } else {
             chip.setBackgroundResource(R.drawable.file_chip_normal);
             chip.setTextColor(ContextCompat.getColor(this, R.color.ai_on_surface_muted));

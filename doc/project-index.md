@@ -27,14 +27,14 @@
 
 ## 调度控制层
 
-主管只暴露 8 个工具：`memory_search`、`memory_timeline`、`session_memory`、`check`、`delegate_agent`、`role_builder`、`schedule`、`final_answer`。工具名与字段白名单由 `server/app/prompt/supervisor_prompt_v2.py` 的 `TOOL_CONTRACTS` 单一真源派生，提示词文案也集中在该文件与 `final_answer_prompt.py`。
+主管暴露 `memory_search`、`memory_timeline`、`file`、`meeting`、`check`、`delegate_agent`、`role_builder`、`schedule`、`final_answer` 九个工具；`library` 只在主页会话（`single_user_main`）出现。`file` 是程序内部的受限文件命令，不是 Linux/bash 环境，可操作 work/（当前会话主管工作目录，可写）、diary/（全局私用，可写）、library/（正式文件库，只读）、materials/（只读）；主页会话另有只读的 exchange/ 交换区和 `library` 文件库管理工具。工具名与字段白名单由 `server/app/prompt/supervisor_prompt_v2.py` 的 `TOOL_CONTRACTS` 单一真源派生，提示词文案也集中在该文件与 `final_answer_prompt.py`。
 
 | 区域 | 职责 | 主要路径 | 后续文档 |
 | --- | --- | --- | --- |
 | `task-router` | 解析用户请求、维护上下文、澄清需求、选择工具、生成执行任务包、汇总工具结果 | `server/app/core_tool/core/task_processor.py`, `server/app/prompt/supervisor_prompt_v2.py` | `doc/modules/task-router/` |
 | `route-guardrails` | 确定性前置校验：缺具体时刻的日程、无目录范围的主机文件查找、成功后重复执行 | `server/app/core_tool/core/route_guardrails.py` | 随 `task-router` 记录 |
 | `check` | 读取已选资料全文；仅展开已有数据块，不负责检索 | `server/app/core_tool/core/task_processor.py` | 不单独建文档，随 `task-router` 记录 |
-| `final_answer` | 两段式收口：主管草稿 → 按人格与心情改写成唯一回复并结束循环 | `server/app/core_tool/core/task_processor.py`, `server/app/prompt/final_answer_prompt.py` | 不单独建文档，随 `task-router` 记录 |
+| `final_answer` | 两段式收口：主管完成情况摘要 → 结合执行结果、资料池与角色上下文生成唯一回复并结束循环 | `server/app/core_tool/core/task_processor.py`, `server/app/prompt/final_answer_prompt.py` | 不单独建文档，随 `task-router` 记录 |
 
 ## 功能模块登记
 

@@ -22,7 +22,7 @@
             android:layout_height="wrap_content"
             android:layout_marginBottom="3dp"
             android:textColor="@color/ai_muted"
-            android:textSize="11sp" />
+            android:textSize="12sp" />
 
         <TextView
             android:id="@+id/messageStatus"
@@ -34,13 +34,13 @@
             android:id="@+id/messageContent"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:background="@drawable/bg_workbench_message_user"
+            android:background="@drawable/bg_message_user"
             android:maxWidth="292dp"
             android:paddingStart="12dp"
             android:paddingTop="9dp"
             android:paddingEnd="12dp"
             android:paddingBottom="9dp"
-            android:textColor="@color/ai_on_primary"
+            android:textColor="@color/white"
             android:textSize="15sp"
             android:lineSpacingExtra="2dp" />
     </LinearLayout>

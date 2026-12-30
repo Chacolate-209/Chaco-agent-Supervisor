@@ -24,11 +24,12 @@
 
             <ImageButton
                 android:id="@+id/btnPrevDay"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="@drawable/cmd_action"
+                android:padding="12dp"
                 android:contentDescription="前一天"
-                android:src="@android:drawable/ic_media_previous"
+                android:src="@drawable/cmd_prev"
                 app:tint="@color/ai_on_surface" />
 
             <LinearLayout
@@ -59,18 +60,19 @@
 
             <ImageButton
                 android:id="@+id/btnNextDay"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="@drawable/cmd_action"
+                android:padding="12dp"
                 android:contentDescription="后一天"
-                android:src="@android:drawable/ic_media_next"
+                android:src="@drawable/cmd_next"
                 app:tint="@color/ai_on_surface" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnToday"
                 style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="wrap_content"
-                android:layout_height="36dp"
+                android:layout_height="48dp"
                 android:minWidth="0dp"
                 android:text="今天"
                 android:textAllCaps="false"
@@ -83,7 +85,9 @@
             android:layout_height="wrap_content"
             android:gravity="center"
             android:orientation="horizontal"
-            android:paddingTop="2dp"
+            android:background="@drawable/file_card_glass"
+            android:layout_marginBottom="10dp"
+            android:paddingTop="6dp"
             android:paddingBottom="6dp" />
 
         <TextView
@@ -95,7 +99,7 @@
             android:paddingBottom="6dp"
             android:text="轻点片段编辑，长按时间轴划分新片段"
             android:textColor="@color/ai_muted"
-            android:textSize="11sp" />
+            android:textSize="12sp" />
 
         <FrameLayout
             android:layout_width="match_parent"
@@ -139,6 +143,7 @@
         android:layout_margin="20dp"
         android:contentDescription="@string/menu_quick_note"
         app:backgroundTint="@color/ai_primary_variant"
-        app:srcCompat="@android:drawable/ic_input_add"
+        app:shapeAppearance="@style/ShapeAppearance.Medium"
+        app:srcCompat="@drawable/cmd_add"
         app:tint="@color/ai_on_primary" />
 </FrameLayout>

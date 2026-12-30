@@ -28,6 +28,8 @@ class RouteGuardrailSignals:
     operation: str
     recent_tool_name: str
     recent_tool_success: Optional[bool]
+    recent_query: str = ""
+    recent_operation: str = ""
 
 
 class ActionInvariantMixin:
@@ -40,6 +42,7 @@ class ActionInvariantMixin:
     def _get_recent_route_execution_state(self) -> Dict[str, Any]:
         recent_tool_name = ""
         recent_tool_operation = ""
+        recent_query = ""
         recent_tool_success = None
         for item in reversed(self.think_pool):
             candidate_tool = str(item.get("tool") or "").strip()
@@ -47,12 +50,14 @@ class ActionInvariantMixin:
                 continue
             recent_tool_name = candidate_tool
             recent_tool_operation = str(item.get("operation") or "")
+            recent_query = str(item.get("query") or "").strip()
             if "success" in item:
                 recent_tool_success = bool(item.get("success"))
             break
         return {
             "recent_tool_name": recent_tool_name,
             "recent_tool_operation": recent_tool_operation,
+            "recent_query": recent_query,
             "recent_tool_success": recent_tool_success,
         }
 
@@ -93,6 +98,8 @@ class ActionInvariantMixin:
             ).strip().lower(),
             recent_tool_name=str(recent_state.get("recent_tool_name") or "").strip(),
             recent_tool_success=recent_state.get("recent_tool_success"),
+            recent_query=recent_state["recent_query"],
+            recent_operation=recent_state["recent_tool_operation"],
         )
 
     def _resolve_schedule_time_guardrail(
@@ -144,9 +151,8 @@ class ActionInvariantMixin:
             tool_name in _SCHEDULE_TOOLS
             and signals.recent_tool_name in _SCHEDULE_TOOLS
             and signals.recent_tool_success is True
-            and (signals.operation == "read") == (
-                self._get_recent_route_execution_state()["recent_tool_operation"] == "read"
-            )
+            and (not signals.recent_query or signals.recent_query == signals.query)
+            and (not signals.recent_operation or signals.recent_operation == signals.operation)
         ):
             return self._build_guardrail_decision(
                 "final_answer",
@@ -156,7 +162,7 @@ class ActionInvariantMixin:
 
         if (
             tool_name == "delegate_agent"
-            and signals.operation != "consult"
+            and signals.operation not in {"consult", "audit"}
             and self._has_successful_tool_operation_in_pool("delegate_agent", "execute")
         ):
             # A new package is a different deliverable (PPT then speech), not a
@@ -173,15 +179,7 @@ class ActionInvariantMixin:
             # Continuing the same package with a *new* increment is progress,
             # not a repeat; only an identical continuation collapses.
             plan_query = str(plan.get("query") or "").strip()
-            previous_query = ""
-            for item in reversed(self.think_pool or []):
-                if str(item.get("tool") or "").strip() != "delegate_agent":
-                    continue
-                if str(item.get("operation") or "").strip().lower() != "execute":
-                    continue
-                previous_query = str(item.get("query") or "").strip()
-                break
-            if plan.get("package_id") and plan_query and plan_query != previous_query:
+            if plan.get("package_id") and plan_query:
                 return None
             return self._build_guardrail_decision(
                 "final_answer",

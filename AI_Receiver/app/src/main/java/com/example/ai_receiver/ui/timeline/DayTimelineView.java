@@ -99,7 +99,7 @@ public class DayTimelineView extends View {
         axisWidth = dp(52);
         leftPad = dp(8);
         rightPad = dp(10);
-        cardRadius = dp(12);
+        cardRadius = dp(4);
         handleHit = dp(14);
 
         axisPaint.setColor(ContextCompat.getColor(context, R.color.ai_outline));
@@ -114,7 +114,7 @@ public class DayTimelineView extends View {
         textPaint.setTextSize(sp(13));
         timePaint.setColor(ContextCompat.getColor(context, R.color.ai_on_surface_muted));
         timePaint.setTextSize(sp(11));
-        draftPaint.setColor(0x553F78E8);
+        draftPaint.setColor(ContextCompat.getColor(context, R.color.ai_ripple));
         draftPaint.setStyle(Paint.Style.FILL);
 
         palette[0] = ContextCompat.getColor(context, R.color.tl_c0);
