@@ -247,7 +247,7 @@ class SupervisorTest(unittest.TestCase):
              patch.object(chat_glm.message_cache_manager, "add_message") as notice:
             asyncio.run(check())
             notice.assert_called_once()
-        self.assertTrue(queue._queue.get_nowait()["cancel"].is_set())
+        self.assertEqual(queue.get_stats()["inflight_tasks"], 0)
 
     def test_stop_package_queue(self):
         turn = SupervisorTurn()

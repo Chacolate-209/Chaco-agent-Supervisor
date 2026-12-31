@@ -29,6 +29,8 @@ def verify_policy_and_prompt() -> None:
     other = render_task_processing_prompt(["file"], library_manager=False)
     assert "library(operation" in home
     assert "文件库管理（仅主页会话）" in home
+    for marker in ("promote", "restore", "trash", "duplicates", "refresh"):
+        assert marker in home
     assert "library(operation" not in other
     assert "文件库管理（仅主页会话）" not in other
 
@@ -39,7 +41,8 @@ import json
 import os
 from pathlib import Path
 from server.app.core_tool.core.library_ops import (
-    apply_plan, create_plan, promote_exchange_files,
+    apply_plan, clear_pending_plan, create_plan, list_duplicate_groups,
+    list_library_trash, promote_exchange_files, refresh_library_indexes,
 )
 
 root = Path(os.environ["CHACO_DATA_PATH"]).resolve()
@@ -66,7 +69,35 @@ assert applied["success"] is True and (library / "papers" / "b.md").is_file()
 plan = create_plan("single_user_main", [{"action": "delete", "path": "library/papers/b.md"}])
 applied = apply_plan("single_user_main", plan["plan_id"], "确认整理 " + plan["plan_id"])
 assert applied["success"] is True and not (library / "papers" / "b.md").exists()
-assert applied["applied"][0]["trash_id"]
+trash_id = applied["applied"][0]["trash_id"]
+assert trash_id
+trash = list_library_trash("single_user_main")
+assert any(item["trash_id"] == trash_id for item in trash["items"])
+plan = create_plan("single_user_main", [{"action": "restore", "trash_id": trash_id}])
+applied = apply_plan("single_user_main", plan["plan_id"], "确认整理 " + plan["plan_id"])
+assert applied["success"] is True and (library / "papers" / "b.md").is_file()
+assert not list_library_trash("single_user_main")["items"]
+
+import shutil
+from server.app.core_tool.file.chaco_file_manager import chaco_manager
+shutil.copyfile(library / "papers" / "b.md", library / "b-copy.md")
+chaco_manager._register_file_after_move(library / "b-copy.md")
+duplicates = list_duplicate_groups("single_user_main")
+assert any(
+    "library/b-copy.md" in group["paths"]
+    for group in duplicates["groups"]
+), duplicates
+refreshed = refresh_library_indexes("single_user_main")
+assert refreshed["success"] is True
+plan = create_plan("single_user_main", [{"action": "delete", "path": "library/b-copy.md"}])
+assert clear_pending_plan() is True
+try:
+    apply_plan("single_user_main", plan["plan_id"], "确认整理 " + plan["plan_id"])
+except ValueError:
+    pass
+else:
+    raise AssertionError("cleared plan should not apply")
+assert (library / "b-copy.md").is_file()
 
 promoted = promote_exchange_files("single_user_main", ["exchange/batch1/x.md"])
 assert promoted["success"] is True

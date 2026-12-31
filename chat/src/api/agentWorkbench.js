@@ -4,15 +4,8 @@ export const getAgentWorkbenchCatalog = () => api.get('/multi-agent/tools/catalo
 
 export const listAgentWorkbenchProfiles = () => api.get('/agent-workbench/profiles')
 
-export const getAgentWorkbenchBoard = () => api.get('/agent-workbench/board')
-
-export const assignAgentWorkbenchStation = (stationId, roleId = '') =>
-  api.put(`/agent-workbench/board/stations/${encodeURIComponent(stationId)}`, { role_id: roleId })
-
-export const updateAgentWorkbenchBoardLayout = (stations) =>
-  api.put('/agent-workbench/board/layout', { stations })
-
-export const getAgentWorkbenchScheduleStatus = () => api.get('/task-triggers/schedule/status')
+export const getRoleBase = () => api.get('/agent-workbench/base')
+export const actInRoleBase = (payload) => api.post('/agent-workbench/base', payload)
 
 export const listWorkbenchCliProviders = () => api.get('/agent-workbench/cli-providers')
 

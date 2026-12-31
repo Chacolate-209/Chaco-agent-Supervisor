@@ -149,7 +149,7 @@ onUnmounted(() => {
 const navigationItems = [
   { label: '与主管对话', to: '/intact', icon: CommentOutlined, primary: true },
   { label: '日程安排', to: '/schedule', icon: CalendarOutlined },
-  { label: '角色工作台', to: '/multi-agent', icon: ApartmentOutlined },
+  { label: '角色基地', to: '/multi-agent', icon: ApartmentOutlined },
   { label: '文件仓库', to: '/workspace', icon: FolderOpenOutlined },
   { label: '信源中心', to: '/source-hub', icon: AlertOutlined },
   { label: '系统设置', to: '/settings', icon: SettingOutlined },

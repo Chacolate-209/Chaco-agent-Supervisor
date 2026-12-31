@@ -1,6 +1,6 @@
 """Role-level scheduled tasks.
 
-The workbench floor keeps a single schedule per role (``profile["schedule"]``).
+Workbench keeps a single schedule per role (``profile["schedule"]``).
 A lightweight ticker wakes up on an interval, evaluates those schedules and
 starts a normal workbench run with the configured message, so a scheduled task
 uses exactly the same single-CLI conversation as a manual message.
@@ -201,6 +201,10 @@ class RoleScheduleMixin:
                 self.run_due_role_schedules()
             except Exception:
                 logger.exception("role schedule tick failed")
+            try:
+                self.tick_base()
+            except Exception:
+                logger.exception("base tick failed")
 
     def stop_role_schedule_scheduler(self) -> Dict[str, Any]:
         thread = getattr(self, "_role_schedule_thread", None)

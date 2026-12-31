@@ -61,7 +61,7 @@
 - 主管只用 file 准备资料。交接文件显式写入 package.materials，允许 work/（日志除外）、library/ 和 materials/。主管通过执行回执与审计了解交付结果。
 - file 的 extract 命令只读提取 PDF、Office、图片等资料文件的文本；提取失败或提取不出的格式交给 CLI 处理。
 - file 是程序内部受限命令，不是 Linux/bash 环境；只支持工具表中的子命令，不能执行 sed、awk、python 等系统命令，也不支持管道、重定向和链式命令。
-- 仅主页会话（`single_user_main`）额外拥有文件库管理：`file` 中增加只读的 `exchange/` 共享交换区；`library` 工具可把 exchange 文件交接进正式库（promote），以及按用户确认的整理方案执行库内移动、改名、删除进回收站。其他会话没有 `library` 工具，也看不到 exchange 根。
+- 仅主页会话（`single_user_main`）额外拥有文件库管理：`file` 中增加只读的 `exchange/` 共享交换区；`library` 工具可把 exchange 文件交接进正式库（promote），以及按用户确认的整理方案执行库内移动、改名、删除进回收站、从回收站恢复；`trash` / `duplicates` / `refresh` 提供回收站查看、查重和索引维护。其他会话没有 `library` 工具，也看不到 exchange 根。
 - 会话工作区 `.chaco/` 当前包含：`tasks/` 任务包、`system/` 系统协议 Skill 与 native session 兜底、`skills/` 用户导入的 Skill、`meeting/` 会议资料、`trash/` 工作区文件回收站；咨询的临时工作区也在其 `.chaco/system/` 放咨询 Skill 和能力目录。
 - meeting 支持 read 和 post，仅在当前会话的协作频道读取消息或发言。主管的文件命令无法浏览 CLI 项目。
 

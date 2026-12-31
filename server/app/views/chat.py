@@ -100,7 +100,16 @@ async def get_cached_messages():
 
     cache_key = f"{client_type}_{client_id}"
     messages = []
+    cid = request.args.get("conversation_id")
+    request_id = request.args.get("request_id")
+    # Check before taking the snapshot so a finishing worker cannot look
+    # finished while its last message is missing from this response.
+    pending = task_processor_dispatch_queue.is_pending(request_id, cache_key, cid) if cid and request_id else None
     for item in message_cache_manager.get_messages(cache_key):
+        if cid and item.get("conversation_id") != cid:
+            continue
+        if request_id and item.get("request_id") != request_id:
+            continue
         if item.get('role') == 'user':
             continue
         timestamp = item.get('timestamp')
@@ -116,6 +125,7 @@ async def get_cached_messages():
         "client_id": client_id,
         "client_type": client_type,
         "messages": messages,
+        "pending": pending,
     }), 200
 
 @mod.route('/system-state', methods=['GET'])
@@ -183,6 +193,13 @@ async def get_today_history():
 async def clear_conversation(conversation_id):
     """Clear the home conversation's context; its shared note and schedules stay."""
     normalized = normalize_conversation_id(conversation_id)
+    with task_processor_dispatch_queue.reserve_idle(normalized) as idle:
+        if not idle:
+            return jsonify({"error": "此会话仍有任务，请在结束后清空上下文。"}), 409
+        return _clear_idle_conversation(normalized)
+
+
+def _clear_idle_conversation(normalized):
     try:
         deleted = history_manager.clear_conversation(normalized)
         blocks_cleared = False
@@ -209,6 +226,13 @@ async def clear_conversation(conversation_id):
             context_compression_store.clear(normalized)
         except Exception:
             pass
+        if normalized == get_shared_conversation_id():
+            try:
+                from server.app.core_tool.core.library_ops import clear_pending_plan
+
+                clear_pending_plan()
+            except Exception:
+                pass
         return jsonify(
             {
                 'ok': True,
@@ -287,32 +311,45 @@ async def purge_conversations():
         and any(str(item.get("conversation_id") or "").startswith(prefix) for prefix in prefixes)
     ]
     removed = []
+    busy = []
     for cid in targets:
         if not cid:
             continue
-        removed.append(cid)
         if not apply:
+            removed.append(cid)
             continue
-        try:
-            history_manager.clear_conversation(cid)
-        except Exception:
-            pass
-        try:
-            from server.app.core_tool.core.supervisor_library import delete_conversation_note
-
-            delete_conversation_note(cid)
-        except Exception:
-            pass
-        for path in (
-            get_data_path() / "conversations" / cid,
-            get_data_path() / "workspaces" / cid,
-        ):
+        with task_processor_dispatch_queue.reserve_idle(cid) as idle:
+            if not idle:
+                busy.append(cid)
+                continue
+            removed.append(cid)
             try:
-                if path.is_dir():
-                    shutil.rmtree(path)
+                history_manager.clear_conversation(cid)
             except Exception:
                 pass
-    return jsonify({"apply": apply, "matched": len(targets), "conversations": removed}), 200
+            try:
+                from server.app.core_tool.core.supervisor_library import delete_conversation_note
+
+                delete_conversation_note(cid)
+            except Exception:
+                pass
+            if cid == get_shared_conversation_id():
+                try:
+                    from server.app.core_tool.core.library_ops import clear_pending_plan
+
+                    clear_pending_plan()
+                except Exception:
+                    pass
+            for path in (
+                get_data_path() / "conversations" / cid,
+                get_data_path() / "workspaces" / cid,
+            ):
+                try:
+                    if path.is_dir():
+                        shutil.rmtree(path)
+                except Exception:
+                    pass
+    return jsonify({"apply": apply, "matched": len(targets), "conversations": removed, "busy": busy}), 200
 
 @mod.route('/history/older', methods=['GET'])
 async def get_older_history():
@@ -510,6 +547,8 @@ async def post_decision():
             client_id=client_id,
             conversation_id=conversation_id,
         )
+        if response.get("task_status") == "rejected":
+            return jsonify({"ok": False, "error": "queue_full"}), 503
         stable_task_package_store.clear_package_question(workspace, package_id)
         return jsonify({"ok": True, "response": response}), 200
     except RejectedExecutionError as exc:

@@ -2,6 +2,7 @@ import json
 import os
 import shutil
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, Dict, Iterable, Iterator, List, Optional
@@ -24,6 +25,7 @@ class HistoryManager:
 
     def __init__(self, db_path: Optional[str] = None) -> None:
         self.db_path = db_path or self._resolve_db_path()
+        self._write_lock = threading.RLock()
         self._init_database()
 
     def _resolve_db_path(self) -> str:
@@ -40,7 +42,7 @@ class HistoryManager:
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path, timeout=20)
         conn.row_factory = sqlite3.Row
         try:
             yield conn
@@ -50,7 +52,7 @@ class HistoryManager:
     def _init_database(self) -> None:
         os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
 
-        with self._connect() as conn:
+        with self._write_lock, self._connect() as conn:
             cursor = conn.cursor()
             cursor.execute(
                 """
@@ -246,7 +248,7 @@ class HistoryManager:
         normalized_date = self._normalize_date(date, normalized_timestamp)
         normalized_memory_refs = self._normalize_memory_refs(memory_refs)
 
-        with self._connect() as conn:
+        with self._write_lock, self._connect() as conn:
             cursor = conn.cursor()
             cursor.execute(
                 """
@@ -482,7 +484,7 @@ class HistoryManager:
         caller.
         """
         normalized = normalize_conversation_id(conversation_id)
-        with self._connect() as conn:
+        with self._write_lock, self._connect() as conn:
             cursor = conn.cursor()
             cursor.execute(
                 "DELETE FROM chat_history WHERE conversation_id = ?",
@@ -493,7 +495,7 @@ class HistoryManager:
 
     def clear_old_records(self, days: int = 30) -> None:
         cutoff_date = _now_local().strftime("%Y-%m-%d")
-        with self._connect() as conn:
+        with self._write_lock, self._connect() as conn:
             cursor = conn.cursor()
             cursor.execute(
                 """
@@ -747,7 +749,7 @@ class HistoryManager:
             or get_memory_owner_session_id()
         )
         normalized_conversation_id = normalize_conversation_id(conversation_id)
-        with self._connect() as conn:
+        with self._write_lock, self._connect() as conn:
             cursor = conn.cursor()
             existing = cursor.execute(
                 """

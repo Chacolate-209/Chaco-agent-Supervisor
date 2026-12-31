@@ -47,6 +47,7 @@ _MAX_GREP_MATCHES = 200
 _MAX_GREP_CHARS = 10000
 _CWD_STATE_PATH = Path(CHACO_INTERNAL_DIR).resolve() / "supervisor_fs_cwd.json"
 _CWD_LOCK = threading.RLock()
+_SHARED_FILE_WRITE = threading.RLock()
 _INVALID_PART_CHARS = set('<>:"|?*\\')
 _SKIP_WALK_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv"}
 
@@ -431,6 +432,15 @@ def run_file_command(
             "read_result": False,
             "command": raw_command,
         }
+    # Separate conversations can edit the same global diary. Serialize file
+    # mutations only, never hold this lock across a model or CLI invocation.
+    if verb not in READ_COMMANDS and verb not in {"cd", "pwd"}:
+        with _SHARED_FILE_WRITE:
+            return _execute_command(conversation_id, raw_command, verb, tokens, content, old_text, new_text)
+    return _execute_command(conversation_id, raw_command, verb, tokens, content, old_text, new_text)
+
+
+def _execute_command(conversation_id, raw_command, verb, tokens, content, old_text, new_text):
     arguments = list(tokens)
     read_result = verb in READ_COMMANDS
     try:
@@ -709,6 +719,7 @@ def run_file_command(
             if not arguments:
                 raise ValueError("rm 需要路径")
             messages = []
+            changed = False
             for raw_path in arguments:
                 root, relative, target, _ = _resolve(conversation_id, raw_path)
                 if not relative:
@@ -716,17 +727,25 @@ def run_file_command(
                 _ensure_writable(root)
                 if target.is_symlink() or target.is_file():
                     target.unlink()
+                    changed = True
                     messages.append(f"已删除：{_display(root, relative)}")
                 elif target.is_dir():
                     if not recursive:
                         raise IsADirectoryError("目标是非空目录，请加 -r")
                     shutil.rmtree(target)
+                    changed = True
                     messages.append(f"已删除目录：{_display(root, relative)}")
                 elif force:
                     messages.append(f"不存在：{_display(root, relative)}")
                 else:
                     raise FileNotFoundError(f"路径不存在：{_display(root, relative)}")
-            return {"success": True, "message": "\n".join(messages), "read_result": False, "command": raw_command}
+            return {
+                "success": True,
+                "message": "\n".join(messages),
+                "read_result": False,
+                "changed": changed,
+                "command": raw_command,
+            }
         if verb in {"mv", "cp"}:
             recursive = _pop_option(arguments, ("-r", "-R")) if verb == "cp" else False
             if len(arguments) < 2:

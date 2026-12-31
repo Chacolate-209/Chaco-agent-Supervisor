@@ -2,9 +2,9 @@
   <div class="agent-workbench role-conversation-workbench">
     <main class="chat-panel">
       <header class="chat-header">
-        <button class="back-to-floor" type="button" title="返回角色工作台" @click="goWorkbenchFloor">
+        <button class="back-to-floor" type="button" title="返回角色基地" @click="goWorkbenchFloor">
           <span aria-hidden="true">←</span>
-          <span class="back-label">角色工作台</span>
+          <span class="back-label">角色基地</span>
         </button>
         <div class="role-chat-identity">
           <h1>
@@ -1239,10 +1239,16 @@ watch(conversationMessages, () => {
   scrollMessagesToBottom()
 })
 
-onMounted(() => {
+onMounted(async () => {
   selectedAgentId.value = String(route.params.agentId || '').trim()
   selectedConversationId.value = ''
-  refreshAll()
+  await refreshAll()
+  const discussion = history.state?.baseDiscussion
+  if (discussion && activeProfile.value && discussion.role === activeProfile.value.id) {
+    await createConversation()
+    messageText.value = '基地讨论：' + discussion.topic + '\n你之前的回答：' + discussion.answer + '\n\n我想继续了解：'
+    history.replaceState({ ...history.state, baseDiscussion: null }, '')
+  }
 })
 
 onBeforeUnmount(() => {

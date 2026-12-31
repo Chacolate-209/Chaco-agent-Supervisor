@@ -16,40 +16,23 @@ logger = logging.getLogger("AgentWorkbenchAPI")
 agent_workbench_bp = Blueprint("agent_workbench", __name__, url_prefix="/api/agent-workbench")
 
 
-@agent_workbench_bp.route("/board", methods=["GET"])
-@agent_workbench_bp.route("/board/", methods=["GET"])
-async def get_board():
-    try:
-        return jsonify({"success": True, **agent_workbench_service.get_board()}), 200
-    except Exception as exc:
-        logger.error("获取工作台工位失败: %s", exc)
-        return jsonify({"success": False, "message": str(exc)}), 500
+@agent_workbench_bp.route("/base", methods=["GET", "POST"])
+async def role_base():
+    from server.app.core_tool.core.execution_lanes import run_control_call
 
-
-@agent_workbench_bp.route("/board/stations/<station_id>", methods=["PUT"])
-@agent_workbench_bp.route("/board/stations/<station_id>/", methods=["PUT"])
-async def assign_board_station(station_id: str):
     try:
-        payload = await request.get_json() or {}
-        board = agent_workbench_service.assign_board_station(station_id, payload)
-        return jsonify({"success": True, **board}), 200
+        payload = await request.get_json(silent=True) if request.method == "POST" else None
+        if request.method == "POST" and not isinstance(payload, dict):
+            raise ValueError("无效的基地操作")
+        state = await run_control_call(agent_workbench_service.base_request, payload)
+        return jsonify({"success": True, **state})
     except ValueError as exc:
         return jsonify({"success": False, "message": str(exc)}), 400
-    except Exception as exc:
-        logger.error("更新工作台工位失败: %s", exc)
-        return jsonify({"success": False, "message": str(exc)}), 500
-
-
-@agent_workbench_bp.route("/board/layout", methods=["PUT"])
-@agent_workbench_bp.route("/board/layout/", methods=["PUT"])
-async def update_board_layout():
-    try:
-        payload = await request.get_json() or {}
-        board = agent_workbench_service.update_board_layout(payload)
-        return jsonify({"success": True, **board}), 200
-    except Exception as exc:
-        logger.error("更新工作台布局失败: %s", exc)
-        return jsonify({"success": False, "message": str(exc)}), 500
+    except RejectedExecutionError as exc:
+        return jsonify(build_rejected_execution_payload(exc)), 503
+    except Exception:
+        logger.exception("基地操作失败")
+        return jsonify({"success": False, "message": "基地暂时不可用"}), 500
 
 
 @agent_workbench_bp.route("/avatars", methods=["GET"])

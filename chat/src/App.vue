@@ -7,7 +7,7 @@ import ScheduleNoticeBar from '@/components/ScheduleNoticeBar.vue'
 import { loadStickerRegistry } from '@/composables/useMessageFormat'
 import { useDesktopWindow } from '@/composables/useDesktopWindow'
 import { pushScheduleNotice } from '@/stores/scheduleNotice'
-import { desktopPetBridge, desktopPetConversations, desktopPetTarget } from '@/stores/desktopPets'
+import { desktopPetBridge, desktopPetConversations, desktopPetTarget, selectedPetConversation } from '@/stores/desktopPets'
 
 const route = useRoute()
 const router = useRouter()
@@ -21,9 +21,10 @@ onMounted(() => {
   })
 })
 
-watch(() => route.name, (name) => {
+watch([() => route.name, desktopPetConversations, selectedPetConversation], ([name, enabled, selected]) => {
   if (!desktopPetBridge || !name) return
-  desktopPetBridge.setConversations(name === 'login' ? [] : desktopPetConversations.value)
+  const visible = name !== 'login' && enabled.includes(selected) ? [selected] : []
+  desktopPetBridge.setConversations(visible)
     .catch((error) => console.warn('桌宠状态同步失败', error))
 }, { immediate: true })
 

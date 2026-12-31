@@ -2129,6 +2129,9 @@ class TaskProcessor(RouteGuardrailMixin):
             "promote": "文件交接",
             "plan": "整理方案",
             "apply": "执行整理",
+            "trash": "查看回收站",
+            "duplicates": "查重",
+            "refresh": "刷新索引",
             "remember": "记录",
             "revise": "修改",
             "forget": "移除",
@@ -3005,7 +3008,10 @@ class TaskProcessor(RouteGuardrailMixin):
         from server.app.core_tool.core.library_ops import (
             apply_plan,
             create_plan,
+            list_duplicate_groups,
+            list_library_trash,
             promote_exchange_files,
+            refresh_library_indexes,
         )
 
         conversation_id = str(getattr(self, "current_conversation_id", "") or "").strip()
@@ -3061,6 +3067,8 @@ class TaskProcessor(RouteGuardrailMixin):
                 for item in outcome.get("applied") or []:
                     if item.get("action") == "delete":
                         lines.append(f"已删除进回收站：{item.get('path')}")
+                    elif item.get("action") == "restore":
+                        lines.append(f"已从回收站恢复：{item.get('path')}")
                     else:
                         lines.append(f"已{item.get('action')}：{item.get('from')} → {item.get('to')}")
                 message = str(outcome.get("message") or "")
@@ -3072,9 +3080,49 @@ class TaskProcessor(RouteGuardrailMixin):
                     source="library",
                     result={"operation": "apply", **outcome},
                 )
+            if operation == "trash":
+                outcome = list_library_trash(conversation_id)
+                lines = [
+                    f"{item.get('trash_id')} · {item.get('path')} · {item.get('trashed_at')}"
+                    for item in (outcome.get("items") or [])
+                ]
+                message = f"文件库回收站共 {outcome.get('total') or 0} 条。"
+                if lines:
+                    message += "\n" + "\n".join(lines)
+                return self._build_agent_response(
+                    success=True,
+                    message=message,
+                    source="library",
+                    result={"operation": "trash", **outcome},
+                )
+            if operation == "duplicates":
+                outcome = list_duplicate_groups(conversation_id)
+                groups = outcome.get("groups") or []
+                lines = [
+                    "内容相同：" + "、".join(str(path) for path in (group.get("paths") or []))
+                    for group in groups
+                ]
+                message = f"文件库重复组 {outcome.get('total_groups') or 0} 组。"
+                if lines:
+                    message += "\n" + "\n".join(lines)
+                return self._build_agent_response(
+                    success=True,
+                    message=message,
+                    source="library",
+                    result={"operation": "duplicates", **outcome},
+                )
+            if operation == "refresh":
+                outcome = refresh_library_indexes(conversation_id)
+                message = str((outcome.get("index") or {}).get("message") or "索引维护完成。")
+                return self._build_agent_response(
+                    success=bool(outcome.get("success")),
+                    message=message,
+                    source="library",
+                    result={"operation": "refresh", **outcome},
+                )
             return self._build_agent_response(
                 success=False,
-                message="library 只支持 promote、plan、apply。",
+                message="library 只支持 promote、plan、apply、trash、duplicates、refresh。",
                 source="library",
                 result={"operation": operation, "error": "unknown_operation"},
             )

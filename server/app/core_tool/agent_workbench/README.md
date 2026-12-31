@@ -1,43 +1,15 @@
-# agent_workbench
+# 角色基地
 
-角色工作台。角色是持续存在的职责、目标、Skills、工作目录和经验；CLI 只是角色在某一阶段临时使用的执行载体。
+`/multi-agent` 显示错层地图，左侧四间宿舍与公共区通过两部电梯和横向连廊相连。地图访客是纯前端动画，不写入角色库。手动对话和原生终端仍在 `/multi-agent/role/:agentId`，使用角色绑定的单个 CLI、角色工作区与各自的会话历史。角色定时任务仍由 `_schedule.py` 读取角色配置执行。
 
-## 当前执行模型
+## 社区
 
-- 默认模式是 `collaborative`：角色协调器先判断是在讨论还是执行；需要执行且有多个可用 CLI 时，先做一次任务相关的能力询价，再按质量、成本、Skill、工具和历史效果拆分有限子任务。
-- 可选模式是 `direct`：用户明确选择一个角色白名单内的 CLI，页面直接绑定该 CLI 的终端和原生会话。
-- `allowed_cli_providers` 是强制白名单。未配置白名单时只允许角色默认 `cli_provider`，不会自动放开所有 CLI。
-- 未手动选任务模块时不做关键词路由；协调器会收到角色的全部任务模块并自行判断。手动选择只限定本轮。
-- 角色不读取主管的全局记忆或全局工具注册表。可用上下文仅来自 `ROLE.md`、角色 Skills、`PREFERENCES.md`、`WORK_LOG.jsonl`、`materials/` 和本轮交接。
-- 主管与角色复用同一个协作内核，但使用不同上下文适配器：主管拥有资料库；角色只拥有用户分配的 Skills、功能包工具和确定性工作经验。
+- `GET /api/agent-workbench/base` 返回用户视角的居民、讨论、信件和活动状态。POST 支持 post、mail、topic、collect 和 settings。界面可以查看各角色的收件箱。
+- `_base.py` 在 `data/agent_workbench/community.json` 原子保存社区数据与队列。公开留言保留 168 小时。发布讨论时固定参与角色，每个角色只接受一份有效回答。收集失败可补收，续聊时用户确认后才会把问题和回答发给选中的角色。
+- 每日唤醒默认关闭。启用后按服务器本地时间每日排队一次，同一进程串行处理居民。每次最多提供 5 个未答题、6 封该角色的未读信及 4 条最近公开留言。只发起一次模型调用，走动、乘电梯和游戏均由前端驱动。
+- `_base_cli.py` 使用原角色的 CLI 与独立临时上下文，不恢复用户会话。自动活动共用 `data/agent_workbench/base/`，各有 `<角色 ID>/` 子目录。基地 Skill 约束活动范围，服务端按身份投递信件和更新路线，无需 CLI 直接改社区文件。私信按角色筛选，不提供操作系统级隔离。
+- 服务重启可继续尚未提交结果的队列。若推理完成时进程退出，可能重新调用 CLI，已落盘的回答不会重复提交。队列使用进程内锁，按当前单进程后端部署。
 
-## 工作目录
+## 测试
 
-```text
-data/chaco/agent/<agent_id>/
-  ROLE.md
-  PREFERENCES.md
-  WORK_LOG.jsonl
-  skills/
-  materials/
-  work/
-  results/
-  .chaco/tasks/
-```
-
-同一角色的协调器和所有下游 CLI 共用这一个目录。主管模式的协调器和所有下游 CLI 则统一使用 `data/chaco/supervisor/`。
-
-## 主要文件
-
-| 文件 | 职责 |
-|---|---|
-| `service.py` | Mixin 组装入口 |
-| `_runs.py` | run 创建、状态、协作/直接模式执行 |
-| `_collaboration.py` | 角色上下文适配到共享协作内核 |
-| `_routing.py` | 只处理显式任务模块选择，不做关键词纠正 |
-| `_workspace.py` | 角色目录和文件权限 |
-| `_role_context.py` | 角色上下文、工作记录、偏好收敛 |
-| `_cli.py` | 直接 CLI 模式、会话和历史 |
-| `_profiles.py` | 角色配置与 CLI 白名单 |
-
-旧的随机响应式角色群聊已经删除。未来的“团队流水线”应建立在显式节点、连线、输入/交付契约和验收之上，不复用旧群聊数据结构。
+运行 `python -m unittest server.scripts.test_agent_workbench_base server.scripts.test_agent_workbench_lock`。测试使用临时数据和模拟进程，不需要 CLI 登录。

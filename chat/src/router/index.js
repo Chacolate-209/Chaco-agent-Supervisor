@@ -16,7 +16,7 @@ const DistributedDevView = () => import('../views/DistributedDevView.vue')
 const AgentCreateView = () => import('../views/agent/AgentCreateView.vue')
 const AgentConfigView = () => import('../views/agent/AgentConfigView.vue')
 const TeamWorkspaceView = () => import('../views/agent/TeamWorkspace.vue')
-const WorkbenchFloorView = () => import('../views/agent/WorkbenchFloorView.vue')
+const RoleBaseView = () => import('../views/agent/RoleBaseView.vue')
 const CapabilityCreateView = () => import('../views/agent/CapabilityCreateView.vue')
 const CapabilityManageView = () => import('../views/agent/CapabilityManageView.vue')
 
@@ -50,7 +50,7 @@ const router = createRouter({
   {
     path: '/multi-agent',
     name: 'multi-agent',
-    component: WorkbenchFloorView,
+    component: RoleBaseView,
     meta: { keepAlive: false }
   },
   {

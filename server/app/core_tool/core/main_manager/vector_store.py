@@ -16,6 +16,7 @@ import math
 import re
 import sqlite3
 import threading
+from functools import wraps
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar, cast
 
@@ -58,6 +59,15 @@ def _blob_vector(value: bytes) -> array:
     result = array("f")
     result.frombytes(value)
     return result
+
+
+def _index_operation(method):
+    """Keep each operation on the shared connection inside one critical section."""
+    @wraps(method)
+    def locked(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return locked
 
 
 class LocalSearchIndex:
@@ -173,12 +183,14 @@ class LocalSearchIndex:
         self._connect()
         return "sqlite-vec" if self._vec_enabled else "sqlite-exact"
 
+    @_index_operation
     def has_vector(self, rowid: int) -> bool:
         connection = self._connect()
         if self._vec_enabled:
             return bool(connection.execute("SELECT 1 FROM search_vectors WHERE rowid=?", (rowid,)).fetchone())
         return bool(connection.execute("SELECT 1 FROM search_documents WHERE rowid=? AND embedding IS NOT NULL", (rowid,)).fetchone())
 
+    @_index_operation
     def upsert(self, namespace: str, source_id: str, text: str, metadata: Dict[str, Any], embedding: Optional[List[float]]) -> None:
         normalized = " ".join(_normalized_terms(text))
         payload = json.dumps(metadata or {}, ensure_ascii=False, separators=(",", ":"), default=str)
@@ -186,7 +198,7 @@ class LocalSearchIndex:
         vector = _normalize_vector(embedding) if embedding else None
         blob = _vector_blob(vector) if vector else None
         connection = self._connect()
-        with self._lock, connection:
+        with connection:
             old = connection.execute(
                 "SELECT rowid,content_hash FROM search_documents WHERE namespace=? AND source_id=?",
                 (namespace, source_id),
@@ -218,13 +230,14 @@ class LocalSearchIndex:
             if self._vec_enabled and blob is not None:
                 connection.execute("INSERT INTO search_vectors(rowid,embedding) VALUES (?,?)", (rowid, blob))
 
+    @_index_operation
     def delete(self, namespace: str, source_ids: List[str]) -> int:
         ids = [str(value).strip() for value in source_ids if str(value).strip()]
         if not ids:
             return 0
         connection = self._connect()
         deleted = 0
-        with self._lock, connection:
+        with connection:
             for source_id in ids:
                 row = connection.execute(
                     "SELECT rowid FROM search_documents WHERE namespace=? AND source_id=?", (namespace, source_id)
@@ -239,11 +252,13 @@ class LocalSearchIndex:
                 deleted += 1
         return deleted
 
+    @_index_operation
     def clear(self, namespace: str) -> None:
         connection = self._connect()
         rows = connection.execute("SELECT source_id FROM search_documents WHERE namespace=?", (namespace,)).fetchall()
         self.delete(namespace, [str(row["source_id"]) for row in rows])
 
+    @_index_operation
     def ids(self, namespace: str, limit: int = 100000) -> List[str]:
         connection = self._connect()
         rows = connection.execute(
@@ -252,6 +267,7 @@ class LocalSearchIndex:
         ).fetchall()
         return [str(row["source_id"]) for row in rows]
 
+    @_index_operation
     def exists(self, namespace: str, source_id: str) -> bool:
         connection = self._connect()
         return bool(connection.execute(
@@ -311,6 +327,7 @@ class LocalSearchIndex:
                 scores[int(row["rowid"])] = max(0.0, min(1.0, similarity))
         return dict(sorted(scores.items(), key=lambda item: item[1], reverse=True)[:limit])
 
+    @_index_operation
     def search(self, namespace: str, query: str, query_vector: Optional[List[float]], limit: int) -> List[Dict[str, Any]]:
         candidate_limit = max(8, int(limit) * 4)
         lexical = self._lexical_hits(namespace, query, candidate_limit)

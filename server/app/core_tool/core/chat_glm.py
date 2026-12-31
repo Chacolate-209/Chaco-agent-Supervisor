@@ -1,25 +1,28 @@
 import os
-import queue
+from collections import deque
+from concurrent.futures import Future
+from contextlib import contextmanager
 import threading
 import time as _time
 import uuid
 from server.app.core_tool.core.main_manager.memory_identity import normalize_conversation_id
-from server.app.core_tool.core.message_cache import message_cache_manager
+from server.app.core_tool.core.message_cache import chat_message_scope, message_cache_manager
 from server.app.core_tool.core.system_state import system_state
-from server.app.core_tool.core.task_processor import task_processor
+from server.app.core_tool.core.task_processor import TaskProcessor
 
-# TaskProcessor is stateful (think_pool/data_manager). Serialize runs per process.
-_task_processor_lock = threading.Lock()
+
 class _TaskProcessorDispatchQueue:
+    """Pick the oldest runnable request. A busy conversation never occupies a waiting worker."""
+
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._stats_lock = threading.Lock()
+        self._ready = threading.Condition()
         self._started = False
         self._threads = []
-        self._max_workers = max(1, int(os.getenv("CHACO_TASK_PROCESSOR_WORKERS", "1") or "1"))
-        self._queue: queue.Queue[dict] = queue.Queue(
-            maxsize=max(1, int(os.getenv("CHACO_TASK_PROCESSOR_QUEUE_SIZE", "16") or "16"))
-        )
+        self._max_workers = max(1, int(os.getenv("CHACO_TASK_PROCESSOR_WORKERS") or "4"))
+        self._capacity = max(1, int(os.getenv("CHACO_TASK_PROCESSOR_QUEUE_SIZE") or "16"))
+        self._queue = deque()
+        self._busy = set()
         self._pending = {}
         self._active_tasks = 0
         self._accepted_total = 0
@@ -47,98 +50,138 @@ class _TaskProcessorDispatchQueue:
             self._started = True
 
     def submit(
-        self,
-        *,
-        user_text: str,
-        cache_key: str,
-        conversation_id: str | None = None,
-        message_meta: dict | None = None,
+        self, *, user_text: str, cache_key: str, conversation_id: str | None = None,
+        message_meta: dict | None = None, request_id: str | None = None,
     ) -> dict:
         self.start()
-        request_id = uuid.uuid4().hex
+        request_id = request_id or uuid.uuid4().hex
         task = {
-            "request_id": request_id,
-            "cancel": threading.Event(),
-            "user_text": user_text,
-            "cache_key": cache_key,
-            "conversation_id": conversation_id,
+            "request_id": request_id, "cancel": threading.Event(),
+            "user_text": user_text, "cache_key": cache_key,
+            "conversation_id": normalize_conversation_id(conversation_id),
             "message_meta": dict(message_meta or {}),
-            "submitted_at": _time.time(),
         }
-        try:
-            with self._stats_lock:
-                self._queue.put_nowait(task)
-                self._pending[request_id] = task
-        except queue.Full:
-            with self._stats_lock:
+        with self._ready:
+            if self._queued_count() >= self._capacity:
                 self._rejected_total += 1
-            return {"accepted": False, "status": "rejected", "error": "queue_full"}
-        with self._stats_lock:
+                return {"accepted": False, "status": "rejected", "error": "queue_full"}
+            self._queue.append(task)
+            self._pending[request_id] = task
             self._accepted_total += 1
-            self._last_submitted_at = task["submitted_at"]
-        return {
-            "accepted": True,
-            "request_id": request_id,
-            "status": "queued",
-            "queued_tasks": self._queue.qsize(),
-        }
+            self._last_submitted_at = _time.time()
+            self._ready.notify_all()
+            return {"accepted": True, "request_id": request_id, "status": "queued",
+                    "queued_tasks": self._queued_count()}
+
+    def _queued_count(self):
+        return len(self._pending) - self._active_tasks
+
+    def run_scheduled(self, conversation_id: str, callback):
+        """Join the same FIFO as home chat without consuming a public queue slot."""
+        self.start()
+        result = Future()
+        with self._ready:
+            self._queue.append({"conversation_id": normalize_conversation_id(conversation_id),
+                                "wake": callback, "future": result})
+            self._ready.notify_all()
+        return result.result()
+
+    @contextmanager
+    def reserve_idle(self, conversation_id):
+        """Do not let a context reset race a running or already queued turn."""
+        cid = normalize_conversation_id(conversation_id)
+        with self._ready:
+            idle = cid not in self._busy and not any(t["conversation_id"] == cid for t in self._queue)
+            if idle:
+                self._busy.add(cid)
+        try:
+            yield idle
+        finally:
+            if idle:
+                with self._ready:
+                    self._busy.remove(cid)
+                    self._ready.notify_all()
+
+    def is_pending(self, request_id: str, cache_key: str, conversation_id: str) -> bool:
+        cid = normalize_conversation_id(conversation_id)
+        with self._ready:
+            task = self._pending.get(request_id)
+            return bool(task and task["cache_key"] == cache_key and task["conversation_id"] == cid)
 
     def cancel(self, request_id: str, cache_key: str, conversation_id: str) -> bool:
-        with self._stats_lock:
+        cid = normalize_conversation_id(conversation_id)
+        with self._ready:
             task = self._pending.get(request_id)
-            if not task or task["cache_key"] != cache_key or task["conversation_id"] != conversation_id:
+            if not task or task["cache_key"] != cache_key or task["conversation_id"] != cid:
                 return False
-            if task["cancel"].is_set():
-                return True
             task["cancel"].set()
-            started = task.get("started")
-        if not started:
+            if task.get("started"):
+                return True
+            self._queue.remove(task)
+            self._pending.pop(request_id)
+            self._ready.notify_all()
+        with chat_message_scope(cache_key, cid, request_id):
             message_cache_manager.add_message(cache_key, {
                 "type": "message", "role": "ai", "response_state": "failed",
                 "content": "已取消排队，本轮未开始执行。",
             })
         return True
 
+    def _take(self):
+        with self._ready:
+            while True:
+                for index, task in enumerate(self._queue):
+                    cid = task["conversation_id"]
+                    if cid in self._busy:
+                        continue
+                    del self._queue[index]
+                    self._busy.add(cid)
+                    if "wake" not in task:
+                        task["started"] = True
+                        self._active_tasks += 1
+                    return task
+                self._ready.wait()
+
     def _worker_loop(self) -> None:
         while True:
-            task = self._queue.get()
-            with self._stats_lock:
-                if task["cancel"].is_set():
-                    self._pending.pop(task["request_id"], None)
-                    self._queue.task_done()
-                    continue
-                task["started"] = True
-                self._active_tasks += 1
+            task = self._take()
+            cid = task["conversation_id"]
+            error = None
             try:
-                _run_task_processor(
-                    str(task.get("user_text") or ""),
-                    str(task.get("cache_key") or ""),
-                    task.get("conversation_id"),
-                    message_meta=task.get("message_meta"),
-                    cancel_event=task["cancel"],
-                )
-                with self._stats_lock:
-                    self._completed_total += 1
-                    self._last_finished_at = _time.time()
+                if "wake" in task:
+                    task["future"].set_result(task["wake"]())
+                else:
+                    with chat_message_scope(task["cache_key"], cid, task["request_id"]):
+                        _run_task_processor(
+                            task["user_text"], task["cache_key"], cid,
+                            message_meta=task["message_meta"], cancel_event=task["cancel"],
+                        )
             except Exception as exc:
-                with self._stats_lock:
-                    self._failed_total += 1
-                    self._last_finished_at = _time.time()
-                    self._last_error = str(exc)
+                error = str(exc)
+                if "wake" in task:
+                    task["future"].set_exception(exc)
             finally:
-                with self._stats_lock:
-                    self._pending.pop(task["request_id"], None)
-                    self._active_tasks = max(0, self._active_tasks - 1)
-                self._queue.task_done()
+                with self._ready:
+                    self._busy.remove(cid)
+                    if "wake" not in task:
+                        self._pending.pop(task["request_id"])
+                        self._active_tasks -= 1
+                        self._last_finished_at = _time.time()
+                        if error is None:
+                            self._completed_total += 1
+                        else:
+                            self._failed_total += 1
+                            self._last_error = error
+                    self._ready.notify_all()
 
     def get_stats(self) -> dict:
-        with self._stats_lock:
-            queue_size = self._queue.qsize()
+        with self._ready:
+            queue_size = self._queued_count()
             active_tasks = self._active_tasks
             return {
                 "started": self._started,
                 "max_workers": self._max_workers,
-                "queue_capacity": self._queue.maxsize,
+                "queue_capacity": self._capacity,
                 "queue_size": queue_size,
                 "active_tasks": active_tasks,
                 "inflight_tasks": queue_size + active_tasks,
@@ -192,6 +235,7 @@ def _run_task_processor(
     message_meta: dict | None = None,
     cancel_event: threading.Event | None = None,
 ) -> None:
+    output = False
     try:
         system_state.activate("running")
         try:
@@ -201,14 +245,11 @@ def _run_task_processor(
             )
         except Exception:
             pass
-        with _task_processor_lock:
-            task_processor.process_task(
-                user_text,
-                cache_key=cache_key,
-                conversation_id=conversation_id,
-                message_meta=message_meta,
-                cancel_event=cancel_event,
-            )
+        TaskProcessor().process_task(
+            user_text, cache_key=cache_key, conversation_id=conversation_id,
+            message_meta=message_meta, cancel_event=cancel_event,
+        )
+        output = True
         system_state.activate("output")
         try:
             message_cache_manager.add_message(
@@ -232,19 +273,21 @@ def _run_task_processor(
                 {
                     "role": "ai",
                     "content": f"错误: 任务执行失败: {exc}",
-                    "type": "system",
+                    "type": "error",
                     "step": 0,
                 },
             )
         except Exception:
             pass
+        raise
     finally:
-        def _clear_output() -> None:
-            _time.sleep(3.6)
-            system_state.deactivate("output")
-            system_state.deactivate("running")
+        system_state.deactivate("running")
+        if output:
+            timer = threading.Timer(3.6, system_state.deactivate, args=("output",))
+            timer.daemon = True
+            timer.start()
 
-        threading.Thread(target=_clear_output, daemon=True).start()
+
 def give_chat(
     say_text,
     client_type=None,
@@ -259,6 +302,14 @@ def give_chat(
         client_type = "web"
     normalized_conversation_id = normalize_conversation_id(conversation_id)
     cache_key = f"{client_type}_{client_id}"
+    request_id = uuid.uuid4().hex
+    with chat_message_scope(cache_key, normalized_conversation_id, request_id):
+        return _submit_chat(say_text, client_type, client_id, normalized_conversation_id,
+                            message_meta, cache_key, request_id)
+
+
+def _submit_chat(say_text, client_type, client_id, normalized_conversation_id,
+                 message_meta, cache_key, request_id):
     message_cache_manager.add_message(
         cache_key,
         {"role": "user", "content": say_text, "type": "message"},
@@ -269,6 +320,7 @@ def give_chat(
     )
 
     submit_result = task_processor_dispatch_queue.submit(
+        request_id=request_id,
         user_text=say_text,
         cache_key=cache_key,
         conversation_id=normalized_conversation_id,

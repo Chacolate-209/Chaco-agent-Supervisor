@@ -8,8 +8,6 @@
 """
 
 import threading
-import time
-from typing import Optional
 
 # 状态定义及优先级（数字越大优先级越高）
 STATE_PRIORITY = {
@@ -34,10 +32,8 @@ class SystemStateManager:
     def __init__(self):
         if self._initialized:
             return
-        # 每个状态层是否激活
-        self._active = {k: False for k in STATE_PRIORITY}
-        self._active['idle'] = True  # idle 永远兜底
-        self._state_lock = threading.Lock()
+        self._active = {k: 0 for k in STATE_PRIORITY}
+        self._state_lock = threading.RLock()
         self._listeners = []  # [(callback, )]  callback(new_state: str)
         self._initialized = True
 
@@ -61,21 +57,23 @@ class SystemStateManager:
     # ── 状态变更 ──
 
     def set(self, state: str, active: bool = True) -> None:
-        """设置某个状态层的激活/关闭"""
+        self._update(state, absolute=int(active))
+
+    def _update(self, state: str, *, delta=0, absolute=None):
         if state not in STATE_PRIORITY or state == 'idle':
             return
         with self._state_lock:
             prev = self._resolve()
-            self._active[state] = active
+            self._active[state] = max(0, self._active[state] + delta) if absolute is None else absolute
             now = self._resolve()
-        if prev != now:
-            self._notify(now)
+            if prev != now:
+                self._notify(now)
 
     def activate(self, state: str) -> None:
-        self.set(state, True)
+        self._update(state, delta=1)
 
     def deactivate(self, state: str) -> None:
-        self.set(state, False)
+        self._update(state, delta=-1)
 
     # ── SSE 推送 ──
 

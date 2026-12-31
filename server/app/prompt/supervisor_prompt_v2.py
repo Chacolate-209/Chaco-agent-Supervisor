@@ -49,7 +49,7 @@ TOOL_CONTRACTS: Tuple[Dict[str, Any], ...] = (
         "signature": "library(operation, paths?, actions?, plan_id?)",
         "required": ("operation",),
         "fields": ("operation", "paths", "actions", "plan_id"),
-        "purpose": "仅主页会话可用：管理 Chaco 文件库。promote 把 exchange/ 文件放入正式库；plan/apply 生成并执行需要用户确认的整理方案（移动、改名、删除进回收站）。",
+        "purpose": "仅主页会话可用：管理 Chaco 文件库。promote 把 exchange/ 文件放入正式库；plan/apply 生成并执行需要用户确认的整理方案（移动、改名、删除进回收站、从回收站恢复）；trash/duplicates/refresh 为只读/索引维护。",
     },
     {
         "name": "meeting",
@@ -251,7 +251,9 @@ _HOME_LIBRARY_SECTION = """
 - 正式文件库是 library/（file 只读）；worker、CLI、设备送来的文件在共享交换区 exchange/（只读）。用 `file` 的 `ls/find/grep/extract` 查看这两处。文件交接是把 exchange/ 里的文件放进正式库；整理是对正式库里的文件做移动、改名、删除进回收站。
 - 用户要求文件交接时用 `library(operation="promote", paths=["exchange/<批次>/<文件>"])`。promote 沿用仓库的去重和原件保护检查。
 - 整理必须先出方案：`library(operation="plan", actions=[...])` 不改任何文件。把返回的预览和确认码原样告诉用户，并明确要求用户回复「确认整理 <确认码>」。只有用户下一轮消息里带这个确认码时，才能用 `library(operation="apply", plan_id="<确认码>")` 执行；不要同轮 plan+apply，不要替用户填确认码。待批准方案一次只保留一个，新方案覆盖旧方案，24 小时内有效。
-- actions 只允许：`{"action":"move","path":"...","to_dir":"..."}`、`{"action":"rename","path":"...","new_name":"..."}`、`{"action":"delete","path":"..."}`。path 和 to_dir 必须用 `library/...`；目标必须留在正式库内，不能覆盖已有文件，不能删除长期保留文件。delete 会进回收站。
+- actions 只允许：`{"action":"move","path":"...","to_dir":"..."}`、`{"action":"rename","path":"...","new_name":"..."}`、`{"action":"delete","path":"..."}`、`{"action":"restore","trash_id":"..."}`。path 和 to_dir 必须用 `library/...`；目标必须留在正式库内，不能覆盖已有文件，不能删除长期保留文件。delete 会进回收站。
+- 回收站：`library(operation="trash")` 列出文件库的回收站记录和 `trash_id`；恢复时把 `{"action":"restore","trash_id":"..."}` 放进 plan，用户确认后再 apply。只恢复文件库内的文件。
+- 查重与索引：`library(operation="duplicates")` 只读列出内容重复的文件组，删除重复项仍走 plan+用户确认；`library(operation="refresh")` 只维护索引，不改文件。
 - 整理示例：`{"tool":"library","operation":"plan","actions":[{"action":"move","path":"library/旧报告.pdf","to_dir":"library/报告"}],"think":"整理文件库"}`。
 """.strip()
 
@@ -402,6 +404,12 @@ def render_loop_hint(steps: List[Dict[str, Any]]) -> str:
             return "文件交接结果已返回：简要汇报入库路径和失败原因，不要重复提交同一文件。"
         if operation == "apply":
             return "整理执行结果已返回：按已执行项和失败项如实汇报。"
+        if operation == "trash":
+            return "回收站记录已返回：要恢复就把对应 trash_id 放进 plan，等用户确认后再 apply。"
+        if operation == "duplicates":
+            return "重复文件组已返回：要清理就把删除动作放进 plan，等用户确认后再 apply。"
+        if operation == "refresh":
+            return "索引维护已返回：不要重复刷新，汇报结果即可。"
 
     if success is False:
         return (

@@ -993,8 +993,8 @@ class ScheduleScheduler:
 
     @staticmethod
     def _run_supervisor(query: str, *, context_conversation_id: str = "") -> Dict[str, Any]:
-        from server.app.core_tool.core.chat_glm import _task_processor_lock
-        from server.app.core_tool.core.task_processor import task_processor
+        from server.app.core_tool.core.chat_glm import task_processor_dispatch_queue
+        from server.app.core_tool.core.task_processor import TaskProcessor
 
         # A planned wake is not a separate agent: it runs as the home
         # conversation, so its history and its memory are the same ones the
@@ -1002,8 +1002,8 @@ class ScheduleScheduler:
         from .memory_identity import SHARED_CONVERSATION_ID
 
         cache_key = f"schedule_manager_{uuid.uuid4().hex[:16]}"
-        with _task_processor_lock:
-            result = task_processor.process_task(
+        def wake():
+            return TaskProcessor().process_task(
                 query,
                 cache_key=cache_key,
                 conversation_id=SHARED_CONVERSATION_ID,
@@ -1017,6 +1017,8 @@ class ScheduleScheduler:
                 persist_blocks=False,
                 client_type="system",
             )
+
+        result = task_processor_dispatch_queue.run_scheduled(SHARED_CONVERSATION_ID, wake)
         if isinstance(result, dict):
             return result
         return {"success": False, "content": "主管没有返回可用结果。", "response_state": "failed"}

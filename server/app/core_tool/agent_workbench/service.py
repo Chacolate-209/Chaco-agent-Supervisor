@@ -14,7 +14,7 @@ from server.app.core_tool.agent_workbench._runs import RunMixin
 from server.app.core_tool.agent_workbench._util import UtilMixin
 from server.app.core_tool.agent_workbench._core import CoreMixin
 from server.app.core_tool.agent_workbench._cli import CliMixin
-from server.app.core_tool.agent_workbench._board import BoardMixin
+from server.app.core_tool.agent_workbench._base import BaseMixin
 from server.app.core_tool.agent_workbench._schedule import RoleScheduleMixin
 
 logger = logging.getLogger("AgentWorkbenchService")
@@ -29,7 +29,7 @@ class AgentWorkbenchService(
     UtilMixin,
     CoreMixin,
     CliMixin,
-    BoardMixin,
+    BaseMixin,
     RoleScheduleMixin,
 ):
     """Workbench orchestration service (split into focused mixins)."""
@@ -44,6 +44,8 @@ class AgentWorkbenchService(
         self.builtin_avatar_root = self.avatar_root / "builtin"
         self.upload_avatar_root = self.avatar_root / "uploads"
         self._lock = threading.Lock()
+        self._base_lock = threading.Lock()
+        self._base_worker = None
         self._role_run_locks: dict[str, threading.Lock] = {}
         self._role_run_locks_guard = threading.Lock()
         self._inbox_cleanup_stop = threading.Event()

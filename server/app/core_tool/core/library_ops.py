@@ -121,6 +121,8 @@ def _action_preview(action: Dict[str, Any]) -> str:
         return f"改名：{source} → {action.get('target')}"
     if kind == "delete":
         return f"删除（进回收站）：{source}"
+    if kind == "restore":
+        return f"从回收站恢复：{source}（{action.get('trash_id')}）"
     return f"{kind}: {source}"
 
 
@@ -137,10 +139,31 @@ def _build_plan_actions(raw_actions: Any) -> List[Dict[str, Any]]:
     normalized: List[Dict[str, Any]] = []
     seen_sources: set[str] = set()
     seen_targets: set[str] = set()
+    seen_restores: set[str] = set()
     for index, raw in enumerate(raw_actions, 1):
         if not isinstance(raw, dict):
             raise ValueError(f"第 {index} 个动作不是对象")
         action = str(raw.get("action") or "").strip().lower()
+        if action == "restore":
+            trash_id = str(raw.get("trash_id") or "").strip()
+            if not trash_id:
+                raise ValueError(f"第 {index} 个动作缺少 trash_id")
+            record = _find_library_trash_record(trash_id)
+            if not record or not record.get("exists"):
+                raise ValueError(f"回收站记录不存在或文件已丢失：{trash_id}")
+            trash_key = trash_id.casefold()
+            if trash_key in seen_restores:
+                raise ValueError(f"同一个回收站文件不能在方案里恢复两次：{trash_id}")
+            seen_restores.add(trash_key)
+            normalized.append(
+                {
+                    "action": "restore",
+                    "trash_id": trash_id,
+                    "path": str(record.get("original_path") or ""),
+                    "target": "",
+                }
+            )
+            continue
         source_ref = raw.get("path") or raw.get("source")
         if not source_ref:
             raise ValueError(f"第 {index} 个动作缺少 path")
@@ -222,6 +245,95 @@ def _plan_expired(plan: Dict[str, Any]) -> bool:
     return created_at <= 0 or time.time() - created_at > _PLAN_TTL_SECONDS
 
 
+def clear_pending_plan() -> bool:
+    """Drop the home conversation's pending organization plan, if any."""
+    with _PLAN_LOCK:
+        existed = _PLAN_PATH.exists()
+        _clear_plan()
+    return existed
+
+
+def _library_trash_records() -> List[Dict[str, Any]]:
+    from server.app.core_tool.file.trash_store import list_trash
+
+    rows = list_trash(limit=1000)
+    return [
+        row
+        for row in rows
+        if isinstance(row, dict)
+        and str(row.get("original_path") or "").replace("\\", "/").strip("/").startswith("library/")
+    ]
+
+
+def _find_library_trash_record(trash_id: Any) -> Dict[str, Any] | None:
+    wanted = str(trash_id or "").strip()
+    if not wanted:
+        return None
+    return next(
+        (row for row in _library_trash_records() if str(row.get("trash_id") or "") == wanted),
+        None,
+    )
+
+
+def list_library_trash(conversation_id: object, limit: int = 100) -> Dict[str, Any]:
+    _require_manager(conversation_id)
+    rows = _library_trash_records()
+    items = [
+        {
+            "trash_id": str(row.get("trash_id") or ""),
+            "path": str(row.get("original_path") or ""),
+            "name": str(row.get("name") or ""),
+            "size": int(row.get("size") or 0),
+            "trashed_at": str(row.get("trashed_at") or ""),
+            "exists": bool(row.get("exists")),
+        }
+        for row in rows[: max(1, min(int(limit or 100), 300))]
+    ]
+    return {"items": items, "total": len(rows)}
+
+
+def list_duplicate_groups(conversation_id: object, limit: int = 20) -> Dict[str, Any]:
+    """Read-only duplicate groups among formal-library files."""
+    _require_manager(conversation_id)
+    groups: Dict[str, List[str]] = {}
+    root = _chaco_root()
+    for entry in (file_summary_manager.get_all_summaries() or {}).values():
+        if not isinstance(entry, dict):
+            continue
+        path = str(entry.get("file_path") or "").replace("\\", "/").strip("/")
+        digest = str(entry.get("content_sha256") or "").strip().lower()
+        if not path.startswith("library/") or not digest:
+            continue
+        if not (root / path).is_file():
+            continue
+        groups.setdefault(digest, []).append(path)
+    rows = [
+        {"sha256": digest, "paths": sorted(set(paths))}
+        for digest, paths in groups.items()
+        if len(set(paths)) > 1
+    ]
+    rows.sort(key=lambda row: (-len(row["paths"]), row["paths"][0]))
+    return {
+        "groups": rows[: max(1, min(int(limit or 20), 100))],
+        "total_groups": len(rows),
+    }
+
+
+def refresh_library_indexes(conversation_id: object) -> Dict[str, Any]:
+    """Refresh summaries/vectors and enrolled manual-knowledge files."""
+    _require_manager(conversation_id)
+    from server.app.core_tool.file.chaco_file_manager import chaco_manager
+    from server.app.core_tool.file.manual_knowledge_base import manual_knowledge_base
+
+    index_result = chaco_manager.maintain_library_indexes()
+    knowledge_result = manual_knowledge_base.refresh_enrolled_files()
+    return {
+        "success": bool(index_result.get("success")),
+        "index": index_result,
+        "knowledge": knowledge_result,
+    }
+
+
 def _is_explicit_approval(user_input: Any, plan_id: str) -> bool:
     text = str(user_input or "").strip()
     if not text:
@@ -240,6 +352,11 @@ def _validate_plan_state(actions: List[Dict[str, Any]]) -> None:
     for action in actions:
         if not isinstance(action, dict):
             raise ValueError("方案内容损坏，请重新生成")
+        if action.get("action") == "restore":
+            record = _find_library_trash_record(action.get("trash_id"))
+            if not record or not record.get("exists"):
+                raise ValueError(f"回收站记录不存在或文件已丢失：{action.get('trash_id')}")
+            continue
         rel_path = str(action.get("path") or "")
         _current_rel, abs_path = _resolve_library_file(rel_path)
         if _current_rel.casefold() != rel_path.casefold():
@@ -276,6 +393,31 @@ def _finish_relocation(ws, old_rel: str, new_abs: Path) -> str:
 
 def _apply_one_action(ws, action: Dict[str, Any], index: int) -> Dict[str, Any]:
     kind = str(action.get("action") or "")
+    if kind == "restore":
+        from server.app.core_tool.file.chaco_file_manager import chaco_manager
+        from server.app.core_tool.file.manual_knowledge_base import manual_knowledge_base
+        from server.app.core_tool.file.trash_store import restore_from_trash
+
+        trash_id = str(action.get("trash_id") or "")
+        restored = restore_from_trash(trash_id)
+        restored_rel = str(restored.get("restored_path") or "").replace("\\", "/").strip("/")
+        if not restored_rel.startswith("library/"):
+            raise ValueError("回收站文件恢复到了文件库之外")
+        restored_abs, _current_rel = ws._resolve_path_in_chaco(restored_rel, must_exist=True)
+        snapshot = restored.get("summary_snapshot") if isinstance(restored.get("summary_snapshot"), dict) else {}
+        chaco_manager._register_file_after_move(Path(restored_abs), metadata=snapshot)
+        if bool(restored.get("knowledge_enabled")):
+            try:
+                manual_knowledge_base.enroll(restored_rel)
+            except Exception:
+                pass
+        ws._clear_file_search_cache()
+        return {
+            "index": index,
+            "action": "restore",
+            "path": restored_rel,
+            "from_trash": trash_id,
+        }
     rel_path = str(action.get("path") or "")
     source_abs, _current_rel = ws._resolve_path_in_chaco(rel_path, must_exist=True)
     source_abs = Path(source_abs)

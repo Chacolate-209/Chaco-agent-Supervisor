@@ -12,7 +12,7 @@
           :key="option"
           type="button"
           class="decision-card__option"
-          :disabled="submitting[item.package_id]"
+          :disabled="busy || submitting[item.package_id]"
           @click="submit(item, option)"
         >
           {{ option }}
@@ -24,13 +24,13 @@
           type="text"
           class="decision-card__input"
           :placeholder="item.default ? `默认：${item.default}` : '直接输入你的决定'"
-          :disabled="submitting[item.package_id]"
+          :disabled="busy || submitting[item.package_id]"
           @keyup.enter="submit(item, drafts[item.package_id])"
         />
         <button
           type="button"
           class="decision-card__send"
-          :disabled="submitting[item.package_id] || !String(drafts[item.package_id] || '').trim()"
+          :disabled="busy || submitting[item.package_id] || !String(drafts[item.package_id] || '').trim()"
           @click="submit(item, drafts[item.package_id])"
         >
           提交
@@ -44,8 +44,9 @@
 import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 
 const props = defineProps({
+  busy: Boolean,
   conversationId: { type: String, default: '' },
-  clientId: { type: String, default: '' },
+  onDecision: { type: Function, required: true },
 })
 
 const questions = ref([])
@@ -75,20 +76,10 @@ const load = async () => {
 
 const submit = async (item, answer) => {
   const text = String(answer || '').trim()
-  if (!text || submitting[item.package_id]) return
+  if (!text || props.busy || submitting[item.package_id]) return
   submitting[item.package_id] = true
   try {
-    const response = await fetch('/api/chat/decision', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        conversation_id: props.conversationId,
-        package_id: item.package_id,
-        answer: text,
-        client_id: props.clientId,
-      }),
-    })
-    if (response.ok) {
+    if (await props.onDecision(item.package_id, text)) {
       questions.value = questions.value.filter((row) => row.package_id !== item.package_id)
       drafts[item.package_id] = ''
     }

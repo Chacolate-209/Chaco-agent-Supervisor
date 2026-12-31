@@ -486,6 +486,10 @@ class RunMixin:
         if not run:
             raise ValueError("run not found")
         agent_id = str(run.get("agent_id") or "").strip() or "__unknown__"
+        with self._role_lock(agent_id):
+            return self._execute_run_serial(run_id)
+
+    def _role_lock(self, agent_id: str):
         guard = getattr(self, "_role_run_locks_guard", None)
         if guard is None:
             guard = threading.Lock()
@@ -498,8 +502,7 @@ class RunMixin:
             role_lock = locks.setdefault(agent_id, threading.Lock())
         # A role owns one workspace and provider-session set. Keep its runs
         # sequential even while the global workbench lane serves other roles.
-        with role_lock:
-            return self._execute_run_serial(run_id)
+        return role_lock
 
     def _execute_run_serial(self, run_id: str) -> Dict[str, Any]:
         run = self.get_run(run_id)

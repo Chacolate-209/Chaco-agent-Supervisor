@@ -1,7 +1,21 @@
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 import threading
 import asyncio
 from typing import Dict, List, Any, Optional, Tuple
+
+
+_chat_scope = ContextVar("chat_message_scope", default=None)
+
+
+@contextmanager
+def chat_message_scope(cache_key, conversation_id, request_id):
+    token = _chat_scope.set((cache_key, conversation_id, request_id))
+    try:
+        yield
+    finally:
+        _chat_scope.reset(token)
 
 
 class MessageCacheManager:
@@ -36,13 +50,18 @@ class MessageCacheManager:
     
     def add_message(self, client_id: str, message: Dict[str, Any]) -> None:
         """添加消息到缓存"""
+        scope = _chat_scope.get()
+        if scope and scope[0] == client_id:
+            message = {**message, "conversation_id": scope[1], "request_id": scope[2]}
         with self._cache_lock:
             if client_id not in self._message_cache:
                 self._message_cache[client_id] = []
 
-            # 添加时间戳
-            message['timestamp'] = time.time()
-            self._message_cache[client_id].append(message)
+            # The recovery endpoint uses a strict "after" cursor, including on Windows.
+            messages = self._message_cache[client_id]
+            now = time.time()
+            message['timestamp'] = max(now, messages[-1]['timestamp'] + 1e-6) if messages else now
+            messages.append(message)
 
         # 用户消息只入缓存，不推送到 SSE（客户端已在本地显示过）
         if message.get('role') == 'user':
@@ -105,7 +124,7 @@ class MessageCacheManager:
     def get_messages(self, client_id: str) -> List[Dict[str, Any]]:
         """获取指定客户端的所有消息"""
         with self._cache_lock:
-            return self._message_cache.get(client_id, [])
+            return list(self._message_cache.get(client_id, []))
     
     def clear_messages(self, client_id: str) -> None:
         """清除指定客户端的所有消息"""
@@ -218,10 +237,7 @@ class MessageCacheManager:
                     if current_time - last_message_time > self._expiry_time:
                         # 过期了，清理缓存
                         self._message_cache.pop(client_id, None)
-                        
-                        # 同时清理连接
-                        with self._conn_lock:
-                            self._connections.pop(client_id, None)
+                        # Live SSE connections are released by their own disconnect handlers.
 
 # 单例实例
 message_cache_manager = MessageCacheManager()

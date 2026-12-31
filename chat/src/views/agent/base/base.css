@@ -1,0 +1,240 @@
+.role-base {
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: 58px minmax(0, 1fr) 40px;
+  overflow: hidden;
+  color: #173855;
+  background: linear-gradient(105deg, #f9faf9, #e0e8ee 42%, #fffdf6);
+  color-scheme: light;
+}
+.base-head,
+.panel header,
+.row,
+.base-head nav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.base-head {
+  padding: 0 22px;
+  border-bottom: 2px solid #baa06c;
+  gap: 22px;
+}
+.base-head h1,
+.panel h2,
+.panel h3 {
+  margin: 0;
+  color: #16344e;
+  font-weight: 700;
+}
+.base-head h1 {
+  font-size: 20px;
+  letter-spacing: 3px;
+  border-left: 1px solid #af915a;
+  padding-left: 22px;
+}
+.base-head nav,
+.panel header button {
+  margin-left: auto;
+}
+.base-head button,
+.panel button,
+.load-error button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  cursor: pointer;
+  border: 1px solid #b3c2ce;
+  border-radius: 7px;
+  background: linear-gradient(#ffffff, #e6edf1);
+  padding: 7px 13px;
+  color: #214667;
+  font: inherit;
+  font-weight: 600;
+  font-size: 14px;
+  white-space: nowrap;
+  box-shadow: 0 2px 3px #17335212;
+}
+.base-head button:hover,
+.panel button:hover {
+  border-color: #b28232;
+  color: #865913;
+}
+.base-head .accent,
+.panel .accent {
+  background: linear-gradient(125deg, #2b5479, #132e4b);
+  color: #fff7df;
+  border-color: #aa894f;
+}
+.base-head .accent:hover,
+.panel .accent:hover {
+  background: #34648f;
+  color: #fff;
+}
+.base-head .bare,
+.panel .bare {
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+  padding: 6px;
+}
+.base-head button:disabled,
+.panel button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.role-base dialog {
+  width: min(540px, 94vw);
+  max-width: 94vw;
+  padding: 0;
+  margin: auto;
+  border-radius: 16px;
+  border: 1px solid #dbc794;
+  background: #eff3f6;
+  color: #1a3a53;
+  box-shadow: 0 16px 75px #02152d66;
+  overflow: hidden;
+}
+.role-base dialog::backdrop {
+  background: #08192c73;
+  backdrop-filter: blur(3px);
+}
+.panel {
+  max-height: 85dvh;
+  display: flex;
+  flex-direction: column;
+}
+.panel header {
+  padding: 14px 20px;
+  border-bottom: 1px solid #c7ac77;
+  background: linear-gradient(135deg, #fffef9, #e3ebf0);
+}
+.panel h2 {
+  font-size: 19px;
+  letter-spacing: 2px;
+}
+.panel h3 {
+  font-size: 16px;
+  line-height: 1.6;
+  margin: 6px 0;
+  white-space: pre-wrap;
+}
+.content {
+  overflow: auto;
+  padding: 18px 21px 22px;
+  overflow-wrap: anywhere;
+}
+.panel form {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  margin: 12px 0;
+}
+.panel form .row {
+  width: 100%;
+  justify-content: space-between;
+}
+.panel .row {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.panel .row strong {
+  flex: 1;
+  min-width: 70px;
+}
+.panel label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.panel p {
+  color: #415970;
+  white-space: pre-wrap;
+  line-height: 1.65;
+  margin: 9px 0;
+}
+.panel [role='alert'] {
+  color: #8a4713;
+  background: #fff0ce;
+  padding: 10px;
+}
+.panel small {
+  color: #4d667d;
+}
+.panel article {
+  padding: 14px;
+  margin-top: 13px;
+  border: 1px solid #c1cfd8;
+  border-radius: 10px;
+  background: #fff;
+}
+.panel .answer {
+  border-top: 1px solid #e0e6ea;
+  margin: 10px 0;
+  padding-top: 10px;
+}
+.answer .row {
+  justify-content: space-between;
+}
+.portrait {
+  width: 53px;
+  height: 46px;
+  background-size: 400% 200%;
+  background-position: 0 0;
+}
+.panel textarea,
+.panel select,
+.panel input:not([type='checkbox']) {
+  box-sizing: border-box;
+  background: #fff;
+  color: #24445f;
+  padding: 7px 10px;
+  border: 1px solid #a8bdcb;
+  border-radius: 7px;
+  max-width: 100%;
+  font: inherit;
+}
+.panel textarea {
+  width: 100%;
+  min-height: 92px;
+  resize: vertical;
+}
+.panel input[type='number'] {
+  width: 85px;
+}
+.load-error {
+  position: absolute;
+  top: 14%;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #fff6de;
+  border: 1px solid #ba995c;
+  padding: 10px 18px;
+  border-radius: 12px;
+  z-index: 5;
+}
+:global(.desktop-shell .role-base) {
+  padding-top: 24px;
+  box-sizing: border-box;
+}
+@media (max-width: 700px) {
+  .base-head {
+    padding: 0 5px;
+    gap: 3px;
+  }
+  .base-head h1 {
+    display: none;
+  }
+  .base-head nav {
+    gap: 4px;
+  }
+  .base-head button {
+    padding: 7px;
+    font-size: 12px;
+    gap: 3px;
+  }
+  .content {
+    padding: 12px;
+  }
+}

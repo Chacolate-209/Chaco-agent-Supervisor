@@ -2,7 +2,7 @@
   <div class="agent-manager-page">
     <header class="manager-header">
       <div class="manager-heading">
-        <button class="page-back" type="button" title="返回角色工作台" @click="goWorkbench">← 角色工作台</button>
+        <button class="page-back" type="button" title="返回角色基地" @click="goWorkbench">← 角色基地</button>
         <div>
           <h1>角色管理</h1>
           <p>查看和配置已有角色。</p>

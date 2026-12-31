@@ -15,6 +15,7 @@ function readEnabledConversations() {
 }
 
 export const desktopPetConversations = shallowRef(desktopPetBridge ? readEnabledConversations() : [])
+export const selectedPetConversation = shallowRef(localStorage.getItem('intact-view-active-conversation-id') || '')
 export const desktopPetTarget = shallowRef(null)
 
 export async function toggleDesktopPets(conversationId) {
@@ -23,7 +24,6 @@ export async function toggleDesktopPets(conversationId) {
   if (ids.has(conversationId)) ids.delete(conversationId)
   else ids.add(conversationId)
   const next = [...ids]
-  await desktopPetBridge.setConversations(next)
   desktopPetConversations.value = next
   try {
     localStorage.setItem(storageKey, JSON.stringify(next))

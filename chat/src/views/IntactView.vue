@@ -11,16 +11,17 @@
           type="button"
           class="conversation-rail__clear"
           title="清空主页会话的上下文；共享笔记和日程会保留，较早对话摘要会清除"
+          :disabled="state.isWaitingResponse"
           @click="clearHomeContext"
         >
           清空上下文
         </button>
       </div>
       <div v-if="state.loadingConversations" class="conversation-rail__empty">加载中...</div>
-      <div v-else-if="!state.conversations.length" class="conversation-rail__empty">暂无话题</div>
+      <div v-else-if="!topicList.length" class="conversation-rail__empty">暂无话题</div>
       <div v-else class="conversation-rail__list">
         <button
-          v-for="item in state.conversations"
+          v-for="item in topicList"
           :key="item.conversation_id"
           type="button"
           class="conversation-rail__item"
@@ -35,12 +36,13 @@
             <span v-if="item.is_default" class="conversation-rail__badge">主页</span>
             {{ item.is_default ? '主页会话' : (item.workspace_name || '默认工作区') }}
           </span>
-          <span class="conversation-rail__time">{{ formatConversationTime(item.updated_at) }}</span>
+          <span class="conversation-rail__time">{{ pendingTurns.has(item.conversation_id) ? '查看进度' : formatConversationTime(item.updated_at) }}</span>
         </button>
       </div>
     </aside>
     <div class="left-panel">
       <SemanticMemoryWindow
+        :key="state.conversationId"
         ref="semanticMemoryWindowRef"
         :conversation-id="state.conversationId || ''"
         :selected-agent-slot="terminalSelection?.agent?.agent_slot_id"
@@ -127,8 +129,10 @@
         />
       </div>
             <PendingQuestionCard
+              :key="state.conversationId"
+              :busy="state.isWaitingResponse"
+              :on-decision="submitDecision"
               :conversation-id="state.conversationId || ''"
-              :client-id="state.clientId || ''"
             />
             <div class="input-box">
               <a-button-group>
@@ -302,7 +306,6 @@
 </a-modal>
 <DirectoryPicker v-model:open="newConversationWorkspacePicker" :initial="state.newConversationWorkspace" @select="applyNewConversationWorkspace" />
 
-
   </div>
 </div>
 </template>
@@ -340,7 +343,8 @@ import {
 } from '@/api/scheduledAgents'
 import { isHiddenInternalModuleEvent } from '@/utils/chatEventVisibility'
 import { takeHomePrompt } from '@/utils/homePrompt'
-import { desktopPetBridge, desktopPetConversations, desktopPetTarget, toggleDesktopPets } from '@/stores/desktopPets'
+import { chatClientId, pendingTurns } from '@/stores/supervisorTurns'
+import { desktopPetBridge, desktopPetConversations, desktopPetTarget, selectedPetConversation, toggleDesktopPets } from '@/stores/desktopPets'
 
 const route = useRoute()
 const router = useRouter()
@@ -354,7 +358,7 @@ let terminalOpener = null
 
 const selectDispatchTerminal = (selection) => {
   const conversationId = selection.conversationId || state.conversationId
-  if (!conversationId) return
+  if (!conversationId || conversationId !== state.conversationId) return
   const current = terminalSelection.value
   if (current && current.conversationId === conversationId && current.packageId === selection.packageId &&
       current.agent?.agent_slot_id === selection.agent?.agent_slot_id &&
@@ -420,7 +424,7 @@ const notifySchedulePanel = (payload = {}) => {
 const NEW_CONVERSATION_TITLE = '新话题'
 const THINKING_PLACEHOLDER = '正在思考...'
 const GENERIC_ERROR_MESSAGE = '抱歉，出现了一些错误，请稍后重试。'
-const SSE_TIMEOUT_MESSAGE = '实时连接暂时没有返回内容，请稍后重试。'
+
 const MAX_SEEN_CHAT_EVENTS = 400
 const MAX_VISIBLE_MESSAGES = 140
 const AUTO_SCROLL_THRESHOLD = 120
@@ -436,7 +440,7 @@ const state = reactive({
   chatSseStatus: 'disconnected',
   eventSource: null,
   chatEventSource: null,
-  clientId: null,
+  clientId: chatClientId,
   conversationId: '',
   conversationTitle: NEW_CONVERSATION_TITLE,
   projectCaptureEnabled: false,
@@ -454,6 +458,18 @@ const state = reactive({
   pendingResponseGroupId: ''
 })
 
+// The first response may still be queued, so the history API can lack the topic.
+const topicList = computed(() => {
+  const rows = [...state.conversations]
+  for (const [id, turn] of pendingTurns) {
+    if (!rows.some(row => row.conversation_id === id)) {
+      rows.push({ conversation_id: id, title: turn.title, workspace_name: turn.title })
+    }
+  }
+  return rows
+})
+let switchVersion = 0
+const inputDrafts = new Map()
 const chatBox = ref(null)
 const visibleMessageLimit = ref(MAX_VISIBLE_MESSAGES)
 const reachedTopOfVisibleWindow = ref(false)
@@ -466,7 +482,8 @@ const isDefaultConversation = computed(() => {
 })
 
 const clearHomeContext = async () => {
-  if (!state.conversationId) return
+  const cid = state.conversationId
+  if (!cid || state.isWaitingResponse) return
   if (!window.confirm('清空主页会话的上下文？共享笔记和日程会保留，较早对话摘要会清除。')) return
   try {
     const response = await fetch(
@@ -477,6 +494,7 @@ const clearHomeContext = async () => {
     if (!response.ok) {
       throw new Error(data?.error || '清空失败')
     }
+    if (state.conversationId !== cid || state.isWaitingResponse) return
     resetChatView()
     state.messages = []
     state.conversationTitle = '主页会话'
@@ -529,9 +547,11 @@ const filteredSkillCatalog = computed(() => {
 })
 
 const refreshSkillCatalog = async () => {
+  const cid = state.conversationId
   skillCatalogLoading.value = true
   try {
     const data = await listWorkspaceSkillCatalog({ target_context: 'conversation', conversation_id: state.conversationId || '' })
+    if (state.conversationId !== cid) return
     skillCatalog.value = Array.isArray(data?.items) ? data.items : []
     const available = new Set(skillCatalog.value.map((item) => item.source_path))
     selectedSkillPaths.value = selectedSkillPaths.value.filter((path) => available.has(path))
@@ -559,9 +579,10 @@ const refreshScheduledAgents = async () => {
   }
   try {
     const data = await listScheduledAgents(cid)
+    if (state.conversationId !== cid) return
     scheduledAgents.value = Array.isArray(data?.agents) ? data.agents : []
   } catch (error) {
-    scheduledAgents.value = []
+    if (state.conversationId === cid) scheduledAgents.value = []
   }
 }
 
@@ -585,6 +606,7 @@ const importSelectedSkills = async () => {
     state.conversationId = createConversationId()
     rememberConversation(state.conversationId)
   }
+  const cid = state.conversationId
   skillImporting.value = true
   try {
     const data = await importWorkspaceSkill({
@@ -592,6 +614,7 @@ const importSelectedSkills = async () => {
       target_context: 'conversation',
       conversation_id: state.conversationId || ''
     })
+    if (state.conversationId !== cid) return
     const count = Number(data?.count || data?.imported?.length || 0)
     const errCount = Array.isArray(data?.errors) ? data.errors.length : 0
     if (count > 0 && errCount === 0) {
@@ -618,12 +641,10 @@ const importSelectedSkills = async () => {
   }
 }
 
-let responseFallbackTimer = null
-let responseFallbackGroupId = ''
 let chatRecoveryTimer = null
-let chatRecoveryInFlight = false
+const chatRecoveryInFlight = new Set()
 let latestChatEventTimestamp = 0
-let currentChatSyncAfter = 0
+
 let messageIdCounter = 0
 let scrollFrameId = 0
 let stickToBottom = true
@@ -934,14 +955,6 @@ const rememberLatestChatTimestamp = (payload) => {
   }
 }
 
-const clearResponseFallbackTimer = () => {
-  if (responseFallbackTimer) {
-    clearTimeout(responseFallbackTimer)
-    responseFallbackTimer = null
-  }
-  responseFallbackGroupId = ''
-}
-
 const clearGeneralSseReconnectTimer = () => {
   if (generalSseReconnectTimer) {
     clearTimeout(generalSseReconnectTimer)
@@ -954,21 +967,6 @@ const clearChatSseReconnectTimer = () => {
     clearTimeout(chatSseReconnectTimer)
     chatSseReconnectTimer = null
   }
-}
-
-const startResponseFallbackTimer = (groupId) => {
-  clearResponseFallbackTimer()
-  responseFallbackGroupId = groupId
-
-  responseFallbackTimer = setTimeout(() => {
-    const targetGroupId = responseFallbackGroupId
-    if (!targetGroupId || !state.isWaitingResponse) {
-      return
-    }
-
-    clearResponseFallbackTimer()
-    replacePendingMessageGroup(targetGroupId, SSE_TIMEOUT_MESSAGE, 'error')
-  }, 8000)
 }
 
 const stopChatRecoveryTimer = () => {
@@ -1055,14 +1053,15 @@ const scrollToBottom = (force = false) => {
 }
 
 const resetChatView = () => {
-  clearResponseFallbackTimer()
   stopChatRecoveryTimer()
   latestChatEventTimestamp = 0
-  currentChatSyncAfter = 0
+
   seenChatEventKeys.clear()
   seenChatEventOrder.length = 0
   state.isWaitingResponse = false
   state.pendingResponseGroupId = ''
+  state.requestId = ''
+  state.stopping = false
   state.messages = []
   visibleMessageLimit.value = MAX_VISIBLE_MESSAGES
   cancelScheduledScroll()
@@ -1094,7 +1093,9 @@ const applyConversationHistory = (history) => {
   })
 
   state.messages = nextMessages
+  const cid = state.conversationId
   nextTick(() => {
+    if (cid !== state.conversationId || state.isWaitingResponse) return
     const latestTurn = (history || []).at(-1)
     semanticMemoryWindowRef.value?.setCurrentMemoryRefs?.(latestTurn?.memory_refs || [])
     updateChatViewportState()
@@ -1131,15 +1132,17 @@ const loadConversationHistory = async (conversationId) => {
   return response.json()
 }
 
+let panelUpdate = Promise.resolve()
 const rememberConversation = (conversationId) => {
   const value = String(conversationId || '').trim()
   if (value) {
+    selectedPetConversation.value = value
     localStorage.setItem(ACTIVE_CONVERSATION_KEY, value)
-    fetch('/api/workspace/desktop-panel/active-conversation', {
+    panelUpdate = panelUpdate.then(() => fetch('/api/workspace/desktop-panel/active-conversation', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ conversation_id: value })
-    }).catch(() => {})
+    })).catch(() => {})
   }
 }
 
@@ -1147,12 +1150,7 @@ const restoreActiveConversation = async ({ preserveOnError = false } = {}) => {
   const savedId = String(localStorage.getItem(ACTIVE_CONVERSATION_KEY) || '').trim()
   if (!savedId) return false
   try {
-    const data = await loadConversationHistory(savedId)
-    state.conversationId = savedId
-    rememberConversation(savedId)
-    state.conversationTitle = data.title || NEW_CONVERSATION_TITLE
-    await syncProjectCaptureState(savedId)
-    applyConversationHistory(data.history || [])
+    await activateTopic({ conversation_id: savedId })
     return true
   } catch (error) {
     if (preserveOnError) {
@@ -1174,9 +1172,10 @@ const syncProjectCaptureState = async (conversationId) => {
   }
   try {
     const data = await getConversationProjectCapture(cid)
+    if (cid !== state.conversationId) return
     state.projectCaptureEnabled = Boolean(data?.project_capture_enabled)
   } catch (error) {
-    state.projectCaptureEnabled = false
+    if (cid === state.conversationId) state.projectCaptureEnabled = false
   }
 }
 
@@ -1187,6 +1186,7 @@ const toggleProjectCapture = async () => {
   state.projectCaptureSaving = true
   try {
     const data = await setConversationProjectCapture(cid, next)
+    if (cid !== state.conversationId) return
     state.projectCaptureEnabled = Boolean(data?.project_capture_enabled)
     message.success(next ? '已开启项目收录' : '已关闭项目收录')
   } catch (error) {
@@ -1197,10 +1197,6 @@ const toggleProjectCapture = async () => {
 }
 
 const openNewConversationModal = () => {
-  if (state.isWaitingResponse) {
-    message.warning('当前任务仍在执行，暂时不能切换话题。')
-    return
-  }
   state.newConversationProjectCapture = false
   state.newConversationModalVisible = true
 }
@@ -1222,13 +1218,12 @@ const confirmNewConversation = async () => {
 }
 
 const createNewConversation = async ({ projectCapture = false, pickWorkspace = true, workspaceDir = '' } = {}) => {
-  if (state.isWaitingResponse) {
-    message.warning('当前任务仍在执行，暂时不能切换话题。')
-    return
-  }
 
+  ++switchVersion
+  const cid = createConversationId()
   resetChatView()
-  state.conversationId = createConversationId()
+  state.conversationId = cid
+  state.conversationTitle = NEW_CONVERSATION_TITLE
   state.projectCaptureEnabled = false
   rememberConversation(state.conversationId)
 
@@ -1249,42 +1244,60 @@ const createNewConversation = async ({ projectCapture = false, pickWorkspace = t
   }
   if (resolvedWorkspace) {
     try {
-      await setConversationWorkspace(state.conversationId, resolvedWorkspace)
+      await setConversationWorkspace(cid, resolvedWorkspace)
     } catch (error) {
       message.warning('工作区设置失败，将使用默认目录')
     }
   }
 
   try {
-    const data = await setConversationProjectCapture(state.conversationId, projectCapture)
+    const data = await setConversationProjectCapture(cid, projectCapture)
+    if (cid !== state.conversationId) return
     state.projectCaptureEnabled = Boolean(data?.project_capture_enabled)
   } catch (error) {
+    if (cid !== state.conversationId) return
     state.projectCaptureEnabled = false
     message.warning('项目收录设置失败，本会话按普通记忆处理')
   }
 
-  state.conversationTitle = NEW_CONVERSATION_TITLE
   await loadConversationList()
 }
 
-const switchConversation = async (item) => {
-  if (!item?.conversation_id) {
-    return
-  }
-
-  if (state.isWaitingResponse) {
-    message.warning('当前任务仍在执行，暂时不能切换话题。')
-    return
-  }
-
-  try {
-    const data = await loadConversationHistory(item.conversation_id)
-    state.conversationId = item.conversation_id
-    rememberConversation(state.conversationId)
-    state.conversationTitle = item.title || data.title || '历史话题'
-    await syncProjectCaptureState(state.conversationId)
+const activateTopic = async (item) => {
+  const cid = item.conversation_id
+  const version = ++switchVersion
+  if (cid === state.conversationId) return
+  const turn = pendingTurns.get(cid)
+  const data = turn ? null : await loadConversationHistory(cid)
+  if (version !== switchVersion || !viewActive) return
+  resetChatView()
+  state.conversationId = cid
+  rememberConversation(cid)
+  state.conversationTitle = turn?.title || item.title || data?.title || NEW_CONVERSATION_TITLE
+  state.projectCaptureEnabled = false
+  void syncProjectCaptureState(cid)
+  if (turn) {
+    state.messages = turn.messages
+    state.pendingResponseGroupId = turn.groupId
+    state.isWaitingResponse = true
+    state.requestId = turn.requestId
+    state.stopping = turn.stopping
+    lastHomeHistoryId = turn.historyId
+    latestChatEventTimestamp = turn.after
+    if (turn.error) return failTurn(cid, turn, turn.error)
+    startChatRecoveryTimer()
+    if (turn.requestId) void syncChatMessages()
+    scrollToBottom(true)
+  } else {
     applyConversationHistory(data.history || [])
-    } catch (error) {
+  }
+}
+
+const switchConversation = async (item) => {
+  if (!item?.conversation_id) return
+  try {
+    await activateTopic(item)
+  } catch (error) {
     console.error('切换话题失败:', error)
     message.error('切换话题失败')
   }
@@ -1365,21 +1378,7 @@ const enqueueScheduleNotice = (payload) => pushScheduleNotice(payload || {})
 
 const openConversationById = async (conversationId) => {
   const target = String(conversationId || '').trim()
-  if (!target || target === state.conversationId) return
-  if (state.isWaitingResponse) {
-    message.warning('当前任务仍在执行，暂时不能切换话题。')
-    return
-  }
-  try {
-    const data = await loadConversationHistory(target)
-    state.conversationId = target
-    rememberConversation(target)
-    state.conversationTitle = data.title || '历史话题'
-    applyConversationHistory(data.history || [])
-  } catch (error) {
-    console.error('切换话题失败:', error)
-    message.error('切换话题失败')
-  }
+  if (target) await switchConversation({ conversation_id: target })
 }
 
 const handleOpenConversationEvent = (event) => {
@@ -1441,7 +1440,7 @@ const connectSSE = () => {
         // Daily report is displayed in the home view.
       } else if (data.type === 'error') {
         console.error('SSE 错误:', data.message)
-      } else if (data.type === 'message' && data.data) {
+      } else if (data.type === 'message' && data.data && (!data.conversation_id || data.conversation_id === state.conversationId)) {
         appendMessage(data.data, 'received')
       }
     } catch (error) {
@@ -1644,6 +1643,11 @@ const handleChatPayload = (payload) => {
     return
   }
 
+  const cid = state.conversationId
+  const turn = pendingTurns.get(cid)
+  if (!viewActive || !turn || !turn.requestId || payload.conversation_id !== cid ||
+      payload.request_id !== turn.requestId || state.pendingResponseGroupId !== turn.groupId) return
+  if (Number(payload.timestamp) <= turn.after) return
   const normalizedPayload = normalizeChatPayload(payload)
   if (normalizedPayload.ignore) {
     return
@@ -1655,25 +1659,10 @@ const handleChatPayload = (payload) => {
   }
 
   rememberLatestChatTimestamp(payload)
-  clearResponseFallbackTimer()
+  turn.after = latestChatEventTimestamp
 
-  const explicitGroupId = safeText(
-    payload.group_id
-    || payload.groupId
-    || payload.message_group_id
-    || payload.messageGroupId
-  ).trim()
-
-  let targetGroupId = explicitGroupId || state.pendingResponseGroupId
-
+  const targetGroupId = turn.groupId
   if (normalizedPayload.component) {
-    if (!targetGroupId) {
-      targetGroupId = createAssistantMessageGroup({
-        pending: !normalizedPayload.terminal,
-        placeholder: normalizedPayload.terminal ? '' : THINKING_PLACEHOLDER
-      }).id
-    }
-
     appendComponentToGroup(targetGroupId, normalizedPayload.component, {
       pending: !normalizedPayload.terminal
     })
@@ -1689,9 +1678,12 @@ const handleChatPayload = (payload) => {
   }
 
   if (normalizedPayload.terminal) {
-    completeResponseGroup(targetGroupId, content, normalizedPayload.responseState)
+    pendingTurns.delete(cid)
+    completeResponseGroup(targetGroupId, normalizedPayload.component?.content, normalizedPayload.responseState)
+    if (!state.conversations.some(item => item.conversation_id === cid)) void loadConversationList()
     if (normalizedPayload.component?.type === 'message') {
       nextTick(() => {
+        if (state.conversationId !== cid || state.isWaitingResponse) return
         semanticMemoryWindowRef.value?.setCurrentMemoryRefs?.(
           normalizedPayload.component?.memoryRefs || []
         )
@@ -1701,16 +1693,18 @@ const handleChatPayload = (payload) => {
 }
 
 const syncChatMessages = async (clientId = state.clientId) => {
-  if (!clientId || chatRecoveryInFlight) {
+  const cid = state.conversationId
+  const id = state.requestId
+  if (!clientId || !id || chatRecoveryInFlight.has(id)) {
     return
   }
 
-  chatRecoveryInFlight = true
+  chatRecoveryInFlight.add(id)
   try {
-    const after = Math.max(currentChatSyncAfter, latestChatEventTimestamp)
+    const after = latestChatEventTimestamp
     const params = new URLSearchParams({
       client_id: clientId,
-      client_type: 'web'
+      client_type: 'web', conversation_id: cid, request_id: id
     })
     if (after > 0) {
       params.set('after', String(after))
@@ -1723,11 +1717,25 @@ const syncChatMessages = async (clientId = state.clientId) => {
 
     const payload = await response.json()
     const messages = Array.isArray(payload?.messages) ? payload.messages : []
-    messages.forEach((item) => handleChatPayload(item))
+    if (state.conversationId !== cid || state.requestId !== id) return
+    messages.forEach(handleChatPayload)
+    // A background turn may outlive the event cache or a backend restart.
+    if (payload.pending === false && state.requestId === id && pendingTurns.has(cid)) {
+      const data = await loadConversationHistory(cid)
+      if (state.conversationId !== cid || state.requestId !== id || !pendingTurns.has(cid)) return
+      const turn = pendingTurns.get(cid)
+      if (Number(data.history?.at(-1)?.id || 0) > turn.historyId) {
+        pendingTurns.delete(cid)
+        applyConversationHistory(data.history)
+        if (!state.conversations.some(item => item.conversation_id === cid)) void loadConversationList()
+      } else {
+        failTurn(cid, turn, '任务已结束，未找到本轮回复。')
+      }
+    }
   } catch (error) {
     console.warn('补拉聊天消息失败:', error)
   } finally {
-    chatRecoveryInFlight = false
+    chatRecoveryInFlight.delete(id)
   }
 }
 
@@ -1738,7 +1746,11 @@ const startChatRecoveryTimer = () => {
       stopChatRecoveryTimer()
       return
     }
-    syncChatMessages()
+    const cid = state.conversationId
+    const turn = pendingTurns.get(cid)
+    if (turn?.error) return failTurn(cid, turn, turn.error)
+    if (turn?.requestId && !state.requestId) state.requestId = turn.requestId
+    void syncChatMessages()
   }, 4000)
 }
 
@@ -1796,8 +1808,9 @@ const connectChatSSE = (clientId) => {
 
 const stopSupervisorTurn = async () => {
   const id = state.requestId
-  if (!id || !state.isWaitingResponse || state.stopping) return
-  state.stopping = true
+  const turn = pendingTurns.get(state.conversationId)
+  if (!turn || !id || !state.isWaitingResponse || state.stopping) return
+  turn.stopping = state.stopping = true
   try {
     const response = await fetch('/api/chat/stop', {
       method: 'POST',
@@ -1807,15 +1820,19 @@ const stopSupervisorTurn = async () => {
       })
     })
     if (response.status === 404) {
+      turn.stopping = false
+      if (state.requestId !== id) return
       await syncChatMessages()
       if (state.requestId === id && state.isWaitingResponse) {
-        replacePendingMessageGroup(state.pendingResponseGroupId, '本轮已结束，请查看会话记录。', 'message')
+        failTurn(state.conversationId, turn, '本轮已结束，请查看会话记录。')
       }
     } else if (!response.ok) {
       throw new Error('停止请求未成功，请重试')
     }
   } catch (error) {
-    if (state.requestId === id) state.stopping = false
+    turn.stopping = false
+    if (state.requestId !== id) return
+    state.stopping = false
     message.error(error.message || '停止请求失败')
   }
 }
@@ -1847,93 +1864,88 @@ const sendMessage = async ({ restoreDraftOnError = false } = {}) => {
     placeholder: THINKING_PLACEHOLDER
   }).id
 
-  state.pendingResponseGroupId = aiMessageGroupId
-  scrollToBottom(true)
-
+  const cid = state.conversationId
+  const turn = beginPendingTurn(cid, aiMessageGroupId)
+  const skills = { skills: pendingSkills.value, skill_note: skillTaskNote.value.trim(), skill_target: skillTarget.value }
+  pendingSkills.value = []
+  skillTaskNote.value = ''
+  skillTarget.value = ''
   try {
-    clearResponseFallbackTimer()
-    state.requestId = ''
-    state.stopping = false
-    state.isWaitingResponse = true
-    currentChatSyncAfter = Math.max(0, Date.now() / 1000 - 2)
-    startResponseFallbackTimer(aiMessageGroupId)
-    startChatRecoveryTimer()
-
-    if (!state.clientId) {
-      state.clientId = `web-${Date.now()}-${Math.random().toString(36).substring(2, 10)}`
-    }
-
-    if (!state.chatEventSource || state.chatEventSource.readyState === 2) {
-      connectChatSSE(state.clientId)
-    }
-
     const response = await fetch('/api/chat/', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: userInput, client_id: state.clientId, conversation_id: cid, ...skills })
+    })
+    if (!response.ok) throw new Error('请求失败 ' + response.status)
+    const data = await response.json()
+    if (!data.request_id || data.conversation_id !== cid) {
+      failTurn(cid, turn, data.task_error === 'queue_full' ? '任务队列已满，请稍后再试。' : GENERIC_ERROR_MESSAGE)
+      return
+    }
+    acceptTurn(cid, turn, data.request_id)
+  } catch (error) {
+    if (cid === state.conversationId && restoreDraftOnError && !state.inputText) state.inputText = userInput
+    failTurn(cid, turn, GENERIC_ERROR_MESSAGE)
+  }
+}
+
+const beginPendingTurn = (cid, groupId) => {
+  const turn = {
+    groupId, messages: state.messages, title: state.conversationTitle,
+    historyId: lastHomeHistoryId, after: 0, requestId: '', stopping: false
+  }
+  pendingTurns.set(cid, turn)
+  state.pendingResponseGroupId = groupId
+  state.requestId = ''
+  state.stopping = false
+  state.isWaitingResponse = true
+  latestChatEventTimestamp = 0
+  startChatRecoveryTimer()
+  if (!state.chatEventSource || state.chatEventSource.readyState === 2) connectChatSSE(state.clientId)
+  scrollToBottom(true)
+  return turn
+}
+
+const acceptTurn = (cid, turn, id) => {
+  turn.requestId = id
+  if (!viewActive || state.conversationId !== cid || pendingTurns.get(cid) !== turn) return
+  state.requestId = id
+  // Catch events emitted before the POST acknowledgement.
+  void syncChatMessages()
+}
+
+const failTurn = (cid, turn, error) => {
+  turn.error = error
+  if (state.conversationId !== cid || pendingTurns.get(cid) !== turn || !viewActive) return
+  pendingTurns.delete(cid)
+  replacePendingMessageGroup(turn.groupId, error, 'error')
+}
+
+const submitDecision = async (packageId, text) => {
+  const cid = state.conversationId
+  if (!cid || state.isWaitingResponse || pendingTurns.has(cid)) return false
+  semanticMemoryWindowRef.value?.beginMemoryTurn?.()
+  appendMessage(text, 'sent')
+  const group = createAssistantMessageGroup({ pending: true, placeholder: THINKING_PLACEHOLDER })
+  const turn = beginPendingTurn(cid, group.id)
+  try {
+    const response = await fetch('/api/chat/decision', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        message: userInput,
-        client_id: state.clientId,
-        conversation_id: state.conversationId,
-        skills: pendingSkills.value,
-        skill_note: skillTaskNote.value.trim(),
-        skill_target: skillTarget.value,
+        conversation_id: cid, package_id: packageId, answer: text, client_id: state.clientId
       })
     })
-
-    if (!response.ok) {
-      throw new Error(`请求失败: ${response.status}`)
-    }
-
     const data = await response.json()
-
-    if (data.request_id && state.pendingResponseGroupId === aiMessageGroupId) {
-      state.requestId = data.request_id
-      clearResponseFallbackTimer()
+    if (!response.ok || !data.response?.request_id || data.response.conversation_id !== cid) {
+      failTurn(cid, turn, data.error === 'queue_full' ? '任务队列已满，请稍后再试。' : '提交决定失败，请重试。')
+      return false
     }
-    if (data.client_id) {
-      const nextClientId = data.client_id
-      const needsReconnect = (
-        !state.chatEventSource
-        || state.chatEventSource.readyState === 2
-        || state.clientId !== nextClientId
-      )
-
-      state.clientId = nextClientId
-      if (needsReconnect) {
-        connectChatSSE(state.clientId)
-      }
-
-      if (data.conversation_id) {
-        state.conversationId = data.conversation_id
-        rememberConversation(state.conversationId)
-      }
-    } else {
-      clearResponseFallbackTimer()
-      replacePendingMessageGroup(
-        aiMessageGroupId,
-        safeText(data.message) || 'No response received.',
-        'message'
-      )
-    }
-
-    pendingSkills.value = []
-    skillTaskNote.value = ''
-    skillTarget.value = ''
-    scrollToBottom()
-  } catch (error) {
-    console.error('发送消息失败:', error)
-    if (restoreDraftOnError && !state.inputText) state.inputText = userInput
-    clearResponseFallbackTimer()
-
-    if (state.messages.some((item) => item.id === aiMessageGroupId)) {
-      replacePendingMessageGroup(aiMessageGroupId, GENERIC_ERROR_MESSAGE, 'error')
-    } else {
-      appendMessage(GENERIC_ERROR_MESSAGE, 'received')
-      state.isWaitingResponse = false
-      state.pendingResponseGroupId = ''
-    }
+    acceptTurn(cid, turn, data.response.request_id)
+    return true
+  } catch {
+    failTurn(cid, turn, '提交决定失败，请重试。')
+    return false
   }
 }
 
@@ -1969,6 +1981,7 @@ async function toggleConversationDesktopPets() {
 watch([desktopPetTarget, terminalViewReady], ([pet, ready]) => {
   if (!pet || !ready) return
   desktopPetTarget.value = null
+  if (pet.conversationId !== state.conversationId) return
   selectDispatchTerminal({
     conversationId: pet.conversationId,
     fromDesktopPet: true,
@@ -1983,14 +1996,29 @@ watch([desktopPetTarget, terminalViewReady], ([pet, ready]) => {
   })
 })
 
-watch(() => state.conversationId, () => { terminalSelection.value = null })
+watch(() => state.conversationId, (cid, old) => {
+  terminalSelection.value = null
+  if (old) {
+    if (state.inputText || pendingSkills.value.length || skillTaskNote.value || skillTarget.value) {
+      inputDrafts.set(old, { text: state.inputText, skills: pendingSkills.value, note: skillTaskNote.value, target: skillTarget.value })
+    } else inputDrafts.delete(old)
+  }
+  const draft = inputDrafts.get(cid)
+  state.inputText = draft?.text || ''
+  pendingSkills.value = draft?.skills || []
+  skillTaskNote.value = draft?.note || ''
+  skillTarget.value = draft?.target || ''
+  skillPickerOpen.value = false
+  selectedSkillPaths.value = []
+  scheduledAgents.value = []
+  skillCatalog.value = []
+}, { flush: 'sync' })
 
 onMounted(async () => {
   viewActive = true
   const creatingRole = route.query.createRole === '1'
   await loadConversationList()
   const homePrompt = takeHomePrompt()
-  state.clientId = `web-${Date.now()}-${Math.random().toString(36).substring(2, 10)}`
   const restored = route.query.homeConversation === '1'
     ? false
     : await restoreActiveConversation({ preserveOnError: Boolean(homePrompt) })
@@ -2016,7 +2044,7 @@ onMounted(async () => {
   } catch (error) {
     // Storage may be unavailable; a pending jump is optional.
   }
-  connectChatSSE(state.clientId)
+  if (!state.chatEventSource) connectChatSSE(state.clientId)
   connectSSE()
   terminalViewReady.value = true
   startPeriodicRefresh()
@@ -2036,7 +2064,6 @@ onMounted(async () => {
 onUnmounted(() => {
   window.clearInterval(homeHistoryTimer)
   viewActive = false
-  clearResponseFallbackTimer()
   stopChatRecoveryTimer()
   cancelScheduledScroll()
   clearGeneralSseReconnectTimer()
@@ -2648,7 +2675,6 @@ onUnmounted(() => {
     color: var(--command-ink-faint);
   }
 }
-
 
       .disclaimer-text {
         position: fixed;
