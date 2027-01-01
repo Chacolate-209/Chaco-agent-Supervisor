@@ -14,7 +14,10 @@ from ._base_cli import ask_resident
 
 logger = logging.getLogger("RoleBase")
 WEEK = 7 * 86400
-ROOMS = ("蓝房", "粉房", "月白房", "暖橙房", "花园", "讨论室", "留言板", "信箱", "游乐厅", "咖啡吧", "维修间")
+ROOMS = (
+    "蓝房", "粉房", "月白房", "暖橙房", "花园", "讨论室", "留言板", "信箱",
+    "游乐厅", "咖啡吧", "维修间", "风洞室", "烘焙房", "照相馆", "海洋馆",
+)
 
 
 def _text(value, maximum):

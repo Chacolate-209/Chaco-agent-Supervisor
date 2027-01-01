@@ -1246,7 +1246,8 @@ const createNewConversation = async ({ projectCapture = false, pickWorkspace = t
     try {
       await setConversationWorkspace(cid, resolvedWorkspace)
     } catch (error) {
-      message.warning('工作区设置失败，将使用默认目录')
+      const detail = error?.response?.data?.message || error?.message || ''
+      message.warning(detail ? `${detail} 本会话将使用默认目录。` : '工作区设置失败，将使用默认目录')
     }
   }
 

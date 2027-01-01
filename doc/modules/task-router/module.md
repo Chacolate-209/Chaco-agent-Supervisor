@@ -12,7 +12,7 @@
 
 单个后端进程内，主管按会话排队。同一会话按入队顺序执行，不同会话默认最多并行 4 个。通过 `CHACO_TASK_PROCESSOR_WORKERS=1` 可退回串行。每轮新建 TaskProcessor，按会话恢复资料块。计划唤醒和主页聊天使用同一条队列，唤醒占用执行线程但不计入用户排队容量和统计。
 
-前端按 `conversation_id` 和 `request_id` 识别消息与停止请求。切换话题不会取消后台任务，切回时从消息缓存补拉进度。主管轮次按会话并发；本地 CLI 执行另按规范化工作区路径加互斥锁，两个会话指向同一项目目录时不会同时启动 CLI，不同项目目录仍并行。手动交互式 PTY 终端不在该锁内。
+前端按 `conversation_id` 和 `request_id` 识别消息与停止请求。切换话题不会取消后台任务，切回时从消息缓存补拉进度。主管轮次按会话并发；同一会话内可并行调度多个 CLI，不同会话之间也可并行。一个项目目录只能被一个会话选择为 CLI 工作区，代码在设置工作区时按规范化路径拒绝重复占用。
 
 ## 核心规则
 
@@ -122,6 +122,8 @@ full | 模块在当前进程直接读取正文；文件引用、最终回答和�
 停止 | 前端 POST /api/chat/stop。请求必须匹配客户端、会话和任务标识，已执行的操作保留。
 时间 | 主管默认有 900 秒处理时间，等待 CLI 可单独延长，总时间不超过 4500 秒。详见 decision-spec.md。
 验证 | server/scripts/test_supervisor_boundaries.py 和 test_supervisor_fs_and_turnlog.py
+真实 file 场景 | server/scripts/file_scenario_suite.py：真实模型 + 真实 TaskProcessor + 真实 file 工具；输入不含工具名；每个场景独立子进程和临时 CHACO_DATA_PATH；报告在 server/scripts/generated/file_scenarios/。非 file/final_answer 工具只记录并拦截。
+真实 memory 场景 | server/scripts/memory_scenario_suite.py：真实模型 + 真实 TaskProcessor + 真实 memory_search / memory_timeline；输入不含工具名；每个场景独立子进程和临时 CHACO_DATA_PATH，种子数据直接写真实语义/历史/账目/饮食存储；报告在 server/scripts/generated/memory_supervisor_scenarios/。
 ```
 
 ## 相关文件

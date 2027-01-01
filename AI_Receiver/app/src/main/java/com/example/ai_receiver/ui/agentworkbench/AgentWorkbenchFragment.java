@@ -161,6 +161,10 @@ public class AgentWorkbenchFragment extends Fragment {
         if (profile == null) {
             return;
         }
+        if (selectedProfile == null || !profile.id.equals(selectedProfile.id)) {
+            conversations.clear();
+            pendingConversation = null;
+        }
         selectedProfile = profile;
         // Share the role's conversation/session with desktop instead of
         // creating a mobile-only thread.
@@ -178,8 +182,11 @@ public class AgentWorkbenchFragment extends Fragment {
         if (selectedProfile == null) {
             return;
         }
-        workbenchRepository.loadConversations(selectedProfile.id, result -> {
-            if (!result.isSuccess() || !isAdded()) {
+        WorkbenchProfile requested = selectedProfile;
+        workbenchRepository.loadConversations(requested.id, result -> {
+            if (getView() == null || selectedProfile != requested) return;
+            if (!result.isSuccess()) {
+                Toast.makeText(requireContext(), result.getErrorMessage(), Toast.LENGTH_SHORT).show();
                 return;
             }
             conversations.clear();
@@ -308,11 +315,15 @@ public class AgentWorkbenchFragment extends Fragment {
         if (selectedProfile == null) {
             return;
         }
-        workbenchRepository.loadRuns(selectedProfile.id, selectedConversationId, RUN_LIMIT, result -> {
+        WorkbenchProfile requested = selectedProfile;
+        String conversation = selectedConversationId;
+        workbenchRepository.loadRuns(requested.id, conversation, RUN_LIMIT, result -> {
+            if (getView() == null || selectedProfile != requested || !conversation.equals(selectedConversationId)) return;
             if (!result.isSuccess()) {
                 if (!fromPoll) {
                     showError(result.getErrorMessage());
                 }
+                if (running) schedulePoll();
                 return;
             }
             List<WorkbenchModels.Run> runs = new ArrayList<>(result.getData().runs);

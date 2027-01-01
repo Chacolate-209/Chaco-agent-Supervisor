@@ -22,7 +22,8 @@
         <b>▲ {{ l.id }} ▼</b>
       </i>
     </div>
-    <div class="courier" :class="{ express: express }"><i></i></div>
+    <div v-if="!playing" class="courier" :class="{ express: express }"><i></i></div>
+    <div v-else-if="cart != null" class="courier race-cart" :style="{ left: cart - 32 + 'px' }"><i></i></div>
     <div
       v-for="r in rooms"
       :key="r.name"
@@ -30,17 +31,17 @@
       :class="{ dim: dim[r.name] }"
       :style="{ left: r.x + 'px', top: r.y - r.h + 6 + 'px', width: r.w + 'px', height: r.h + 'px' }"
     >
-      <div class="paint" :style="cropStyle(r)"></div>
+      <div class="paint" :class="{ studio: r.studio }" :style="cropStyle(r)"></div>
       <template v-for="obj in r.items" :key="obj.name">
         <button
           class="item"
-          :title="obj.name + ' · ' + descriptions[obj.action]"
+          :title="obj.name + ' · ' + (obj.title || descriptions[obj.action])"
           :aria-label="r.name + ' · ' + obj.name"
           :style="{ left: obj.x + '%', top: obj.y + '%', width: obj.w + '%', height: obj.h + '%' }"
           :class="[obj.action, { active: effects[r.name] === obj.action }]"
           @click="emit('use', r, obj)"
         >
-          <i class="beacon"></i><span>{{ descriptions[obj.action] }}</span>
+          <i class="beacon"></i><span>{{ obj.title || descriptions[obj.action] }}</span>
         </button>
       </template>
       <button
@@ -56,7 +57,15 @@
 </template>
 <script setup>
 import { rooms, lifts, corridors } from './layout.mjs'
-defineProps({ counts: Object, dim: Object, lights: Boolean, effects: Object, express: Boolean })
+defineProps({
+  counts: Object,
+  dim: Object,
+  lights: Boolean,
+  effects: Object,
+  express: Boolean,
+  playing: Boolean,
+  cart: Number
+})
 const emit = defineEmits(['use'])
 const descriptions = {
   sleep: '上床休息',
@@ -231,6 +240,9 @@ function cropStyle(r) {
 .dim .paint {
   opacity: 0.31;
 }
+.paint.studio {
+  background-image: url('@/assets/base-rooms.png');
+}
 .hotspot,
 .item {
   position: absolute;
@@ -400,6 +412,10 @@ function cropStyle(r) {
 .courier.express {
   animation-duration: 2s;
   background: #feedb3;
+}
+.courier.race-cart {
+  animation: none;
+  background: #ffbf55;
 }
 .courier.express:after {
   content: '✉';

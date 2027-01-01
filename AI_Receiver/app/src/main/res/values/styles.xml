@@ -189,19 +189,4 @@
         <item name="android:textSize">12sp</item>
         <item name="android:letterSpacing">0</item>
     </style>
-    <style name="CommandPrompt" parent="Widget.AppCompat.Button.Borderless">
-        <item name="android:layout_width">match_parent</item>
-        <item name="android:layout_height">wrap_content</item>
-        <item name="android:layout_marginTop">9dp</item>
-        <item name="android:background">@drawable/cmd_prompt</item>
-        <item name="android:gravity">start|center_vertical</item>
-        <item name="android:minHeight">56dp</item>
-        <item name="android:paddingStart">16dp</item>
-        <item name="android:paddingEnd">16dp</item>
-        <item name="android:textColor">@color/ai_on_surface</item>
-        <item name="android:textSize">15sp</item>
-        <item name="android:letterSpacing">0</item>
-        <item name="android:drawablePadding">14dp</item>
-        <item name="android:drawableEnd">@drawable/cmd_up_right</item>
-    </style>
 </resources>

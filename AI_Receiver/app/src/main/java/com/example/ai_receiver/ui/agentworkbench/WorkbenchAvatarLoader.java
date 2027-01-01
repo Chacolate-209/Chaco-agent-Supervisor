@@ -1,6 +1,5 @@
 package com.example.ai_receiver.ui.agentworkbench;
 
-import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.os.Handler;
@@ -8,6 +7,7 @@ import android.os.Looper;
 import android.widget.ImageView;
 
 import com.example.ai_receiver.api.ApiClient;
+import com.example.ai_receiver.network.ServerEndpoint;
 
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -31,7 +31,7 @@ public final class WorkbenchAvatarLoader {
             return;
         }
         imageView.setImageResource(fallbackResId);
-        String url = toAbsoluteUrl(imageView.getContext(), avatarUrl);
+        String url = ServerEndpoint.avatarUrl(ApiClient.getBaseUrlFromPreferences(imageView.getContext()), avatarUrl);
         if (url.isEmpty()) {
             imageView.setTag(null);
             return;
@@ -54,31 +54,6 @@ public final class WorkbenchAvatarLoader {
                 });
             }
         });
-    }
-
-    private static String toAbsoluteUrl(Context context, String rawUrl) {
-        String value = rawUrl == null ? "" : rawUrl.trim();
-        if (value.isEmpty()) {
-            return "";
-        }
-        if (value.startsWith("http://") || value.startsWith("https://")) {
-            return value;
-        }
-        String baseUrl = ApiClient.getBaseUrlFromPreferences(context);
-        if (baseUrl == null || baseUrl.trim().isEmpty()) {
-            return "";
-        }
-        String base = baseUrl.trim();
-        if (value.startsWith("/")) {
-            while (base.endsWith("/")) {
-                base = base.substring(0, base.length() - 1);
-            }
-            return base + value;
-        }
-        if (!base.endsWith("/")) {
-            base += "/";
-        }
-        return base + value;
     }
 
     private static Bitmap downloadBitmap(String url) {

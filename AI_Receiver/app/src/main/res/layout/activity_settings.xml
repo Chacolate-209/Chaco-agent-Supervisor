@@ -265,7 +265,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
-                        android:text="达到阈值后触发主动对话提醒"
+                        android:text="这些偏好保存到主机。当前主机版本暂未启用自动提醒。"
                         android:textAppearance="@style/TextAppearance.Chaco.Secondary" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>

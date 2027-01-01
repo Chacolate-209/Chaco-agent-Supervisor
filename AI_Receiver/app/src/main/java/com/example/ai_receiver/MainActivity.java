@@ -8,6 +8,7 @@ import android.view.MenuItem;
 import android.view.Menu;
 import android.widget.Toast;
 import com.example.ai_receiver.service.NotificationService;
+import com.example.ai_receiver.network.ServerSettings;
 import com.example.ai_receiver.ui.SettingsActivity;
 import com.example.ai_receiver.utils.NotificationHelper;
 import androidx.annotation.NonNull;
@@ -23,6 +24,16 @@ import com.example.ai_receiver.databinding.ActivityMainBinding;
 public class MainActivity extends AppCompatActivity {
     private AppBarConfiguration mAppBarConfiguration;
     private ActivityMainBinding binding;
+    private String activeHost;
+
+    @Override
+    protected void onRestart() {
+        super.onRestart();
+        if (!ServerSettings.getConnectUrl(this).equals(activeHost)) {
+            // A fresh activity owns the new host's fragments, clients and SSE streams.
+            startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
+        }
+    }
     private void requestNotificationPermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) !=
@@ -36,6 +47,7 @@ public class MainActivity extends AppCompatActivity {
     
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        activeHost = ServerSettings.getConnectUrl(this);
         super.onCreate(savedInstanceState);
         
         // 启动通知服务
@@ -113,6 +125,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        setIntent(intent);
         handleNotificationIntent(intent);
     }
 
@@ -152,7 +165,11 @@ public class MainActivity extends AppCompatActivity {
             // 原有的fragment处理逻辑
             if (intent.hasExtra("fragment")) {
                 String fragmentName = intent.getStringExtra("fragment");
-                // 旧账目手填入口已移除：通知/深链改到「上传」或「个人数据」
+                if ("quick_note".equals(fragmentName)) {
+                    NavController controller = Navigation.findNavController(this, R.id.nav_host_fragment_content_main);
+                    controller.navigate(R.id.nav_quick_note, null, new NavOptions.Builder().setLaunchSingleTop(true).build());
+                    return;
+                }
                 if ("account".equals(fragmentName)) {
                     try {
                         NavController navController = Navigation.findNavController(this, R.id.nav_host_fragment_content_main);
@@ -170,7 +187,6 @@ public class MainActivity extends AppCompatActivity {
                         NavController navController = Navigation.findNavController(this, R.id.nav_host_fragment_content_main);
                         navController.popBackStack(navController.getGraph().getStartDestinationId(), false);
                         navController.navigate(R.id.nav_agent_workbench);
-                        binding.appBarMain.bottomNavigation.setSelectedItemId(R.id.nav_agent_workbench);
                         Log.d("MainActivity", "agent workbench deep-link opened");
                     } catch (Exception e) {
                         Log.e("MainActivity", "打开工作台时出错", e);
@@ -204,7 +220,7 @@ public class MainActivity extends AppCompatActivity {
 
                         Log.d("MainActivity", "成功打开日程跟踪页面");
                         
-                        binding.appBarMain.bottomNavigation.setSelectedItemId(R.id.nav_schedule);
+                        binding.appBarMain.bottomNavigation.getMenu().findItem(R.id.nav_schedule).setChecked(true);
                         
                     } catch (Exception e) {
                         Log.e("MainActivity", "导航到日程跟踪页面时出错", e);

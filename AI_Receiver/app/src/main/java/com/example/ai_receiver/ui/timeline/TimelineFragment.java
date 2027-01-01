@@ -27,6 +27,7 @@ import androidx.navigation.Navigation;
 import com.example.ai_receiver.R;
 import com.example.ai_receiver.api.ApiClient;
 import com.example.ai_receiver.api.ApiService;
+import com.example.ai_receiver.network.NetworkError;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.floatingactionbutton.FloatingActionButton;
 
@@ -285,18 +286,24 @@ public class TimelineFragment extends Fragment implements DayTimelineView.Listen
                 Call<ResponseBody> call = api.getLifeTimeline(date, null, null, null);
                 activeCall = call;
                 Response<ResponseBody> resp = call.execute();
-                String body = resp.body() != null ? resp.body().string()
-                        : (resp.errorBody() != null ? resp.errorBody().string() : "{}");
-                List<TimelineNode> parsed = parseNodes(body, date);
+                if (!resp.isSuccessful() || resp.body() == null) {
+                    showLoadFailure(date, NetworkError.fromResponse(resp));
+                    return;
+                }
+                List<TimelineNode> parsed = parseNodes(resp.body().string(), date);
                 postUi(() -> {
                     setLoading(false);
                     activeCall = null;
+                    if (!date.equals(dayIso())) return;
                     nodes.clear();
                     nodes.addAll(parsed);
                     dayTimeline.setNodes(nodes);
                     tvDaySub.setText(date + " · " + nodes.size() + " 段");
                     loadBadges();
                     if (tvEmpty != null) {
+                        tvEmpty.setText("这天还没有片段");
+                        tvEmpty.setOnClickListener(null);
+                        tvEmpty.setClickable(false);
                         tvEmpty.setVisibility(nodes.isEmpty() ? View.VISIBLE : View.GONE);
                     }
                     if (scrollNow || dayIso().equals(todayIso())) {
@@ -306,49 +313,53 @@ public class TimelineFragment extends Fragment implements DayTimelineView.Listen
                     }
                 });
             } catch (Exception e) {
-                postUi(() -> {
-                    setLoading(false);
-                    if (isAdded()) {
-                        Toast.makeText(requireContext(),
-                                "加载失败: " + (e.getMessage() == null ? "" : e.getMessage()),
-                                Toast.LENGTH_SHORT).show();
-                    }
-                });
+                showLoadFailure(date, e instanceof org.json.JSONException
+                        ? "主机返回的时间轴格式不正确" : NetworkError.fromThrowable(e));
             }
         });
     }
 
-    private List<TimelineNode> parseNodes(String json, String fallbackDay) {
+    private void showLoadFailure(String date, String message) {
+        postUi(() -> {
+            if (!date.equals(dayIso())) return;
+            setLoading(false);
+            activeCall = null;
+            nodes.clear();
+            dayTimeline.setNodes(nodes);
+            tvDaySub.setText(date);
+            tvEmpty.setText(message + "\n点击重试");
+            tvEmpty.setOnClickListener(v -> loadDay(false));
+            tvEmpty.setVisibility(View.VISIBLE);
+        });
+    }
+
+    private List<TimelineNode> parseNodes(String json, String fallbackDay) throws org.json.JSONException {
         List<TimelineNode> list = new ArrayList<>();
-        try {
-            JSONObject obj = new JSONObject(json == null ? "{}" : json);
-            if (!obj.optBoolean("ok", false)) return list;
-            JSONArray arr = obj.optJSONArray("nodes");
-            if (arr == null) return list;
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject n = arr.optJSONObject(i);
-                if (n == null) continue;
-                TimelineNode node = new TimelineNode();
-                node.id = n.optString("id", "");
-                node.eventDate = n.optString("event_date", fallbackDay);
-                node.timeStart = n.optString("time_start", "12:00");
-                node.timeEnd = n.optString("time_end", "12:30");
-                node.startMinutes = n.optInt("start_minutes", parseHm(node.timeStart));
-                node.endMinutes = n.optInt("end_minutes", parseHm(node.timeEnd));
-                node.kind = n.optString("kind", "");
-                node.scheduleId = n.optString("schedule_id", "");
-                node.scheduleStatus = n.optString("schedule_status", "");
-                node.affairs = n.optString("affairs", "");
-                node.textPreview = n.optString("text_preview", "");
-                if (n.has("text") && !n.isNull("text")) {
-                    node.text = n.optString("text", null);
-                }
-                node.colorIndex = n.optInt("color_index", 0);
-                node.mediaCount = n.optInt("media_count", 0);
-                if (node.id.isEmpty()) continue;
-                list.add(node);
+        JSONObject obj = new JSONObject(json == null ? "{}" : json);
+        if (!obj.optBoolean("ok", false)) throw new org.json.JSONException("ok");
+        JSONArray arr = obj.getJSONArray("nodes");
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject n = arr.optJSONObject(i);
+            if (n == null) continue;
+            TimelineNode node = new TimelineNode();
+            node.id = n.optString("id", "");
+            node.eventDate = n.optString("event_date", fallbackDay);
+            node.timeStart = n.optString("time_start", "12:00");
+            node.timeEnd = n.optString("time_end", "12:30");
+            node.startMinutes = n.optInt("start_minutes", parseHm(node.timeStart));
+            node.endMinutes = n.optInt("end_minutes", parseHm(node.timeEnd));
+            node.kind = n.optString("kind", "");
+            node.scheduleId = n.optString("schedule_id", "");
+            node.scheduleStatus = n.optString("schedule_status", "");
+            node.affairs = n.optString("affairs", "");
+            node.textPreview = n.optString("text_preview", "");
+            if (n.has("text") && !n.isNull("text")) {
+                node.text = n.optString("text", null);
             }
-        } catch (Exception ignored) {
+            node.colorIndex = n.optInt("color_index", 0);
+            node.mediaCount = n.optInt("media_count", 0);
+            if (node.id.isEmpty()) continue;
+            list.add(node);
         }
         return list;
     }
@@ -592,7 +603,7 @@ public class TimelineFragment extends Fragment implements DayTimelineView.Listen
                 ApiService api = ApiClient.getApiService(requireContext());
                 Response<ResponseBody> resp = api.updateLifeTimelineNode(id, body).execute();
                 boolean ok = resp.isSuccessful();
-                if (!ok) {
+                if (resp.code() == 405 || resp.code() == 501) {
                     // some proxies strip PATCH — fall back to PUT
                     resp = api.updateLifeTimelineNodePut(id, body).execute();
                     ok = resp.isSuccessful();
@@ -658,7 +669,7 @@ public class TimelineFragment extends Fragment implements DayTimelineView.Listen
                 body.put("cancel_schedule", true);
                 Response<ResponseBody> resp = api.updateLifeTimelineNode(node.id, body).execute();
                 boolean ok = resp.isSuccessful();
-                if (!ok) {
+                if (resp.code() == 405 || resp.code() == 501) {
                     resp = api.updateLifeTimelineNodePut(node.id, body).execute();
                     ok = resp.isSuccessful();
                 }
@@ -784,6 +795,8 @@ public class TimelineFragment extends Fragment implements DayTimelineView.Listen
 
     private void postUi(Runnable r) {
         if (!isAdded()) return;
-        requireActivity().runOnUiThread(r);
+        requireActivity().runOnUiThread(() -> {
+            if (getView() != null) r.run();
+        });
     }
 }

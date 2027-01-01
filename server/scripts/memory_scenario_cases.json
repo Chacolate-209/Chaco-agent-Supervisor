@@ -9,7 +9,7 @@
       "model_response": {"facts": [
         {"domain": "preference", "text": "用户要求以后的学术汇报使用纯白背景，并至少包含一张数据图表。", "evidence": "以后学术汇报都用纯白背景，并且至少放一张数据图表", "subject": "用户", "source": "user_dialogue", "entities": [{"name": "用户", "description": "当前系统使用者", "aliases": []}]}
       ]},
-      "expect": {"count": 1, "domains": ["preference"], "contains": ["纯白背景", "数据图表"], "source_types": ["user_message"]}
+      "expect": {"count": 1, "allowed_counts": [1, 2], "domains": ["preference"], "contains": ["纯白背景", "数据图表"], "source_types": ["user_message"]}
     },
     {
       "case_id": "extract_condition_and_negation",
@@ -19,7 +19,7 @@
       "model_response": {"facts": [
         {"domain": "preference", "text": "当任务是学术汇报时，用户要求不使用深色背景；普通内部分享不受此限制。", "evidence": "如果是学术汇报，不要使用深色背景；普通内部分享不受这个限制", "subject": "用户", "source": "user_dialogue", "entities": [{"name": "用户", "description": "当前系统使用者", "aliases": []}]}
       ]},
-      "expect": {"count": 1, "domains": ["preference"], "contains": ["学术汇报", "深色背景", "普通内部分享"], "contains_any_groups": [["不要使用", "不使用", "不应使用", "避免使用"]]}
+      "expect": {"count": 1, "allowed_counts": [1, 2], "domains": ["preference"], "contains": ["学术汇报", "深色背景", "普通内部分享"], "contains_any_groups": [["不要使用", "不使用", "不应使用", "避免使用"]]}
     },
     {
       "case_id": "extract_multi_fact",

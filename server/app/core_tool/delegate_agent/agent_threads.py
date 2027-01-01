@@ -160,6 +160,41 @@ class ConversationAgentStore:
         """The one CLI workspace of this conversation ('' when not chosen yet)."""
         return str(self.get_conversation_settings(conversation_id).get("workspace_dir") or "").strip()
 
+    @staticmethod
+    def _workspace_key(workspace_dir: object) -> str:
+        text = str(workspace_dir or "").strip()
+        if not text:
+            return ""
+        try:
+            return os.path.normcase(str(Path(text).expanduser().resolve()))
+        except (OSError, RuntimeError, ValueError):
+            return text.casefold()
+
+    def _workspace_is_taken(self, workspace_dir: object, *, excluding: str) -> bool:
+        """Whether another conversation already owns this normalized folder."""
+        wanted = self._workspace_key(workspace_dir)
+        if not wanted:
+            return False
+        excluded_dir = self.root / _safe_id(excluding)
+        try:
+            for conversation_dir in self.root.iterdir():
+                if not conversation_dir.is_dir() or conversation_dir == excluded_dir:
+                    continue
+                settings_path = conversation_dir / "conversation.json"
+                if not settings_path.is_file():
+                    continue
+                try:
+                    settings = json.loads(settings_path.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                if isinstance(settings, dict) and self._workspace_key(
+                    settings.get("workspace_dir")
+                ) == wanted:
+                    return True
+        except OSError:
+            return False
+        return False
+
     def set_conversation_workspace(
         self,
         conversation_id: str,
@@ -167,13 +202,23 @@ class ConversationAgentStore:
         *,
         source: str = "user",
     ) -> Dict[str, Any]:
-        """Pin the conversation's CLI workspace; every CLI session shares it."""
+        """Pin the conversation's CLI workspace; every CLI session shares it.
+
+        A project folder may belong to only one conversation.  Several CLI
+        threads inside that conversation share it, and different conversations
+        stay on different folders.
+        """
         text = str(workspace_dir or "").strip()
         if not text:
             raise ValueError("workspace_dir is required")
         workspace = Path(text).expanduser()
-        workspace.mkdir(parents=True, exist_ok=True)
         with self._lock:
+            if self._workspace_is_taken(workspace, excluding=conversation_id):
+                raise ValueError(
+                    f"工作区文件夹已被其他会话使用：{workspace.resolve()}。"
+                    "一个文件夹只能分配给一个会话，请选择其他目录。"
+                )
+            workspace.mkdir(parents=True, exist_ok=True)
             payload = {
                 **self.get_conversation_settings(conversation_id),
                 "schema_version": 1,
@@ -232,6 +277,10 @@ class ConversationAgentStore:
         # workspaces are user project folders and must not show up in the
         # supervisor/panel file browser.
         default_dir = Path(DATA_PATH).resolve() / "workspaces" / _safe_id(cid)
+        if self._workspace_is_taken(default_dir, excluding=cid):
+            default_dir = default_dir.with_name(
+                f"{default_dir.name}-{uuid.uuid4().hex[:8]}"
+            )
         payload = self.set_conversation_workspace(cid, str(default_dir), source="default")
         return {"workspace_dir": payload["workspace_dir"], "source": "default"}
 

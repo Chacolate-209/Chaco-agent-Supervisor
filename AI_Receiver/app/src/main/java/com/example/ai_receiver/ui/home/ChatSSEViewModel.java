@@ -20,8 +20,16 @@ public class ChatSSEViewModel extends ViewModel {
     private static final String TAG = "ChatSSEViewModel";
     
     // 聊天SSE连接相关变量
-    private HttpURLConnection chatConnection;
-    private boolean isChatConnected = false;
+    private volatile HttpURLConnection chatConnection;
+    private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+    private double lastTimestamp;
+    private volatile boolean stopped;
+    private volatile boolean started;
+
+    public boolean hasStarted() {
+        return started;
+    }
+    private volatile boolean isChatConnected = false;
     private ExecutorService executorService;    
     
     // 消息状态
@@ -35,6 +43,7 @@ public class ChatSSEViewModel extends ViewModel {
         public long bubbleId;
         public String role;
         public String rawJson;
+        public String conversationId = "";
         
         public MessageData(String content, String type, long bubbleId, String role) {
             this(content, type, bubbleId, role, "");
@@ -62,11 +71,13 @@ public class ChatSSEViewModel extends ViewModel {
     /**
      * 连接聊天专用SSE服务器
      */
-    public void connectChatSSE(String baseUrl, String clientId) {
-        if (isChatConnected) {
+    public synchronized void connectChatSSE(String baseUrl, String clientId) {
+        if (stopped || isChatConnected) {
             return; // 已经连接，不需要重复连接
         }
         
+        started = true;
+        isChatConnected = true;
         executorService.execute(() -> {
             try {
                 // 构建聊天SSE URL
@@ -76,6 +87,7 @@ public class ChatSSEViewModel extends ViewModel {
                 // 创建连接
                 URL url = new URL(sseUrl);
                 chatConnection = (HttpURLConnection) url.openConnection();
+                if (stopped) return;
                 chatConnection.setRequestMethod("GET");
                 chatConnection.setRequestProperty("Accept", "text/event-stream");
                 chatConnection.setDoInput(true);
@@ -85,7 +97,6 @@ public class ChatSSEViewModel extends ViewModel {
                 // 检查响应码
                 int responseCode = chatConnection.getResponseCode();
                 if (responseCode == HttpURLConnection.HTTP_OK) {
-                    isChatConnected = true;
                     chatState.postValue("connected");
                     
                     // 读取SSE流
@@ -101,6 +112,7 @@ public class ChatSSEViewModel extends ViewModel {
                         }
                     }
                     reader.close();
+                    if (!stopped) chatState.postValue("error");
                 } else {
                     Log.e(TAG, "聊天SSE连接失败：" + responseCode);
                     chatState.postValue("error");
@@ -138,7 +150,10 @@ public class ChatSSEViewModel extends ViewModel {
             long bubbleId = jsonObject.optLong("bubbleId", System.currentTimeMillis());
             
             // 提取content、type和role字段并发布
-            if (jsonObject.has("content")) {
+            if (jsonObject.has("content") || "file_cards".equals(jsonObject.optString("type"))) {
+                double stamp = jsonObject.optDouble("timestamp", 0);
+                if (stamp > 0 && stamp <= lastTimestamp) return;
+                if (stamp > 0) lastTimestamp = stamp;
                 String type = jsonObject.optString("type", "message");
                 String role = jsonObject.optString("role", "ai");
                 String content = jsonObject.optString("content", "");
@@ -155,7 +170,15 @@ public class ChatSSEViewModel extends ViewModel {
                 }
                 
                 // 发布消息数据
-                receivedMessageData.postValue(new MessageData(content, type, bubbleId, role, data));
+                MessageData event = new MessageData(content, type, bubbleId, role, data);
+                event.conversationId = jsonObject.optString("conversation_id", "");
+                // LiveData.postValue coalesces consecutive SSE events in the same frame.
+                main.post(() -> {
+                    if (!stopped) {
+                        receivedMessageData.setValue(event);
+                        receivedMessageData.setValue(null);
+                    }
+                });
             }
             
         } catch (Exception e) {
@@ -196,8 +219,9 @@ public class ChatSSEViewModel extends ViewModel {
     }
     
     @Override
-    protected void onCleared() {
+    protected synchronized void onCleared() {
         super.onCleared();
+        stopped = true;
         disconnectChatSSE();
         if (executorService != null) {
             executorService.shutdown();

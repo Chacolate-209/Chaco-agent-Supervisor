@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>角色基地 · 新房间试映</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      min-height: 100svh;
+      background: linear-gradient(#0a18337a, #0b1b39ef),
+        url(../../../chat/src/assets/base-dusk.png) center/cover fixed;
+      color: #f6f1df;
+      font: 15px/1.6 system-ui, 'Microsoft Yahei', sans-serif;
+      display: grid;
+      place-items: center;
+    }
+    main {
+      width: min(1190px, 94vw);
+      padding: 4vh 0;
+    }
+    header,
+    footer,
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    header {
+      border-bottom: 1px solid #d2bb8175;
+      padding: 0 0 16px;
+      margin-bottom: 24px;
+    }
+    h1 {
+      font-size: 23px;
+      margin: 0;
+      letter-spacing: 3px;
+    }
+    h1 small {
+      font-size: 13px;
+      color: #cbdcf3;
+      font-weight: 400;
+      letter-spacing: 1px;
+      margin-left: 15px;
+    }
+    .mark {
+      font-size: 12px;
+      color: #ffe6ab;
+      font-weight: bold;
+      letter-spacing: 3px;
+    }
+    section {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 233px;
+      gap: 24px;
+    }
+    .stage {
+      align-self: center;
+      position: relative;
+      overflow: hidden;
+      border-radius: 14px;
+      border: 2px solid #dbc697;
+      box-shadow: 0 16px 42px #040d23a1, 0 0 0 5px #172d4b;
+      background: #132c51;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      aspect-ratio: 832/460;
+    }
+    nav {
+      display: grid;
+      grid-template-rows: repeat(4, 1fr);
+      gap: 12px;
+    }
+    button {
+      font: inherit;
+      cursor: pointer;
+      border-radius: 9px;
+      border: 1px solid #8da2ba;
+      color: #edf4ff;
+      background: #122943cf;
+      transition: background 0.2s, border-color 0.2s;
+    }
+    button:hover,
+    button:focus-visible {
+      border-color: #fbd48e;
+      background: #274765;
+    }
+    nav button {
+      display: flex;
+      align-items: center;
+      padding: 9px 12px;
+      gap: 15px;
+      text-align: left;
+    }
+    nav b {
+      display: block;
+      font-size: 18px;
+      letter-spacing: 2px;
+    }
+    nav small {
+      font-size: 12px;
+      opacity: 0.85;
+    }
+    nav i {
+      height: 58px;
+      width: 58px;
+      border-radius: 50%;
+      box-shadow: 0 0 0 2px #b9ad8b;
+      background-image: url(rooms.png);
+      background-size: 400% auto;
+      flex-shrink: 0;
+    }
+    nav [aria-pressed='true'],
+    .row [aria-pressed='true'] {
+      color: #183454;
+      background: linear-gradient(120deg, #fff7de, #e1edf6);
+      border-color: #ffe1a4;
+      box-shadow: inset 4px 0 #d3aa5b;
+    }
+    footer {
+      margin-top: 26px;
+      min-height: 84px;
+      border-block: 1px solid #acceee4a;
+      padding: 14px 0;
+    }
+    h2 {
+      font-size: 19px;
+      margin: 0 0 4px;
+      color: #ffe4aa;
+    }
+    p {
+      margin: 0;
+      color: #caddf1;
+      font-size: 14px;
+    }
+    .row button {
+      white-space: nowrap;
+      padding: 9px 16px;
+      font-weight: 600;
+    }
+    .bar {
+      height: 4px;
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      background: #ffe6a7;
+      box-shadow: 0 -1px 10px #fff6c1;
+    }
+    #pause {
+      padding: 4px 13px;
+      font-size: 13px;
+    }
+    @media (max-width: 970px) {
+      section {
+        grid-template-columns: 1fr;
+        gap: 14px;
+      }
+      nav {
+        grid-template-rows: 1fr;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 6px;
+      }
+      nav button {
+        justify-content: center;
+        padding: 8px 0;
+      }
+      nav i,
+      nav small,
+      .mark {
+        display: none;
+      }
+      nav b {
+        font-size: 15px;
+      }
+      footer {
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-top: 13px;
+      }
+      .row button {
+        padding: 7px 12px;
+      }
+      header {
+        margin-bottom: 12px;
+      }
+      h1 small {
+        display: block;
+        margin: 0;
+      }
+      h1 {
+        font-size: 18px;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <h1>角色基地<small>新房间试映</small></h1>
+      <div class="row"><span class="mark">◆　第二批　/　四间新房</span><button id="pause">暂停</button></div>
+    </header>
+    <section>
+      <div class="stage">
+        <canvas width="1248" height="690" aria-label="角色互动演示"></canvas>
+        <div class="bar"></div>
+      </div>
+      <nav aria-label="房间"></nav>
+    </section>
+    <footer>
+      <div>
+        <h2></h2>
+        <p></p>
+      </div>
+      <div class="row" id="actions"></div>
+    </footer>
+  </main>
+  <script src="preview.js"></script>
+</html>

@@ -1032,10 +1032,13 @@ class ProjectMemoryService:
                 row["experience_scope"] = "cross_project"
                 row["source_label"] = "跨项目经验"
             ranked.append((score, row))
+        # On a continuation the current package's own cards come first;
+        # otherwise cross-project cards rank above current-project history
+        # (current-project decisions/risks are delivered as guardrails).
         scope_priority = {
-            "cross_project": 3,
-            "current_project_history": 2,
-            "current_task": 1,
+            "current_task": 3,
+            "cross_project": 2,
+            "current_project_history": 1,
         }
         ranked.sort(
             key=lambda item: (

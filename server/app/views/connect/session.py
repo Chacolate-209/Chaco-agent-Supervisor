@@ -43,6 +43,7 @@ def _normalized_thresholds(value: Any) -> dict:
         "version": 1,
         "daily_expense": max(0.0, _safe_float(current.get("daily_expense"), 200.0)),
         "weather_alerts": cleaned[:20],
+        "time_trigger_enabled": _coerce_bool(current.get("time_trigger_enabled"), True),
     }
 
 
@@ -138,13 +139,15 @@ async def save_thresholds():
             changed = True
 
         if "time_trigger_enabled" in data:
-            if not manager.save_mood_trigger_state(_coerce_bool(data.get("time_trigger_enabled"))):
+            updated["time_trigger_enabled"] = _coerce_bool(data.get("time_trigger_enabled"))
+            changed = True
+            if not manager.save_mood_trigger_state(updated["time_trigger_enabled"]):
                 return jsonify({"status": "error", "message": "Failed to save time trigger state"}), 500
 
-        if not changed and "time_trigger_enabled" not in data:
+        if not changed:
             return jsonify({"status": "error", "message": "No supported threshold fields provided"}), 400
 
-        if changed and not manager.save_thresholds(updated):
+        if not manager.save_thresholds(updated):
             return jsonify({"status": "error", "message": "Failed to save thresholds"}), 500
 
         return jsonify({"status": "success", "message": "Settings saved", "data": updated}), 200

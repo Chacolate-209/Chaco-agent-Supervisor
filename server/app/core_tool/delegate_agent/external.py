@@ -15,7 +15,6 @@ from .adapters import (
     run_qwen,
 )
 from .providers import DEFAULT_PROVIDER_ORDER as PROVIDER_ORDER, normalize_provider_id
-from server.app.core_tool.core.workspace_gate import workspace_run_gate
 
 DEFAULT_PROVIDER_ORDER: Tuple[str, ...] = tuple(PROVIDER_ORDER)
 
@@ -52,27 +51,6 @@ def enabled_provider_names(providers: Dict[str, Any]) -> List[str]:
             if isinstance(cfg, dict) and cfg.get("enabled") is not False:
                 names.append(key)
     return names
-
-
-def _provider_workspace_dir(
-    cfg: Dict[str, Any],
-    session_state: Dict[str, Any] | None,
-) -> str:
-    state = session_state if isinstance(session_state, dict) else {}
-    template_vars = cfg.get("templateVars") if isinstance(cfg.get("templateVars"), dict) else {}
-    extra_vars = cfg.get("extra_vars") if isinstance(cfg.get("extra_vars"), dict) else {}
-    candidates = (
-        state.get("workspace_dir"),
-        state.get("provider_workdir"),
-        cfg.get("workdir"),
-        template_vars.get("WORKSPACE_DIR"),
-        extra_vars.get("WORKSPACE_DIR"),
-    )
-    for value in candidates:
-        text = str(value or "").strip()
-        if text and text.upper() != "PROJECT":
-            return text
-    return ""
 
 
 def run_local_external(
@@ -129,13 +107,12 @@ def run_local_external(
                 return provider_name, _provider_error(provider_name, "Provider adapter is unavailable.")
             continue
 
-        with workspace_run_gate(_provider_workspace_dir(cfg, session_state)):
-            result = runner(
-                prompt=prompt,
-                provider_cfg=cfg,
-                session_state=session_state,
-                on_output=on_output,
-            )
+        result = runner(
+            prompt=prompt,
+            provider_cfg=cfg,
+            session_state=session_state,
+            on_output=on_output,
+        )
         if result.get("success"):
             return provider_name, result
 

@@ -1,10 +1,16 @@
 // All coordinates are in map units. A room's y is the walking surface, not the top.
-export const width = 2520
-export const height = 1320
+export const width = 2860
+export const height = 1650
 const blue = [10, 20, 406, 267]
 const pink = [429, 20, 334, 267]
 // Hotspots are percentages within each crop. The first one is the room's default action.
 const item = (name, x, y, w, h, action, activity) => ({ name, x, y, w, h, action, activity })
+// Stage positions use the same 832 × 460 coordinate space as the animation.
+const show = (name, x, y, w, h, action, title, places, activity) => ({
+  ...item(name, x, y, w, h, action, activity),
+  title,
+  places
+})
 function bedroom(name, number, y, crop, tint) {
   const left = crop === blue
   return {
@@ -55,8 +61,8 @@ export const rooms = [
   },
   {
     name: '留言板',
-    x: 1697,
-    y: 456,
+    x: 1800,
+    y: 601,
     w: 398,
     h: 249,
     crop: [884, 316, 445, 268],
@@ -64,8 +70,8 @@ export const rooms = [
   },
   {
     name: '信箱',
-    x: 2222,
-    y: 456,
+    x: 2345,
+    y: 601,
     w: 239,
     h: 218,
     crop: [1337, 317, 322, 267],
@@ -76,8 +82,8 @@ export const rooms = [
   },
   {
     name: '咖啡吧',
-    x: 1900,
-    y: 775,
+    x: 1694,
+    y: 920,
     w: 450,
     h: 274,
     crop: [884, 616, 474, 302],
@@ -89,7 +95,7 @@ export const rooms = [
   },
   {
     name: '维修间',
-    x: 1740,
+    x: 2440,
     y: 1239,
     w: 284,
     h: 284,
@@ -108,23 +114,78 @@ export const rooms = [
       item('街机', 56, 59, 33, 53, 'arcade'),
       item('跳舞机', 82, 52, 18, 64, 'dance', '跳舞')
     ]
+  },
+  {
+    name: '风洞室',
+    x: 1792,
+    y: 282,
+    w: 490,
+    h: 239,
+    crop: [0, 10, 832, 460],
+    studio: true,
+    items: [
+      show('风力平台', 30, 76, 32, 33, 'flight', '接力飞行', [245, 581], '体验气流'),
+      show('风向标', 82, 46, 26, 60, 'planes', '纸飞机赛', [107, 228], '折纸飞机')
+    ]
+  },
+  {
+    name: '烘焙房',
+    x: 2260,
+    y: 920,
+    w: 531,
+    h: 258,
+    crop: [839, 10, 832, 460],
+    studio: true,
+    items: [
+      show('烤炉', 18, 61, 30, 54, 'dough', '面团接力', [224, 616], '烤面包'),
+      show('搅拌机', 53, 60, 28, 44, 'flour', '面粉突袭', [499, 716], '搅拌面糊')
+    ]
+  },
+  {
+    name: '照相馆',
+    x: 1715,
+    y: 1239,
+    w: 510,
+    h: 250,
+    crop: [0, 474, 832, 460],
+    studio: true,
+    items: [
+      show('相机', 20, 55, 29, 59, 'snapshot', '合照抢镜', [374, 525, 750], '拍照'),
+      show('星光幕布', 54, 45, 29, 48, 'mirror', '模仿秀', [374, 525], '练习摆姿势')
+    ]
+  },
+  {
+    name: '海洋馆',
+    x: 770,
+    y: 1580,
+    w: 640,
+    h: 280,
+    crop: [839, 474, 832, 460],
+    studio: true,
+    items: [
+      show('投喂器', 11, 65, 17, 42, 'feed', '喂鱼', [134, 725], '观察鱼群'),
+      show('气泡窗', 68, 46, 43, 54, 'bubble', '气泡接力', [229, 593], '看气泡')
+    ]
   }
 ]
 export const byName = Object.fromEntries(rooms.map((r) => [r.name, r]))
 export const lifts = [
-  { id: 'A', x: 582, stops: [282, 601, 920, 1239] },
-  { id: 'B', x: 1531, stops: [456, 601, 775, 920, 1239] }
+  { id: 'A', x: 582, stops: [282, 601, 920, 1239, 1580] },
+  { id: 'B', x: 1531, stops: [601, 920, 1239, 1580] }
 ]
 // The main transfer bridges include a through route in front of the meeting room
 // and arcade. The rooms on spurs are never used as shortcuts to another storey.
 const floors = [
-  [282, 70, 1577],
-  [456, 1531, 2461],
-  [601, 70, 1531],
-  [775, 1531, 2350],
-  [920, 70, 1531],
-  [1239, 70, 2024]
+  [282, 70, 2282],
+  [601, 70, 2584],
+  [920, 70, 2791],
+  [1239, 70, 2724],
+  [1580, 582, 1531]
 ]
+export function floorBounds(y) {
+  const floor = floors.find((row) => row[0] === y)
+  return floor && { left: floor[1], right: floor[2] }
+}
 export const corridors = []
 const nodes = []
 const edges = new Map()

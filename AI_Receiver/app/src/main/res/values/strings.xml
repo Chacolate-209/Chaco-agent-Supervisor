@@ -32,12 +32,6 @@
     <string name="chat_input_hint_task">给 Chaco 发消息…</string>
     <string name="chat_welcome">你好，我是 Chaco。可以和我讨论问题，也可以直接交代一个任务。</string>
     <string name="chat_intro">今天想做点什么？</string>
-    <string name="chat_plan">安排今天的日程</string>
-    <string name="chat_find">查找工作区文件</string>
-    <string name="chat_summary">整理一份工作小结</string>
-    <string name="draft_plan">帮我安排今天的日程，优先考虑以下事项：</string>
-    <string name="draft_find">帮我在工作区查找相关文件，关键词是：</string>
-    <string name="draft_summary">请根据以下内容，整理完成事项和下一步计划：</string>
     <string name="schedule_retry">重新加载</string>
     <string name="schedule_error">暂时无法获取日程</string>
 </resources>

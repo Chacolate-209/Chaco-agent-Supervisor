@@ -23,29 +23,10 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
-            android:layout_marginBottom="20dp"
             android:gravity="center"
             android:text="@string/chat_intro"
             android:textSize="23sp"
             android:textStyle="bold"
             android:textColor="@color/ai_on_surface" />
-
-        <androidx.appcompat.widget.AppCompatButton
-            android:id="@+id/prompt_plan"
-            style="@style/CommandPrompt"
-            android:text="@string/chat_plan"
-            android:drawableStart="@drawable/cmd_schedule" />
-
-        <androidx.appcompat.widget.AppCompatButton
-            android:id="@+id/prompt_find"
-            style="@style/CommandPrompt"
-            android:text="@string/chat_find"
-            android:drawableStart="@drawable/cmd_files" />
-
-        <androidx.appcompat.widget.AppCompatButton
-            android:id="@+id/prompt_summary"
-            style="@style/CommandPrompt"
-            android:text="@string/chat_summary"
-            android:drawableStart="@drawable/cmd_plan" />
     </LinearLayout>
 </ScrollView>

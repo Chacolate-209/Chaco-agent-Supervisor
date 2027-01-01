@@ -36,12 +36,16 @@ public class NotificationService extends Service {
     private static final String CHANNEL_ID = "ai_receiver_channel";
     private static final long SSE_RETRY_DELAY_MS = 5000L;
     private static final String TAG = "NotificationService";
-    private static final String MOBILE_EVENTS_CLIENT_ID = "android_notification_service";
+    private final String mobileEventsClientId = "notification_" + java.util.UUID.randomUUID();
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private ExecutorService executorService;
-    private HttpURLConnection sseConnection;
+    private volatile HttpURLConnection sseConnection;
+    private final android.content.SharedPreferences.OnSharedPreferenceChangeListener hostListener =
+            (preferences, key) -> {
+                if (ServerSettings.CONNECT_URL_KEY.equals(key)) disconnectSystemSse();
+            };
     private volatile boolean sseWorkerRunning = false;
     private volatile boolean shouldRunSse = true;
 
@@ -60,6 +64,8 @@ public class NotificationService extends Service {
 
         NotificationHelper.createNotificationChannel(this);
         executorService = Executors.newSingleThreadExecutor();
+        getSharedPreferences(ServerSettings.PREFERENCES_NAME, MODE_PRIVATE)
+                .registerOnSharedPreferenceChangeListener(hostListener);
     }
 
     @Override
@@ -90,6 +96,8 @@ public class NotificationService extends Service {
 
     @Override
     public void onDestroy() {
+        getSharedPreferences(ServerSettings.PREFERENCES_NAME, MODE_PRIVATE)
+                .unregisterOnSharedPreferenceChangeListener(hostListener);
         shouldRunSse = false;
         disconnectSystemSse();
         if (executorService != null) {
@@ -144,6 +152,7 @@ public class NotificationService extends Service {
                         }
 
                         sseConnection = connection;
+                        if (!shouldRunSse || !sseUrl.equals(buildSystemSseUrl())) continue;
                         try (BufferedReader reader = new BufferedReader(
                                 new InputStreamReader(connection.getInputStream()))) {
                             String line;
@@ -186,9 +195,9 @@ public class NotificationService extends Service {
     }
 
     private void disconnectSystemSse() {
-        if (sseConnection != null) {
-            sseConnection.disconnect();
-            sseConnection = null;
+        HttpURLConnection active = sseConnection;
+        if (active != null) {
+            active.disconnect();
         }
     }
 
@@ -293,10 +302,9 @@ public class NotificationService extends Service {
 
     private String buildSystemSseUrl() {
         try {
-            return ServerEndpoint.mobileEventsUrl(
-                    ServerSettings.getConnectUrl(this),
-                    MOBILE_EVENTS_CLIENT_ID
-            );
+            String url = ServerSettings.getConnectUrl(this);
+            if (ServerSettings.UNCONFIGURED.equals(url)) return "";
+            return ServerEndpoint.mobileEventsUrl(url, mobileEventsClientId);
         } catch (IllegalArgumentException exception) {
             Log.e(TAG, "Invalid server endpoint", exception);
             return "";
@@ -318,7 +326,7 @@ public class NotificationService extends Service {
                 .setOnlyAlertOnce(true)
                 .setAutoCancel(false);
         if (!workbench) {
-            builder.addAction(R.drawable.ic_action, "记一笔", createAccountPendingIntent())
+            builder.addAction(R.drawable.ic_action, "速记", createQuickNotePendingIntent())
                     .addAction(
                             R.drawable.ic_schedule,
                             "日程跟踪",
@@ -342,7 +350,7 @@ public class NotificationService extends Service {
                         : createHomePendingIntent())
                 .setAutoCancel(true);
         if (!workbench) {
-            builder.addAction(R.drawable.ic_action, "记一笔", createAccountPendingIntent())
+            builder.addAction(R.drawable.ic_action, "速记", createQuickNotePendingIntent())
                     .addAction(
                             R.drawable.ic_schedule,
                             "日程跟踪",
@@ -382,10 +390,9 @@ public class NotificationService extends Service {
         );
     }
 
-    private PendingIntent createAccountPendingIntent() {
+    private PendingIntent createQuickNotePendingIntent() {
         Intent accountIntent = new Intent(this, MainActivity.class);
-        accountIntent.putExtra("fragment", "account");
-        accountIntent.putExtra("action", "add_expense");
+        accountIntent.putExtra("fragment", "quick_note");
         accountIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         return PendingIntent.getActivity(
                 this,

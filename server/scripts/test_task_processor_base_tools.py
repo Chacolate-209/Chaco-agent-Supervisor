@@ -140,7 +140,10 @@ def main() -> int:
     assert_true("memory_timeline" in processor.available_tools, "timeline tool missing")
     assert_true("retrieve_context" not in processor.available_tools, "legacy mixed retrieval tool still exposed")
     assert_true("file_manage" not in processor.available_tools, "legacy file tool still exposed")
-    from server.app.prompt.supervisor_prompt_v2 import TOOL_CONTRACTS
+    from server.app.prompt.supervisor_prompt_v2 import (
+        TOOL_CONTRACTS,
+        render_task_processing_prompt,
+    )
     timeline_contract = next(c for c in TOOL_CONTRACTS if c["name"] == "memory_timeline")
     assert_true(
         tuple(timeline_contract["fields"]) == ("query", "range"),
@@ -149,6 +152,24 @@ def main() -> int:
     assert_true(
         "memory_timeline(query, range?)" == timeline_contract["signature"],
         f"memory_timeline signature drifted: {timeline_contract}",
+    )
+    file_contract = next(c for c in TOOL_CONTRACTS if c["name"] == "file")
+    assert_true(
+        "commands" in file_contract["fields"],
+        f"file contract should expose the batch field: {file_contract}",
+    )
+    assert_true(
+        "commands" in file_contract["signature"],
+        f"file signature should document batch commands: {file_contract}",
+    )
+    rendered_prompt = render_task_processing_prompt(processor.available_tools)
+    assert_true(
+        '"commands":["cat work/a.md"' in rendered_prompt,
+        "supervisor prompt is missing the file batch example",
+    )
+    assert_true(
+        '"command":"write work/notes.md"' in rendered_prompt,
+        "supervisor prompt is missing the file write example",
     )
 
     reminder_plan = parse_plan(

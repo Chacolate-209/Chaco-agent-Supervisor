@@ -33,6 +33,23 @@ public class ServerEndpointTest {
     }
 
     @Test
+    public void resolvesWorkbenchAvatarFromOrigin() {
+        String base = "https://example.org:8443/api/connect/";
+        String path = "/api/agent-workbench/avatars/builtin/a.png";
+        String expected = "https://example.org:8443" + path;
+        assertEquals(expected, ServerEndpoint.avatarUrl(base, path));
+        assertEquals(expected, ServerEndpoint.avatarUrl(base, path.substring(1)));
+        assertEquals(expected, ServerEndpoint.avatarUrl("another-host", expected));
+        assertEquals("", ServerEndpoint.avatarUrl(base, null));
+    }
+
+    @Test
+    public void rejectsInvalidPorts() {
+        assertThrows(IllegalArgumentException.class, () -> ServerEndpoint.normalizeConnectUrl("localhost:65536"));
+        assertThrows(IllegalArgumentException.class, () -> ServerEndpoint.normalizeConnectUrl("localhost:0"));
+    }
+
+    @Test
     public void rejectsNonHttpScheme() {
         assertThrows(IllegalArgumentException.class, () -> ServerEndpoint.normalizeConnectUrl("ftp://example.com"));
     }

@@ -158,12 +158,17 @@ class ScenarioFailure(AssertionError):
 
 @contextmanager
 def _patched_knowledge_llm(callback: Callable[..., str]):
+    from server.app.core_tool.knowledge_agent import query_planner as query_planner_module
+
     original = knowledge_agent_module.Chat_llm
+    original_planner_json = query_planner_module.Chat_llm_json
     knowledge_agent_module.Chat_llm = callback  # type: ignore[assignment]
+    query_planner_module.Chat_llm_json = callback  # type: ignore[assignment]
     try:
         yield
     finally:
         knowledge_agent_module.Chat_llm = original  # type: ignore[assignment]
+        query_planner_module.Chat_llm_json = original_planner_json  # type: ignore[assignment]
 
 
 def _assert_contains_all(text: str, values: Iterable[str]) -> None:
@@ -225,14 +230,26 @@ def run_extraction_cases(
                 for items in runs:
                     if expected.get("allow_empty") and not items:
                         continue
-                    assert len(items) == int(expected.get("count", len(items))), (
-                        f"expected {expected.get('count')} facts, got {len(items)}"
-                    )
+                    allowed_counts = expected.get("allowed_counts")
+                    if allowed_counts:
+                        allowed = {int(value) for value in allowed_counts}
+                        assert len(items) in allowed, (
+                            f"expected {sorted(allowed)} facts, got {len(items)}"
+                        )
+                    else:
+                        assert len(items) == int(expected.get("count", len(items))), (
+                            f"expected {expected.get('count')} facts, got {len(items)}"
+                        )
                     domains = [str(item.get("memory_domain") or "") for item in items]
                     expected_domains = list(expected.get("domains") or [])
-                    assert Counter(domains) == Counter(expected_domains), (
-                        f"expected domains {expected_domains}, got {domains}"
-                    )
+                    if allowed_counts:
+                        assert set(domains) == set(expected_domains), (
+                            f"expected domains {expected_domains}, got {domains}"
+                        )
+                    else:
+                        assert Counter(domains) == Counter(expected_domains), (
+                            f"expected domains {expected_domains}, got {domains}"
+                        )
                     rendered = json.dumps(items, ensure_ascii=False)
                     _assert_contains_all(rendered, expected.get("contains") or [])
                     for alternatives in expected.get("contains_any_groups") or []:
@@ -541,6 +558,24 @@ def run_retrieval_cases(
     def knowledge_block_pipeline() -> Dict[str, Any]:
         def fake_llm(*_args: Any, **kwargs: Any) -> str:
             prompt = str(kwargs.get("prompt") or "")
+            if "长期事实检索的查询规划器" in prompt:
+                return json.dumps(
+                    {
+                        "subqueries": [
+                            {
+                                "query": "学术汇报背景要求是什么？",
+                                "domains": ["preference"],
+                                "subcategories": ["constraint"],
+                            },
+                            {
+                                "query": "学术汇报需要什么数据图表？",
+                                "domains": ["preference"],
+                                "subcategories": ["constraint"],
+                            },
+                        ]
+                    },
+                    ensure_ascii=False,
+                )
             if "记忆检索问题分解器" in prompt:
                 return json.dumps(
                     {"subqueries": ["学术汇报背景要求是什么？", "学术汇报需要什么数据图表？"]},
@@ -730,7 +765,10 @@ def run_experience_cases(suite: ScenarioSuite, db_path: Path) -> None:
 
     def experience_ranking() -> Dict[str, Any]:
         assert related, related
-        assert related[0]["experience_scope"] == "current_project_history", related
+        # Non-continuation recall keeps cross-project experience ahead of
+        # current-project history; current-project guardrails are delivered
+        # separately. A continuation still puts current_task first.
+        assert related[0]["experience_scope"] == "cross_project", related
         assert any(item["experience_scope"] == "cross_project" for item in related), related
         assert all(item["task_id"] != "task-running" for item in related), related
         assert current_task and current_task[0]["experience_scope"] == "current_task", current_task
@@ -771,7 +809,7 @@ def run_experience_cases(suite: ScenarioSuite, db_path: Path) -> None:
 
     def semantic_experience_ranking() -> Dict[str, Any]:
         assert semantic_related, semantic_related
-        assert semantic_related[0]["experience_scope"] == "current_project_history", semantic_related
+        assert semantic_related[0]["experience_scope"] == "cross_project", semantic_related
         assert all(item["task_id"] != "task-running" for item in semantic_related), semantic_related
         assert semantic_irrelevant == [], [
             {

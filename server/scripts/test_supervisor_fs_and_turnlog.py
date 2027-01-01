@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 import uuid
 import zipfile
 from pathlib import Path
@@ -63,6 +64,139 @@ def verify_file_commands() -> None:
             assert run("write diary/tmp.md", content="diary")["success"]
             assert run("rm diary/tmp.md")["success"]
             print("file command tests passed")
+
+
+def verify_file_batch() -> None:
+    with TemporaryDirectory() as directory:
+        root = Path(directory).resolve()
+        roots = {
+            "work": root / "work",
+            "diary": root / "diary",
+            "library": root / "library",
+            "materials": root / "materials",
+        }
+        for path in roots.values():
+            path.mkdir(parents=True)
+        with (
+            patch.object(supervisor_fs, "supervisor_roots", return_value=roots),
+            patch.object(supervisor_fs, "_CWD_STATE_PATH", root / "cwd.json"),
+        ):
+            results = supervisor_fs.run_file_batch(
+                "conv-batch",
+                [
+                    {"command": "write batch.md", "content": "第一行\n"},
+                    "cat work/batch.md",
+                    {"command": "append batch.md", "content": "第二行\n"},
+                    "cat work/batch.md",
+                    "ls work",
+                ],
+            )
+            assert [item["success"] for item in results] == [True] * 5, results
+            assert "第一行" in results[1]["message"], results[1]
+            assert "第一行" in results[3]["message"] and "第二行" in results[3]["message"], results[3]
+            assert results[4].get("read_result") is True
+
+            for invalid in (
+                "cat work/batch.md",
+                [],
+                ["cat work/batch.md"] * 9,
+                [{"command": "cat work/batch.md\nls work"}],
+            ):
+                try:
+                    supervisor_fs.run_file_batch("conv-batch", invalid)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError(f"invalid batch was accepted: {invalid!r}")
+
+            # Two safe reads must overlap; writes and cd are exclusive barriers.
+            barrier = threading.Barrier(2, timeout=3)
+            events: list[tuple[str, str]] = []
+            event_lock = threading.Lock()
+
+            def fake(conversation_id, command, **kwargs):
+                with event_lock:
+                    events.append(("start", command))
+                if command in {"cat work/left.md", "cat work/right.md"}:
+                    barrier.wait()
+                with event_lock:
+                    events.append(("end", command))
+                return {
+                    "success": True,
+                    "message": command,
+                    "read_result": command.startswith("cat "),
+                    "changed": False if command.startswith("cat ") else True,
+                    "command": command,
+                }
+
+            with patch.object(supervisor_fs, "run_file_command", side_effect=fake):
+                parallel_results = supervisor_fs.run_file_batch(
+                    "conv-batch",
+                    [
+                        "cat work/left.md",
+                        "cat work/right.md",
+                        "write work/after.md",
+                        "cat work/after.md",
+                    ],
+                )
+            assert [item["command"] for item in parallel_results] == [
+                "cat work/left.md",
+                "cat work/right.md",
+                "write work/after.md",
+                "cat work/after.md",
+            ], parallel_results
+            by_command = {command: event for event, command in events}
+            assert events.index(("end", "cat work/left.md")) < events.index(("start", "write work/after.md"))
+            assert events.index(("end", "cat work/right.md")) < events.index(("start", "write work/after.md"))
+            assert events.index(("end", "write work/after.md")) < events.index(("start", "cat work/after.md"))
+            assert "cat work/after.md" in by_command
+            print("file batch tests passed")
+
+
+def verify_file_batch_tool() -> None:
+    from server.app.core_tool.core.task_processor import TaskProcessor
+
+    with TemporaryDirectory() as directory:
+        root = Path(directory).resolve()
+        roots = {
+            "work": root / "work",
+            "diary": root / "diary",
+            "library": root / "library",
+            "materials": root / "materials",
+        }
+        for path in roots.values():
+            path.mkdir(parents=True)
+        (roots["work"] / "a.md").write_text("A 文件正文", encoding="utf-8")
+        (roots["work"] / "b.md").write_text("B 文件正文", encoding="utf-8")
+        processor = TaskProcessor()
+        processor.current_conversation_id = "conv-batch-tool"
+        with (
+            patch.object(supervisor_fs, "supervisor_roots", return_value=roots),
+            patch.object(supervisor_fs, "_CWD_STATE_PATH", root / "cwd.json"),
+        ):
+            response = processor._file_command(
+                {
+                    "tool": "file",
+                    "params": {
+                        "command": "",
+                        "commands": ["cat work/a.md", "cat work/b.md", "cat work/missing.md"],
+                        "content": None,
+                        "old_text": None,
+                        "new_text": None,
+                    },
+                },
+                "批量读两个文件",
+            )
+            assert response["success"] is True, response
+            assert response["result"]["batch"] is True
+            assert response["result"]["failed_count"] == 1, response["result"]
+            ids = response["result"]["data_block_ids"]
+            assert len(ids) == 2, response["result"]
+            bodies = [processor.data_manager.get_block(block_id).data for block_id in ids]
+            assert "A 文件正文" in bodies[0] and "B 文件正文" in bodies[1], bodies
+            assert "资料块 #" in response["message"], response["message"]
+            assert "失败" in response["message"], response["message"]
+        print("file batch tool tests passed")
 
 
 def verify_turn_log_blocks() -> None:
@@ -176,6 +310,8 @@ def verify_turn_log_blocks() -> None:
 
 def main() -> int:
     verify_file_commands()
+    verify_file_batch()
+    verify_file_batch_tool()
     verify_turn_log_blocks()
     return 0
 

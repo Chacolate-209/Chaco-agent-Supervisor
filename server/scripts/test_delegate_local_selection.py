@@ -40,7 +40,6 @@ def _bootstrap() -> Dict[str, Any]:
         "server",
         "server.app",
         "server.app.core_tool",
-        "server.app.core_tool.core",
         "server.app.core_tool.capability_registry",
         "server.app.core_tool.delegate_agent",
         "server.app.core_tool.delegate_agent.adapters",
@@ -62,10 +61,6 @@ def _bootstrap() -> Dict[str, Any]:
     rank = _load(
         "server.app.core_tool.capability_registry.rank",
         "server/app/core_tool/capability_registry/rank.py",
-    )
-    _load(
-        "server.app.core_tool.core.workspace_gate",
-        "server/app/core_tool/core/workspace_gate.py",
     )
     _load(
         "server.app.core_tool.delegate_agent.providers",

@@ -757,7 +757,7 @@ def _upload_exchange_files(files: Any, *, source: str = "", note: str = "") -> D
 
 
 def _upload_staging_file_storage(file_storage: Any, *, target_dir: str) -> Dict[str, Any]:
-    """Stream a remote-device upload to staging without buffering up to 2 GiB."""
+    """Stream an upload to staging using the configured per-file limit."""
     filename = str(getattr(file_storage, "filename", "") or "").strip()
     validation_error = chaco_manager._validate_upload_payload(b"x", filename)
     if validation_error and str(validation_error.get("error") or "") not in {"file_too_large"}:
@@ -773,6 +773,7 @@ def _upload_staging_file_storage(file_storage: Any, *, target_dir: str) -> Dict[
     target = _ensure_unique_path(target_root / safe_filename, ensure_timestamp=True)
     partial = target.with_name(f".{target.name}.part")
     written = 0
+    max_bytes = chaco_manager._upload_max_bytes()
     try:
         stream = getattr(file_storage, "stream", file_storage)
         with partial.open("wb") as handle:
@@ -781,7 +782,7 @@ def _upload_staging_file_storage(file_storage: Any, *, target_dir: str) -> Dict[
                 if not chunk:
                     break
                 written += len(chunk)
-                if written > MAX_DELIVERY_BYTES:
+                if written > max_bytes:
                     raise ValueError("file_too_large")
                 handle.write(chunk)
         if written <= 0:
@@ -1597,18 +1598,11 @@ async def upload_mobile_workspace_file():
     if not files:
         return jsonify({"success": False, "error": "missing file"}), 400
 
-    results = [item for item in (result.get("results") or []) if isinstance(item, dict)]
-    failed_count = sum(1 for item in results if not item.get("success"))
-    result["uploaded_count"] = sum(1 for item in results if item.get("success"))
-    result["failed_count"] = failed_count
-    result["success"] = failed_count == 0
-    if failed_count:
-        result["error"] = next(
-            (str(item.get("error") or "文件上传失败") for item in results if not item.get("success")),
-            "文件上传失败",
-        )
-        result["message"] = result["error"]
-        result["status_code"] = 400
+    # Mobile uploads always go to the desktop review queue, including legacy
+    # clients that still send destination=library.
+    result = await asyncio.to_thread(
+        _upload_workspace_files, files, destination=_MOBILE_CURRENT_WORK_SCOPE
+    )
     status_code = int(result.pop("status_code", 200))
     return jsonify(result), status_code
 

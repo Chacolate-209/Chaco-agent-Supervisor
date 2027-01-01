@@ -4,9 +4,6 @@ package com.example.ai_receiver.ui;
 import android.content.SharedPreferences;
 
 import android.os.Bundle;
-import android.provider.Settings;
-import android.util.Log;
-import android.webkit.WebView;
 import android.widget.Button;
 import android.net.Uri;
 
@@ -51,8 +48,9 @@ public class SettingsActivity extends AppCompatActivity {
     private MaterialButton clearAvatarButton;
     private ActivityResultLauncher<String[]> pickAvatarLauncher;
 
-    private static final int REQUEST_CODE_SCREEN_CAPTURE = 100;
-    private static final int REQUEST_CODE_OVERLAY_PERMISSION = 101;
+    private Boolean loadedTrigger;
+    private String loadedExpense = "";
+    private int loadGeneration;
 
     private void refreshAvatarPreview() {
         if (assistantAvatarPreview != null) {
@@ -105,19 +103,21 @@ public class SettingsActivity extends AppCompatActivity {
         etDailyExpense = findViewById(R.id.etDailyExpense);
         etLifeIngestToken = findViewById(R.id.etLifeIngestToken);
         textViewExplanation = findViewById(R.id.textViewExplanation);
-        // 读取已保存的 BASE_URL 和 时间触发开关状态
-        SharedPreferences preferences = getSharedPreferences("AppSettings", MODE_PRIVATE);
+        SharedPreferences preferences = getSharedPreferences(ServerSettings.PREFERENCES_NAME, MODE_PRIVATE);
         String savedBaseUrl = ServerSettings.getConnectUrl(this);
-        boolean isTimeTriggerEnabled = preferences.getBoolean("TIME_TRIGGER_ENABLED", true);
-        
-        editTextBaseUrl.setText(savedBaseUrl);
-        switchTimeTrigger.setChecked(isTimeTriggerEnabled);
-        textViewExplanation.setText("填入电脑的 IP 地址（例如：192.168.1.100）");
-
-        etLifeIngestToken.setText(ServerSettings.getLifeIngestToken(this));
-        
-        // 加载阈值设置
-        loadThresholdSettings();
+        boolean configured = !ServerSettings.UNCONFIGURED.equals(savedBaseUrl);
+        editTextBaseUrl.setText(configured ? savedBaseUrl : "");
+        textViewExplanation.setText(BuildConfig.DEBUG
+                ? "填写主机地址，未指定端口时使用 7000"
+                : "填写 HTTPS 地址，未指定端口时使用 7000");
+        switchTimeTrigger.setChecked(preferences.getBoolean("TIME_TRIGGER_ENABLED", true));
+        String initialToken = ServerSettings.getLifeIngestToken(this, savedBaseUrl);
+        etLifeIngestToken.setText(initialToken);
+        if (configured) loadThresholdSettings();
+        else {
+            switchTimeTrigger.setEnabled(false);
+            etDailyExpense.setEnabled(false);
+        }
 
         saveButton.setOnClickListener(v -> {
             String baseUrl = editTextBaseUrl.getText().toString().trim();
@@ -134,197 +134,113 @@ public class SettingsActivity extends AppCompatActivity {
                 return;
             }
             
-            Log.d("BaseUrl", "Final URL: " + finalBaseUrl);
-            // 保存 BASE_URL 到 SharedPreferences
-            SharedPreferences.Editor editor = preferences.edit();
-            ServerSettings.saveConnectUrl(editor, finalBaseUrl);
-            editor.putBoolean("TIME_TRIGGER_ENABLED", switchTimeTrigger.isChecked());
-            
-            if (!ServerSettings.saveLifeIngestToken(
-                    this,
-                    etLifeIngestToken.getText() == null ? "" : etLifeIngestToken.getText().toString()
-            )) {
-                Toast.makeText(this, "生活数据访问令牌保存失败", Toast.LENGTH_LONG).show();
+            if (ServerSettings.LEGACY_DEFAULT_CONNECT_URL.equals(finalBaseUrl)
+                    || ServerSettings.UNCONFIGURED.equals(finalBaseUrl)) {
+                editTextBaseUrl.setError("请填写实际主机地址");
                 return;
             }
-            
-            editor.apply();  // 异步保存
+            boolean switching = !finalBaseUrl.equals(ServerSettings.getConnectUrl(this));
+            Map<String, Object> updates = new HashMap<>();
+            String expense = String.valueOf(etDailyExpense.getText()).trim();
+            if (!switching && !expense.isEmpty() && !expense.equals(loadedExpense)) {
+                try {
+                    double amount = Double.parseDouble(expense);
+                    if (!Double.isFinite(amount) || amount < 0) throw new NumberFormatException();
+                    updates.put("daily_expense", amount);
+                } catch (NumberFormatException e) {
+                    etDailyExpense.setError("请填入有效的非负金额");
+                    return;
+                }
+            }
+            boolean trigger = switchTimeTrigger.isChecked();
+            if (!switching && loadedTrigger != null && loadedTrigger != trigger) {
+                updates.put("time_trigger_enabled", trigger);
+            }
+            String enteredToken = String.valueOf(etLifeIngestToken.getText()).trim();
+            if (switching && enteredToken.equals(ServerSettings.getLifeIngestToken(this,
+                    ServerSettings.getConnectUrl(this)))) {
+                enteredToken = ServerSettings.tokenForHost(this, finalBaseUrl);
+                etLifeIngestToken.setText(enteredToken);
+            }
+            if (!ServerSettings.saveLifeIngestToken(this, finalBaseUrl, enteredToken)) {
+                notifyUser("生活数据访问令牌保存失败");
+                return;
+            }
+            SharedPreferences.Editor editor = preferences.edit();
+            ServerSettings.saveConnectUrl(editor, finalBaseUrl);
+            if (switching) {
+                editor.remove("CHAT_CONVERSATION_ID").remove("CHAT_CONVERSATION_TITLE").remove("LAST_FILE_CARDS");
+            }
+            editor.putBoolean("TIME_TRIGGER_ENABLED", trigger);
+            editor.apply();
 
-            // 保存阈值设置
-            saveThresholdSettings();
-
-            Toast.makeText(getApplicationContext(), "设置保存成功", Toast.LENGTH_SHORT).show();
+            if (switching) {
+                // Never write the previous host's thresholds to a new server.
+                loadedExpense = "";
+                loadedTrigger = null;
+                etDailyExpense.setText("");
+                notifyUser("主机地址已保存，正在读取新主机设置");
+                loadThresholdSettings();
+            } else if (updates.isEmpty()) {
+                notifyUser("本机设置已保存");
+                if (loadedTrigger == null) loadThresholdSettings();
+            } else {
+                syncThresholds(ApiClient.getApiService(this).saveThresholds(updates), true);
+            }
         });
     }
 
-    /**
-     * 加载阈值设置
-     */
     private void loadThresholdSettings() {
-        ApiService apiService = ApiClient.getApiService(this);
-        if (apiService != null) {
-            Call<Map<String, Object>> call = apiService.getThresholds();
-            call.enqueue(new Callback<Map<String, Object>>() {
-                @Override
-                public void onResponse(Call<Map<String, Object>> call, Response<Map<String, Object>> response) {
-                    if (response.isSuccessful() && response.body() != null) {
-                        try {
-                            Map<String, Object> body = response.body();
-                            Object payload = body.get("data");
-                            Map<String, Object> data = payload instanceof Map
-                                    ? (Map<String, Object>) payload
-                                    : body;
-                            // 设置当前值
-                            if (data.containsKey("daily_expense")) {
-                                etDailyExpense.setText(String.valueOf(data.get("daily_expense")));
-                            }
-                        } catch (Exception e) {
-                            e.printStackTrace();
-                            Toast.makeText(SettingsActivity.this, "解析阈值数据失败", Toast.LENGTH_SHORT).show();
-                        }
-                    }
-                }
-
-                @Override
-                public void onFailure(Call<Map<String, Object>> call, Throwable t) {
-                    Toast.makeText(SettingsActivity.this, "获取阈值设置失败: " + t.getMessage(), Toast.LENGTH_SHORT).show();
-                }
-            });
-        }
+        syncThresholds(ApiClient.getApiService(this).getThresholds(), false);
     }
-    /**
-     * 保存阈值设置
-     */
-    private void saveThresholdSettings() {
-        ApiService apiService = ApiClient.getApiService(this);
-        if (apiService != null) {
-            String dailyExpense = etDailyExpense.getText().toString();
-            // 验证输入
-            if (dailyExpense.isEmpty()) {
-                Toast.makeText(this, "请填写每日消费阈值", Toast.LENGTH_SHORT).show();
-                return;
+
+    private void syncThresholds(Call<Map<String, Object>> call, boolean saving) {
+        int generation = ++loadGeneration;
+        etDailyExpense.setEnabled(false);
+        switchTimeTrigger.setEnabled(false);
+        if (saving) saveButton.setEnabled(false);
+        call.enqueue(new Callback<Map<String, Object>>() {
+            @Override
+            public void onResponse(Call<Map<String, Object>> call, Response<Map<String, Object>> response) {
+                if (generation != loadGeneration || isDestroyed()) return;
+                Map<String, Object> body = response.body();
+                if (!response.isSuccessful() || body == null || !"success".equals(body.get("status"))
+                        || !(body.get("data") instanceof Map)) {
+                    failed();
+                    return;
+                }
+                Map<?, ?> data = (Map<?, ?>) body.get("data");
+                if (data.get("daily_expense") instanceof Number) {
+                    loadedExpense = String.valueOf(data.get("daily_expense"));
+                    etDailyExpense.setText(loadedExpense);
+                }
+                Object enabled = data.get("time_trigger_enabled");
+                loadedTrigger = enabled instanceof Boolean ? (Boolean) enabled : null;
+                if (loadedTrigger != null) switchTimeTrigger.setChecked(loadedTrigger);
+                finishSync();
+                if (saving) notifyUser("主机设置已同步");
             }
 
-            // 创建新的阈值对象
-            Map<String, Object> newThresholds = new HashMap<>();
-            newThresholds.put("daily_expense", Float.parseFloat(dailyExpense));
-
-            Call<Map<String, Object>> call = apiService.saveThresholds(newThresholds);
-            call.enqueue(new Callback<Map<String, Object>>() {
-                @Override
-                public void onResponse(Call<Map<String, Object>> call, Response<Map<String, Object>> response) {
-                    if (response.isSuccessful() && response.body() != null) {
-                        try {
-                            Map<String, Object> data = response.body();
-                            if ("success".equals(data.get("status"))) {
-                                Log.d("SettingsActivity", "阈值设置已保存");
-                            } else {
-                                Log.e("SettingsActivity", "保存阈值设置失败: " + data.get("message"));
-                            }
-                        } catch (Exception e) {
-                            e.printStackTrace();
-                            Log.e("SettingsActivity", "解析响应数据失败");
-                        }
-                    } else {
-                        Log.e("SettingsActivity", "保存阈值设置失败");
-                    }
-                }
-
-                @Override
-                public void onFailure(Call<Map<String, Object>> call, Throwable t) {
-                    Log.e("SettingsActivity", "保存阈值设置失败: " + t.getMessage());
-                }
-            });
-        }
-    }
-
-//    private void checkOverlayPermissionAndStartCapture() {
-//        // 检查悬浮窗权限
-//        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
-//            Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-//                    Uri.parse("package:" + getPackageName()));
-//            startActivityForResult(intent, REQUEST_CODE_OVERLAY_PERMISSION);
-//            Toast.makeText(this, "请授予悬浮窗权限", Toast.LENGTH_LONG).show();
-//        } else {
-//            // 请求屏幕捕获权限
-//            MediaProjectionManager projectionManager = (MediaProjectionManager)
-//                    getSystemService(Context.MEDIA_PROJECTION_SERVICE);
-//            startActivityForResult(projectionManager.createScreenCaptureIntent(), REQUEST_CODE_SCREEN_CAPTURE);
-//        }
-//    }
-//
-//    @Override
-//    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-//        super.onActivityResult(requestCode, resultCode, data);
-//
-//        if (requestCode == REQUEST_CODE_OVERLAY_PERMISSION) {
-//            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && Settings.canDrawOverlays(this)) {
-//                checkOverlayPermissionAndStartCapture();
-//            } else {
-//                Toast.makeText(this, "需要悬浮窗权限才能使用此功能", Toast.LENGTH_SHORT).show();
-//            }
-//        } else if (requestCode == REQUEST_CODE_SCREEN_CAPTURE && resultCode == RESULT_OK && data != null) {
-//            // 启动悬浮窗服务
-//            Intent intent = new Intent(this, FloatingWindowService.class);
-//            intent.putExtra("resultCode", resultCode);
-//            intent.putExtra("data", data);
-//            startService(intent);
-//
-//            // 提示用户悬浮窗已启动
-//            Toast.makeText(this, "悬浮窗已启动，可以返回桌面使用", Toast.LENGTH_LONG).show();
-//        }
-//    }
-
-    private void showUrlWithRequest(String url) {
-        Toast.makeText(this, url, Toast.LENGTH_LONG).show();
-    }
-    
-    /**
-     * 向服务器发送时间触发开关状态
-     * @param isEnabled 开关状态
-     */
-    private void updateTimeTriggerSetting(boolean isEnabled) {
-        ApiService apiService = ApiClient.getApiService(this);
-        if (apiService != null) {
-            // 构造请求数据
-            Map<String, Object> requestData = new HashMap<>();
-            requestData.put("time_trigger_enabled", isEnabled);
-            
-            // 发送请求
-            requestData.putAll(getCurrentThresholdValues());
-            Call<Map<String, Object>> call = apiService.saveThresholds(requestData);
-            call.enqueue(new Callback<Map<String, Object>>() {
-                @Override
-                public void onResponse(Call<Map<String, Object>> call, Response<Map<String, Object>> response) {
-                    if (response.isSuccessful()) {
-                        Log.d("SettingsActivity", "时间触发开关状态更新成功: " + isEnabled);
-                    } else {
-                        Log.e("SettingsActivity", "时间触发开关状态更新失败: " + response.message());
-                    }
-                }
-
-                @Override
-                public void onFailure(Call<Map<String, Object>> call, Throwable t) {
-                    Log.e("SettingsActivity", "时间触发开关状态更新失败: " + t.getMessage());
-                }
-            });
-        }
-    }
-
-    /**
-     * 获取当前界面中的阈值数值
-     */
-    private Map<String, Object> getCurrentThresholdValues() {
-        Map<String, Object> values = new HashMap<>();
-        try {
-            String dailyExpense = etDailyExpense.getText().toString();
-            if (!dailyExpense.isEmpty()) {
-                values.put("daily_expense", Float.parseFloat(dailyExpense));
+            @Override
+            public void onFailure(Call<Map<String, Object>> call, Throwable error) {
+                if (generation == loadGeneration && !isDestroyed()) failed();
             }
-        } catch (NumberFormatException e) {
-            e.printStackTrace();
-        }
-        return values;
+
+            private void failed() {
+                finishSync();
+                notifyUser(saving ? "本机设置已保存，主机同步失败" : "未读取到主机设置，请检查地址和网络");
+            }
+        });
+    }
+
+    private void finishSync() {
+        saveButton.setEnabled(true);
+        etDailyExpense.setEnabled(true);
+        switchTimeTrigger.setEnabled(loadedTrigger != null);
+    }
+
+    private void notifyUser(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
     }
 }
 

@@ -28,21 +28,35 @@
         :dim="dim"
         :lights="lights"
         :express="express"
+        :playing="!!match && !express"
+        :cart="match?.phase === 'play' ? match.sim.cart : null"
         :effects="effects"
         @use="interact"
       />
       <svg v-if="visiblePaths.length" class="paths" :viewBox="'0 0 ' + width + ' ' + height">
         <polyline v-for="pet in visiblePaths" :key="pet.role.id" :points="line(pet)" />
       </svg>
+      <BridgeGame v-if="match" :match="match" @tap="match.sim.tap()" />
+      <canvas
+        ref="stage"
+        width="1248"
+        height="690"
+        v-show="onStage"
+        class="room-stage"
+        :style="stageStyle"
+        :aria-label="show?.item.title"
+      />
       <button
         v-for="pet in pets"
         :key="pet.role.id"
         class="pet"
         :aria-label="pet.role.name"
         :title="pet.role.guest ? '巡游访客' : pet.role.name + ' · ' + pet.role.cli_provider"
-        :style="{ transform: 'translate3d(' + pet.x + 'px,' + pet.y + 'px,0)', '--size': badgeScale }"
+        :style="petStyle(pet)"
         :class="{
           riding: pet.lift,
+          interacting: !!pet.pose,
+          performing: onStage && show.members.includes(pet),
           swing: pet.action === 'swing',
           sleeping: pet.action === 'sleep',
           dancing: pet.action === 'dance',
@@ -50,17 +64,11 @@
         }"
         @click="choose(pet)"
       >
-        <span v-if="!pet.role.guest || pet.activity" class="tag">{{
+        <span v-if="!pet.pose && (!pet.role.guest || pet.activity)" class="tag">{{
           pet.role.guest ? pet.activity : pet.role.name + (pet.activity ? ' · ' + pet.activity : '')
         }}</span>
-        <span
-          class="sprite"
-          :style="{
-            backgroundImage: art(pet.role.cli_provider),
-            backgroundPosition: ((pet.frame % 4) * 100) / 3 + '% ' + (pet.frame < 4 ? 0 : 100) + '%',
-            transform: 'scaleX(' + pet.face + ')'
-          }"
-        ></span>
+        <span class="sprite" :style="spriteStyle(pet)"></span>
+        <PetCue v-if="pet.pose?.cue" :cue="pet.pose.cue" />
       </button>
       <div
         v-if="effect"
@@ -73,14 +81,33 @@
     </div>
   </div>
   <footer class="map-controls">
-    <span>{{ tip || '滚轮缩放 · 拖动画面 · 点击菱形使用物品' }}</span>
+    <span class="hint">{{
+      tip || (show ? showHint : match ? matchHint : '滚轮缩放 · 拖动画面 · 点击菱形使用物品')
+    }}</span>
+    <div class="games">
+      <template v-if="show">
+        <button @click="watchShow">
+          {{ show.item.title }} ·
+          {{ show.phase === 'gather' ? show.ready + '/' + show.members.length : '观看' }}
+        </button>
+        <button @click="play.stopShow()">结束互动</button>
+      </template>
+      <template v-else-if="match">
+        <button @click="watchGame">看比赛</button>
+        <button @click="play.stop()">结束比赛</button>
+      </template>
+      <template v-else>
+        <button aria-label="走廊短跑" @click="startGame('race')"><FlagOutlined /> 走廊短跑</button>
+        <button aria-label="气球对打" @click="startGame('balloon')"><RocketOutlined /> 气球对打</button>
+      </template>
+    </div>
     <div>
       <button :aria-pressed="showRoutes" title="显示角色当前路线" @click="showRoutes = !showRoutes">
         路线
       </button>
       <button :disabled="zoom <= 1" aria-label="缩小" @click="scaleAt(zoom / 1.25)"><MinusOutlined /></button>
       <button title="查看全景" @click="reset">{{ Math.round(zoom * 100) }}%</button>
-      <button :disabled="zoom >= 3" aria-label="放大" @click="scaleAt(zoom * 1.25)"><PlusOutlined /></button>
+      <button :disabled="zoom >= 4" aria-label="放大" @click="scaleAt(zoom * 1.25)"><PlusOutlined /></button>
       <button title="查看全景" aria-label="查看全景" @click="reset"><CompressOutlined /></button>
     </div>
   </footer>
@@ -88,8 +115,19 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, reactive, shallowRef, watch, triggerRef } from 'vue'
-import { MinusOutlined, PlusOutlined, CompressOutlined } from '@ant-design/icons-vue'
-import { advance, spawn, cast, headTo, art, closest } from './residents'
+import {
+  MinusOutlined,
+  PlusOutlined,
+  CompressOutlined,
+  FlagOutlined,
+  RocketOutlined
+} from '@ant-design/icons-vue'
+import { advance, spawn, cast, headTo, art, closest, walk, spriteUrl } from './residents'
+import { roomAnimation } from './roomAnimation'
+import roomAtlas from '@/assets/base-rooms.png'
+import { createPlayground, track } from './playground.mjs'
+import BridgeGame from './BridgeGame.vue'
+import PetCue from './PetCue.vue'
 import { width, height, byName } from './layout.mjs'
 import StationScene from './StationScene.vue'
 const props = defineProps({ state: { type: Object, required: true }, counts: Object })
@@ -108,6 +146,55 @@ function retry() {
   attempt.value++
 }
 const pets = shallowRef([])
+const play = createPlayground()
+const show = shallowRef(null)
+const stage = ref(null)
+const onStage = ref(false)
+const showHint = computed(
+  () =>
+    show.value.room.name + ' · ' + (show.value.phase === 'gather' ? '等待居民到场' : show.value.item.title)
+)
+const stageStyle = computed(() => {
+  const r = show.value?.room
+  return r ? { left: r.x + 'px', top: r.y - r.h + 6 + 'px', width: r.w + 'px', height: r.h + 'px' } : {}
+})
+const sheets = new Map()
+function sheet(url) {
+  if (!sheets.has(url)) {
+    const image = new Image()
+    image.src = url
+    sheets.set(url, image)
+  }
+  return sheets.get(url)
+}
+let currentShow, renderShow, images, followShow
+function updateShow() {
+  const event = play.show
+  if (followShow !== event) followShow = null
+  if (event !== currentShow) {
+    currentShow = event
+    renderShow = null
+    if (event) {
+      const sprites = event.members.map((p) =>
+        [false, true].map((gesture) => sheet(spriteUrl(p.role.cli_provider, gesture)))
+      )
+      const background = sheet(roomAtlas)
+      images = [background, ...sprites.flat()]
+      renderShow = roomAnimation(stage.value, background, sprites)
+    }
+  }
+  onStage.value = event?.phase === 'play' && images.every((im) => im.complete && im.naturalWidth)
+  if (onStage.value && followShow) watchShow()
+  if (onStage.value) renderShow(event)
+  show.value = event && { ...event }
+}
+const match = shallowRef(null)
+const matchHint = computed(() => {
+  const game = match.value
+  if (game?.kind === 'balloon' && game.phase === 'play') return '点击气球，帮居民接球'
+  return game ? game.title + ' · ' + game.label : ''
+})
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 const tip = ref('')
 const effect = ref(null)
 const focusId = ref('')
@@ -123,6 +210,48 @@ const worldStyle = computed(() => ({
   height: height + 'px',
   transform: `translate(${pan.value.x}px,${pan.value.y}px) scale(${scale.value})`
 }))
+function petStyle(p) {
+  const pose = p.pose
+  return {
+    transform: `translate3d(${p.x + (pose?.offset || 0)}px,${p.y + (pose?.lane || 0)}px,0)`,
+    '--size': badgeScale.value,
+    '--rise': -(pose?.rise || 0) + 'px',
+    '--face': p.face,
+    zIndex: pose?.cue === 'crown' ? 6 : pose ? 3 : 1
+  }
+}
+function spriteStyle(p) {
+  const frame = p.pose?.frame ?? p.frame
+  const gesture = frame === 'gesture'
+  return {
+    backgroundImage: art(p.role.cli_provider, gesture),
+    backgroundPosition: gesture
+      ? 'center bottom'
+      : ((frame % 4) * 100) / 3 + '% ' + (frame < 4 ? 0 : 100) + '%',
+    backgroundSize: gesture ? 'contain' : undefined,
+    transform: `translateY(var(--rise)) rotate(${p.pose?.tilt || 0}deg) scaleX(${p.face})`
+  }
+}
+function watchGame() {
+  zoom.value = Math.max(1, Math.min(3, size.value.w / (1080 * fit.value)))
+  position(size.value.w / 2 - track.mid * scale.value, size.value.h / 2 - (track.y - 140) * scale.value)
+}
+function watchShow() {
+  followShow = null
+  const r = play.show?.room
+  if (!r) return
+  zoom.value = Math.max(
+    1,
+    Math.min(4, size.value.w / ((r.w + 178) * fit.value), size.value.h / ((r.h + 132) * fit.value))
+  )
+  position(size.value.w / 2 - (r.x + r.w / 2) * scale.value, size.value.h / 2 - (r.y - r.h / 2) * scale.value)
+}
+function startGame(kind) {
+  if (!ready.value || !play.start(kind, pets.value)) return notice('需要两位空闲居民才能开赛')
+  match.value = play.match
+  express.value = false
+  watchGame()
+}
 const clamp = (v, total, visible) =>
   total <= visible ? (visible - total) / 2 : Math.min(0, Math.max(visible - total, v))
 function position(x, y) {
@@ -132,12 +261,14 @@ function position(x, y) {
   }
 }
 function reset() {
+  followShow = null
   zoom.value = 1
   position(0, 0)
 }
 function scaleAt(value, x = size.value.w / 2, y = size.value.h / 2) {
+  followShow = null
   const previous = zoom.value
-  zoom.value = Math.max(1, Math.min(3, value))
+  zoom.value = Math.max(1, Math.min(4, value))
   const ratio = zoom.value / previous
   position(x - (x - pan.value.x) * ratio, y - (y - pan.value.y) * ratio)
 }
@@ -158,6 +289,7 @@ function move(e) {
     dy = e.clientY - drag.y
   if (!moved && Math.hypot(dx, dy) < 5) return
   moved = true
+  followShow = null
   viewport.value.setPointerCapture(e.pointerId)
   position(drag.start.x + dx, drag.start.y + dy)
 }
@@ -181,6 +313,7 @@ function notice(text, room) {
 }
 function choose(pet) {
   if (!pet.role.guest) return emit('role', pet.role)
+  if (pet.pose) return
   pet.frame = 5
   pet.wait = 0.8
   pet.activity = '你好！'
@@ -188,7 +321,12 @@ function choose(pet) {
 }
 const visiblePaths = computed(() =>
   pets.value.filter(
-    (p) => p.path.length && (showRoutes.value || p.task?.manual || p.role.id === focusId.value)
+    (p) =>
+      p.path.length &&
+      (showRoutes.value ||
+        p.task?.manual ||
+        p.role.id === focusId.value ||
+        (show.value?.manual && show.value.members.includes(p)))
   )
 )
 const line = (p) => [p, ...p.path].map((v) => v.x + ',' + (v.y - 6)).join(' ')
@@ -202,10 +340,12 @@ function activate(room, action) {
   temporary(room.name, () => delete effects[room.name])
 }
 function sendTo(room, id, item = room.items[0], count = 1) {
-  const group = id ? pets.value.filter((p) => p.role.id === id) : closest(pets.value, room, item, count)
-  if (!group.length) return
+  const available = pets.value.filter((p) => !p.busy)
+  const group = id ? available.filter((p) => p.role.id === id) : closest(available, room, item, count)
+  if (!group.length) return notice('角色正在工作，稍后再试')
   const gathering = group.length > 1 ? { members: group } : null
   group.forEach((pet, i) => {
+    play.interrupt(pet)
     headTo(pet, room, item, (i - (group.length - 1) / 2) * Math.min(101, room.w / group.length), true)
     if (gathering) pet.task.gathering = gathering
   })
@@ -214,6 +354,20 @@ function sendTo(room, id, item = room.items[0], count = 1) {
 }
 function interact(room, item) {
   const action = item.action
+  if (room.studio) {
+    if (play.show?.item === item) return watchShow()
+    if (!play.startShow(room, item, pets.value))
+      return notice(item.title + '需要 ' + item.places.length + ' 位空闲居民')
+    clearTimeout(timer)
+    tip.value = ''
+    effect.value = null
+    focusId.value = ''
+    if (!reducedMotion.matches) {
+      reset()
+      followShow = play.show
+    }
+    return
+  }
   if (['讨论室', '留言板', '信箱', '游乐厅'].includes(action)) return emit('open', action)
   if (action === 'arcade') return emit('open', '节奏挑战')
   if (action === 'telescope') return emit('open', '观星台')
@@ -226,6 +380,7 @@ function interact(room, item) {
     return notice(lights.value ? '已开启走廊照明' : '已切换夜间照明')
   }
   if (action === 'delivery') {
+    play.stop()
     express.value = true
     temporary('delivery', () => (express.value = false), 9500)
     return notice('快递车正在中层连廊加速送件')
@@ -266,6 +421,7 @@ function arrive(pet, task) {
     gather: '在圆桌就座'
   }
   if (task.action === 'robot') {
+    play.stop()
     express.value = true
     temporary('delivery', () => (express.value = false), 12000)
   }
@@ -273,6 +429,7 @@ function arrive(pet, task) {
     notice((task.gathering ? '大家' : pet.role.name) + ' · ' + outcomes[task.action], room)
 }
 function locate(id) {
+  followShow = null
   const pet = pets.value.find((p) => p.role.id === id)
   if (!pet) return
   zoom.value = 1.8
@@ -291,11 +448,15 @@ watch(
       pet.role = role
       const plan = state.residents[role.id]
       if (plan?.day === date && pet.day !== date) {
+        if (plan.route.length) play.interrupt(pet)
         pet.route = [...plan.route]
         pet.day = date
       }
       const job = state.queue.find((j) => j.role === role.id)
-      if (job && !pet.busy) headTo(pet, byName[job.daily ? '信箱' : '讨论室'])
+      if (job && !pet.busy) {
+        play.interrupt(pet)
+        headTo(pet, byName[job.daily ? '信箱' : '讨论室'])
+      }
       pet.busy = !!job
       return pet
     })
@@ -306,9 +467,13 @@ let frame,
   observer,
   last = 0
 function draw(now) {
-  if (ready.value && now - last >= 32) {
+  if (ready.value && !document.hidden && now - last >= 32) {
     const dt = Math.min(0.09, (now - last) / 1000)
+    play.tick(dt, now, pets.value, walk, !reducedMotion.matches && !express.value)
+    updateShow()
+    match.value = play.match && { ...play.match }
     for (const pet of pets.value) {
+      if (pet.pose) continue
       const arrived = advance(pet, dt, now)
       if (arrived) arrive(pet, arrived)
     }

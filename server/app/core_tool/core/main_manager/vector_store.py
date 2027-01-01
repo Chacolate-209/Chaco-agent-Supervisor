@@ -73,8 +73,8 @@ def _index_operation(method):
 class LocalSearchIndex:
     """Thread-safe embedded derived index shared by all active namespaces."""
 
-    def __init__(self, dim: int = 768, db_path: Optional[Path] = None):
-        self.dim = int(dim)
+    def __init__(self, dim: Optional[int] = None, db_path: Optional[Path] = None):
+        self.dim = int(dim if dim is not None else resource_manager.EMBEDDING_DIM)
         self.db_path = db_path or (get_data_path() / "search" / "chaco_search.db")
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
@@ -147,6 +147,16 @@ class LocalSearchIndex:
                 logger.warning("sqlite-vec table initialization failed; using exact scan: %s", exc)
         connection.commit()
 
+    def _stored_vector_dimension(self, connection: sqlite3.Connection) -> Optional[int]:
+        """Return the dimension of an existing vec0 table, or None/unknown."""
+        row = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='search_vectors'"
+        ).fetchone()
+        if not row or not row["sql"]:
+            return None
+        match = re.search(r"float\s*\[\s*(\d+)\s*\]", str(row["sql"]))
+        return int(match.group(1)) if match else -1
+
     def _migrate_embedding_profile(self, connection: sqlite3.Connection) -> None:
         """Discard only derived search data when the embedding space changes.
 
@@ -162,12 +172,22 @@ class LocalSearchIndex:
         has_documents = bool(
             connection.execute("SELECT 1 FROM search_documents LIMIT 1").fetchone()
         )
-        if previous != profile and (previous or has_documents):
-            logger.info(
-                "Embedding profile changed from %s to %s; rebuilding local search index",
-                previous or "legacy-unknown",
-                profile,
-            )
+        stored_dim = self._stored_vector_dimension(connection) if self._vec_enabled else None
+        dimension_mismatch = stored_dim is not None and stored_dim != self.dim
+        profile_changed = previous != profile and (previous or has_documents)
+        if profile_changed or dimension_mismatch:
+            if dimension_mismatch:
+                logger.warning(
+                    "Local search vector dimension mismatch: db=%s expected=%s; rebuilding derived index",
+                    stored_dim if stored_dim not in {None, -1} else "unknown",
+                    self.dim,
+                )
+            if profile_changed:
+                logger.info(
+                    "Embedding profile changed from %s to %s; rebuilding local search index",
+                    previous or "legacy-unknown",
+                    profile,
+                )
             if self._vec_enabled:
                 connection.execute("DROP TABLE IF EXISTS search_vectors")
             connection.execute("DELETE FROM search_documents_fts")

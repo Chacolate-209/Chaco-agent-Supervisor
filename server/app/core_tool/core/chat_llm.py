@@ -2,6 +2,7 @@ import base64
 import io
 import os
 import requests
+import threading
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -14,6 +15,23 @@ from server.app.core_tool.core.llm_error_handling import (
     resolve_retry_delay_seconds,
     run_llm_request,
 )
+
+
+_OPENAI_CLIENTS: dict[tuple[str, str], OpenAI] = {}
+_OPENAI_CLIENTS_LOCK = threading.Lock()
+
+
+def _get_openai_client(*, base_url: str, api_key: str) -> OpenAI:
+    """Reuse HTTP clients so each LLM call does not pay SDK/proxy setup again."""
+    cache_key = (str(base_url), str(api_key))
+    with _OPENAI_CLIENTS_LOCK:
+        client = _OPENAI_CLIENTS.get(cache_key)
+        if client is None:
+            client = OpenAI(base_url=base_url, api_key=api_key)
+            _OPENAI_CLIENTS[cache_key] = client
+        return client
+
+
 def _extract_json_object(text: str) -> str:
     if not text:
         return text
@@ -147,7 +165,7 @@ def Chat_llm_raw(
             messages[0]["content"] += f"\n\n历史对话：\n{history}"
         messages.append({"role": "user", "content": message})
 
-        client = OpenAI(base_url=base_url, api_key=api_key)
+        client = _get_openai_client(base_url=base_url, api_key=api_key)
         extra = {}
         model_l = str(model_name or "").lower()
         if "qwen3" in model_l:
@@ -284,7 +302,7 @@ def Chat_vision(image_path, message, prompt="", model_name=None):
         if not api_key:
             return "视觉LLM API密钥未配置，请在配置界面中设置"
 
-        client = OpenAI(api_key=api_key, base_url=base_url)
+        client = _get_openai_client(base_url=base_url, api_key=api_key)
 
         messages = []
         if prompt:
@@ -323,4 +341,3 @@ def Chat_vision(image_path, message, prompt="", model_name=None):
         return response.choices[0].message.content
     except Exception as e:
         return f"视觉模型对话失败: {format_llm_exception(e)}"
-

@@ -52,6 +52,9 @@ public final class ServerEndpoint {
                 host = "[" + host + "]";
             }
             int port = uri.getPort() == -1 ? 7000 : uri.getPort();
+            if (port < 1 || port > 65535) {
+                throw new IllegalArgumentException("服务器端口应在 1 到 65535 之间");
+            }
             return scheme + "://" + host + ":" + port + CONNECT_PATH;
         } catch (URISyntaxException exception) {
             throw new IllegalArgumentException("服务器地址格式不正确", exception);
@@ -62,6 +65,15 @@ public final class ServerEndpoint {
     public static String serverRoot(String connectUrl) {
         String normalized = normalizeConnectUrl(connectUrl);
         return normalized.substring(0, normalized.length() - CONNECT_PATH.length() + 1);
+    }
+
+    /** Workbench returns root-relative /api/... URLs, independent of the connect prefix. */
+    public static String avatarUrl(String connectUrl, String value) {
+        String path = value == null ? "" : value.trim();
+        if (path.isEmpty() || path.startsWith("http://") || path.startsWith("https://")) {
+            return path;
+        }
+        return serverRoot(connectUrl) + (path.startsWith("/") ? path.substring(1) : path);
     }
 
     public static String mobileEventsUrl(String connectUrl, String clientId) {

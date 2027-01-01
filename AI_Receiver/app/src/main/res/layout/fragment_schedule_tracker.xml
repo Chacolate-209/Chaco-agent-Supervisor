@@ -194,7 +194,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="保存后可在时间轴中回顾这次专注"
+            android:text="计时记录会保存到主机，供生成报告时使用"
             android:textSize="14sp"
             android:textColor="@color/ai_muted"
             android:textAlignment="center"

@@ -24,6 +24,7 @@ import shutil
 import threading
 import tempfile
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 import io
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
@@ -41,6 +42,9 @@ from server.app.core_tool.core.library_policy import is_library_manager_conversa
 ROOT_NAMES = ("work", "diary", "library", "materials", "exchange")
 WRITABLE_ROOTS = frozenset({"work", "diary"})
 READ_COMMANDS = frozenset({"ls", "cat", "head", "tail", "extract", "grep", "find", "stat"})
+PARALLEL_SAFE_COMMANDS = frozenset(READ_COMMANDS | {"pwd"})
+MAX_FILE_BATCH = 8
+FILE_BATCH_WORKERS = 4
 _MAX_READ_CHARS = 12000
 _MAX_LIST_ENTRIES = 200
 _MAX_GREP_MATCHES = 200
@@ -438,6 +442,109 @@ def run_file_command(
         with _SHARED_FILE_WRITE:
             return _execute_command(conversation_id, raw_command, verb, tokens, content, old_text, new_text)
     return _execute_command(conversation_id, raw_command, verb, tokens, content, old_text, new_text)
+
+
+def normalize_file_batch(commands: Any) -> List[Dict[str, Any]]:
+    """Validate a bounded batch of file command objects.
+
+    A string entry is shorthand for ``{"command": "<command>"}``.  Object
+    entries may carry their own ``content``/``old_text``/``new_text`` so writes
+    can be mixed with reads; the list order is the model-visible order.
+    """
+    if not isinstance(commands, list):
+        raise ValueError("commands 必须是数组")
+    if not commands:
+        raise ValueError("commands 不能为空")
+    if len(commands) > MAX_FILE_BATCH:
+        raise ValueError(f"一次最多批量执行 {MAX_FILE_BATCH} 条命令")
+    normalized: List[Dict[str, Any]] = []
+    for index, raw in enumerate(commands, 1):
+        if isinstance(raw, str):
+            entry = {"command": raw.strip()}
+        elif isinstance(raw, dict):
+            entry = {"command": str(raw.get("command") or "").strip()}
+            for key in ("content", "old_text", "new_text"):
+                if key in raw and raw.get(key) is not None:
+                    entry[key] = raw.get(key)
+        else:
+            raise ValueError(f"第 {index} 条命令必须是字符串或对象")
+        command = entry["command"]
+        if not command:
+            raise ValueError(f"第 {index} 条命令缺少 command")
+        if "\n" in command or "\r" in command:
+            raise ValueError(f"第 {index} 条命令必须是单行")
+        normalized.append(entry)
+    return normalized
+
+
+def _batch_entry_is_parallel_safe(entry: Dict[str, Any]) -> bool:
+    command = str(entry.get("command") or "").strip()
+    if not command:
+        return False
+    try:
+        tokens = shlex.split(command, posix=True)
+    except ValueError:
+        return False
+    if not tokens or any(
+        token in {";", "&&", "||", "|", ">", ">>", "<", "`"} for token in tokens
+    ):
+        return False
+    return tokens[0].lower() in PARALLEL_SAFE_COMMANDS
+
+
+def _run_batch_entry(conversation_id: Any, entry: Dict[str, Any]) -> Dict[str, Any]:
+    return run_file_command(
+        conversation_id,
+        entry["command"],
+        content=entry.get("content"),
+        old_text=entry.get("old_text"),
+        new_text=entry.get("new_text"),
+    )
+
+
+def run_file_batch(conversation_id: Any, commands: Any) -> List[Dict[str, Any]]:
+    """Execute file commands in order, parallelizing only safe read runs.
+
+    Consecutive read-only/pwd commands form a concurrent group.  Every cd or
+    write command is an exclusive barrier: earlier groups finish before it and
+    later groups start only after it.  The returned list follows the input
+    order, independent of completion order.
+    """
+    entries = normalize_file_batch(commands)
+    results: List[Dict[str, Any]] = [{} for _ in entries]
+    index = 0
+    while index < len(entries):
+        if not _batch_entry_is_parallel_safe(entries[index]):
+            results[index] = _run_batch_entry(conversation_id, entries[index])
+            index += 1
+            continue
+        end = index
+        while end < len(entries) and _batch_entry_is_parallel_safe(entries[end]):
+            end += 1
+        group = entries[index:end]
+        if len(group) == 1:
+            results[index] = _run_batch_entry(conversation_id, group[0])
+        else:
+            with ThreadPoolExecutor(
+                max_workers=min(FILE_BATCH_WORKERS, len(group)),
+                thread_name_prefix="file-batch",
+            ) as pool:
+                futures = [
+                    pool.submit(_run_batch_entry, conversation_id, entry)
+                    for entry in group
+                ]
+                for offset, future in enumerate(futures):
+                    try:
+                        results[index + offset] = future.result()
+                    except Exception as exc:  # defensive: run_file_command normally returns errors
+                        results[index + offset] = {
+                            "success": False,
+                            "message": f"file 批处理执行失败：{exc}",
+                            "read_result": False,
+                            "command": group[offset].get("command", ""),
+                        }
+        index = end
+    return results
 
 
 def _execute_command(conversation_id, raw_command, verb, tokens, content, old_text, new_text):
@@ -851,7 +958,11 @@ __all__ = [
     "ROOT_NAMES",
     "WRITABLE_ROOTS",
     "READ_COMMANDS",
+    "PARALLEL_SAFE_COMMANDS",
+    "MAX_FILE_BATCH",
     "run_file_command",
+    "run_file_batch",
+    "normalize_file_batch",
     "resolve_handoff_file",
     "render_fs_context",
     "supervisor_work_dir",

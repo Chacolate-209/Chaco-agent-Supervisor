@@ -770,6 +770,11 @@ class RunMixin:
             value = cls.DEFAULT_RECENT_CONTEXT_LIMIT
         return min(max(value, 1), 30)
 
+    @staticmethod
+    def _trim_for_context(text: str, *, limit: int) -> str:
+        preview = " ".join(text.split())
+        return preview if len(preview) <= limit else preview[:limit - 1] + "…"
+
     @classmethod
     def _format_conversation_title(
         cls,

@@ -105,19 +105,50 @@ class SupervisorTurn:
         if tool == "file":
             from .supervisor_fs import get_cwd, READ_COMMANDS, _resolve
             command = params.get("command", "")
-            try:
-                tokens = shlex.split(command)
-                if tokens and tokens[0] in READ_COMMANDS:
-                    version = [self.revisions.get("file", 0)]
-                    # Changes made externally can also make a second read useful.
-                    if tokens[0] in {"head", "tail", "cat", "stat", "extract"}:
-                        path = _resolve(conversation_id, tokens[-1])[2]
-                        stat = path.stat()
-                        version.extend([stat.st_size, stat.st_mtime_ns])
-                params = {**params, "command": tokens}
-            except (OSError, ValueError, RuntimeError):
-                pass
-            version = [get_cwd(conversation_id), version]
+            if params.get("commands") is not None:
+                from .supervisor_fs import normalize_file_batch
+
+                version = [self.revisions.get("file", 0)]
+                try:
+                    entries = normalize_file_batch(params.get("commands"))
+                    normalized_entries = []
+                    for entry in entries:
+                        try:
+                            tokens = shlex.split(entry["command"])
+                        except ValueError:
+                            tokens = []
+                        normalized_entry = {"command": tokens}
+                        for key in ("content", "old_text", "new_text"):
+                            if key in entry:
+                                normalized_entry[key] = entry[key]
+                        normalized_entries.append(normalized_entry)
+                        if tokens and tokens[0] in READ_COMMANDS:
+                            # Changes made externally can also make a second read useful.
+                            if tokens[0] in {"head", "tail", "cat", "stat", "extract"}:
+                                try:
+                                    path = _resolve(conversation_id, tokens[-1])[2]
+                                    stat = path.stat()
+                                    version.extend([stat.st_size, stat.st_mtime_ns])
+                                except (OSError, ValueError, RuntimeError):
+                                    pass
+                    params = {**params, "commands": normalized_entries}
+                except (OSError, ValueError, RuntimeError):
+                    pass
+                version = [get_cwd(conversation_id), version]
+            else:
+                try:
+                    tokens = shlex.split(command)
+                    if tokens and tokens[0] in READ_COMMANDS:
+                        version = [self.revisions.get("file", 0)]
+                        # Changes made externally can also make a second read useful.
+                        if tokens[0] in {"head", "tail", "cat", "stat", "extract"}:
+                            path = _resolve(conversation_id, tokens[-1])[2]
+                            stat = path.stat()
+                            version.extend([stat.st_size, stat.st_mtime_ns])
+                    params = {**params, "command": tokens}
+                except (OSError, ValueError, RuntimeError):
+                    pass
+                version = [get_cwd(conversation_id), version]
         elif tool in {"schedule", "meeting"} and operation == "read":
             version = self.revisions.get(tool, 0)
         elif tool == "delegate_agent" and operation == "audit":
@@ -136,7 +167,22 @@ class SupervisorTurn:
             message = result.get("message") or result.get("content") or ""
             evidence = []
             if tool == "file":
-                if payload.get("read_result"):
+                if payload.get("batch"):
+                    for item in payload.get("results") or []:
+                        if not isinstance(item, dict) or not item.get("success"):
+                            continue
+                        item_command = str(item.get("command") or "")
+                        verb = item_command.strip().partition(" ")[0].lower()
+                        if item.get("read_result"):
+                            block_id = item.get("block_id")
+                            block = manager.get_block(block_id) if block_id else None
+                            evidence.append(block.data if block is not None else item.get("message"))
+                        elif verb not in {"cd", "pwd"} and item.get("changed", True):
+                            self.revisions["file"] = self.revisions.get("file", 0) + 1
+                            evidence.append([item_command, item.get("message")])
+                        elif verb in {"cd", "pwd"}:
+                            evidence.append(item.get("message"))
+                elif payload.get("read_result"):
                     evidence.append(payload.get("output"))
                 else:
                     verb = str(params.get("command") or "").strip().partition(" ")[0].lower()

@@ -22,7 +22,7 @@ public class ApiClient {
     private static final int CONNECT_TIMEOUT = 30; // 连接超时时间，单位秒
     private static final int READ_TIMEOUT = 60;    // 读取超时时间，单位秒
     private static final int WRITE_TIMEOUT = 60;   // 写入超时时间，单位秒
-    private static final int TRANSFER_TIMEOUT = 3600; // 2 GiB 文件传输最长一小时
+    private static final int TRANSFER_TIMEOUT = 3600; // 文件传输最长一小时
 
     // Legacy endpoints resolve below /api/connect/; absolute Retrofit paths resolve from the same server root.
     public static String getBaseUrlFromPreferences(Context context) {
@@ -40,9 +40,18 @@ public class ApiClient {
                 .writeTimeout(writeTimeoutSeconds, TimeUnit.SECONDS)
                 .addInterceptor(chain -> {
                     Request original = chain.request();
+                    if ("unconfigured.invalid".equals(original.url().host())) {
+                        throw new java.net.UnknownHostException("请先在设置中填写主机地址");
+                    }
+                    String configuredUrl = ServerSettings.getConnectUrl(context);
+                    okhttp3.HttpUrl current = okhttp3.HttpUrl.get(configuredUrl);
+                    if (!current.scheme().equals(original.url().scheme())
+                            || !current.host().equals(original.url().host()) || current.port() != original.url().port()) {
+                        throw new IOException("主机地址已更改，请重试");
+                    }
                     Request.Builder request = original.newBuilder();
                     if (original.url().encodedPath().startsWith("/api/life/")) {
-                        String token = ServerSettings.getLifeIngestToken(context);
+                        String token = ServerSettings.getLifeIngestToken(context, configuredUrl);
                         if (!token.isEmpty()) {
                             request.header("Authorization", "Bearer " + token);
                         }
@@ -93,7 +102,7 @@ public class ApiClient {
         return retrofit.create(ApiService.class);
     }
 
-    /** Streaming upload/download service for files up to the server's 2 GiB limit. */
+    /** Streaming upload/download service for large files. */
     public static ApiService getTransferApiService(Context context) {
         String baseUrl = getBaseUrlFromPreferences(context);
         Retrofit retrofit = new Retrofit.Builder()

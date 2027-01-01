@@ -1056,6 +1056,7 @@ class TaskProcessor(RouteGuardrailMixin):
         if tool_name == "file":
             return {
                 "command": str(task_plan.get("command") or "").strip(),
+                "commands": task_plan.get("commands"),
                 "content": task_plan.get("content"),
                 "old_text": task_plan.get("old_text"),
                 "new_text": task_plan.get("new_text"),
@@ -2945,16 +2946,115 @@ class TaskProcessor(RouteGuardrailMixin):
                                           result={"operation": operation})
 
     def _file_command(self, task_plan: Dict[str, Any], user_input: str) -> Dict[str, Any]:
-        """Run one restricted filesystem command for the supervisor."""
-        from server.app.core_tool.core.supervisor_fs import run_file_command
+        """Run one restricted file command, or a batch of them."""
+        from server.app.core_tool.core.supervisor_fs import run_file_batch, run_file_command
 
         params = task_plan.get("params", {}) or {}
         command = str(params.get("command") or "").strip()
+        commands = params.get("commands")
+        if commands is not None:
+            if command:
+                return self._build_agent_response(
+                    success=False,
+                    message="file 的 command 和 commands 只能二选一。",
+                    source="file",
+                )
+            if any(str(params.get(key) or "").strip() for key in ("content", "old_text", "new_text")):
+                return self._build_agent_response(
+                    success=False,
+                    message="批量 commands 的 content/old_text/new_text 要写在各命令对象里，不能放在顶层。",
+                    source="file",
+                )
+            try:
+                outcomes = run_file_batch(
+                    str(getattr(self, "current_conversation_id", "") or ""),
+                    commands,
+                )
+            except ValueError as exc:
+                return self._build_agent_response(
+                    success=False,
+                    message=f"file 批量参数无效：{exc}",
+                    source="file",
+                    result={"batch": True, "error": str(exc)},
+                )
+            if not outcomes:
+                return self._build_agent_response(
+                    success=False,
+                    message="file 批量命令为空。",
+                    source="file",
+                    result={"batch": True, "error": "empty_batch"},
+                )
+            lines: List[str] = []
+            details: List[Dict[str, Any]] = []
+            block_ids: List[int] = []
+            succeeded = 0
+            for index, outcome in enumerate(outcomes, 1):
+                command_text = str(outcome.get("command") or "").strip()
+                shown_command = self._truncate_text(command_text, limit=48)
+                ok = bool(outcome.get("success"))
+                read_result = bool(outcome.get("read_result"))
+                block_id: int | None = None
+                if ok and read_result:
+                    output = str(outcome.get("message") or "")
+                    if output.strip():
+                        block_id = self.data_manager.add_data(
+                            output,
+                            data_type="file",
+                            source="file",
+                            metadata={
+                                "skip_llm_summary": True,
+                                "summary_override": f"文件 {command_text[:80]}",
+                                "file_command": command_text,
+                                "batch_index": index,
+                            },
+                        )
+                        block_ids.append(block_id)
+                        lines.append(f"{index}. {shown_command} → 资料块 #{block_id}")
+                    else:
+                        lines.append(f"{index}. {shown_command} → 已读取，无正文")
+                elif ok:
+                    summary = self._truncate_text(str(outcome.get("message") or "完成"), limit=84)
+                    lines.append(f"{index}. {shown_command} → {summary.replace(chr(10), ' ')}")
+                else:
+                    reason = self._truncate_text(str(outcome.get("message") or "失败"), limit=84)
+                    lines.append(f"{index}. {shown_command} 失败：{reason.replace(chr(10), ' ')}")
+                if ok:
+                    succeeded += 1
+                details.append(
+                    {
+                        "index": index,
+                        "command": command_text,
+                        "success": ok,
+                        "read_result": read_result,
+                        "changed": bool(outcome.get("changed", True)),
+                        "block_id": block_id,
+                        "message": str(outcome.get("message") or ""),
+                    }
+                )
+            failed = len(outcomes) - succeeded
+            all_succeeded = failed == 0
+            message = "\n".join(
+                [f"批量执行 {len(outcomes)} 条：成功 {succeeded}，失败 {failed}。", *lines]
+            )
+            return self._build_agent_response(
+                success=succeeded > 0,
+                message=message,
+                source="file",
+                result={
+                    "batch": True,
+                    "read_result": bool(block_ids),
+                    "commands": [item["command"] for item in details],
+                    "results": details,
+                    "data_block_ids": block_ids,
+                    "failed_count": failed,
+                    "all_succeeded": all_succeeded,
+                },
+            )
         if not command:
             return self._build_agent_response(
                 success=False,
                 message=(
-                    "file 是程序内部的受限文件命令，需要 command；例如 ls work、"
+                    "file 是程序内部的受限文件命令，需要 command 或 commands；例如 ls work、"
                     "cat diary/notes.md、grep 关键词 work、extract library/资料.pdf。"
                 ),
                 source="file",

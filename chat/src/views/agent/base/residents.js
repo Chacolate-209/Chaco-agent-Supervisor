@@ -1,10 +1,17 @@
 import { rooms, byName, destination, planRoute, distance } from './layout.mjs'
 export { rooms } from './layout.mjs'
 const atlases = import.meta.glob('../../../../desktop-pets/art/*-motion.webp', { eager: true, as: 'url' })
-export function art(provider) {
+const gestures = import.meta.glob('../../../../desktop-pets/art/*-gesture.webp', { eager: true, as: 'url' })
+export function spriteUrl(provider, gesture = false) {
   const id = { codex: 'gpt', antigravity: 'gemini', deepseek_harness: 'deepseek' }[provider] || provider
-  const file = (key) => atlases[`../../../../desktop-pets/art/${key}-motion.webp`]
-  return `url("${file(id) || file('opencode')}")`
+  const file = (key) =>
+    gesture
+      ? gestures[`../../../../desktop-pets/art/${key}-gesture.webp`]
+      : atlases[`../../../../desktop-pets/art/${key}-motion.webp`]
+  return file(id) || file('opencode')
+}
+export function art(provider, gesture = false) {
+  return `url("${spriteUrl(provider, gesture)}")`
 }
 const pick = (list) => list[Math.floor(Math.random() * list.length)]
 export function cast(roles) {
@@ -16,7 +23,8 @@ export function cast(roles) {
 }
 
 export function spawn(role, index) {
-  const room = rooms[[5, 4, 10, 8, 0, 6, 1, 9, 7, 2, 3][index % rooms.length]]
+  const position = index % rooms.length
+  const room = rooms[[5, 4, 10, 8, 0, 6, 1, 9, 7, 2, 3][position] ?? position]
   return {
     role,
     ...destination(room, room.items[0], index % 2 ? 42 : -42),
@@ -34,10 +42,11 @@ export function spawn(role, index) {
   }
 }
 
-export function headTo(pet, room, item = room.items[0], offset = 0, manual = false) {
+export function headTo(pet, room, item = room.items[0], offset = 0, manual = false, scheduled = false) {
   const to = destination(room, item, offset)
   pet.path = planRoute(pet, to).points
-  pet.task = { room: room.name, activity: item.activity || room.name, action: item.action, manual }
+  pet.task = { room: room.name, activity: item.activity || room.name, action: item.action, manual, scheduled }
+  pet.reserved = manual || scheduled
   pet.activity = ''
   pet.action = ''
   pet.wait = 0
@@ -58,10 +67,24 @@ export function advance(pet, dt, now) {
     return
   }
   if (!pet.path.length) {
-    const next = byName[pet.route.shift()] || pick(rooms.filter((r) => r.name !== pet.room))
+    if (pet.busy) return
+    const planned = byName[pet.route.shift()]
+    const next = planned || pick(rooms.filter((r) => r.name !== pet.room))
     const items = next.items.filter((i) => i.activity && !['gather', 'pair', 'delivery'].includes(i.action))
-    headTo(pet, next, pick(items) || next.items[0], Math.random() * 54 - 27)
+    headTo(pet, next, pick(items) || next.items[0], Math.random() * 54 - 27, false, !!planned)
   }
+  if (!walk(pet, dt, now)) return
+  const task = pet.task
+  pet.task = null
+  pet.room = task.room
+  pet.activity = task.activity
+  pet.action = task.action
+  pet.frame = task.action === 'sleep' ? 7 : 4
+  pet.wait = task.action === 'sleep' ? 12 : 4 + Math.random() * 4
+  return task
+}
+
+export function walk(pet, dt, now) {
   const target = pet.path[0]
   pet.lift = target.y !== pet.y
   const length = distance(pet, target)
@@ -77,13 +100,6 @@ export function advance(pet, dt, now) {
   pet.y = target.y
   pet.path.shift()
   if (pet.path.length) return
-  const task = pet.task
-  pet.task = null
-  pet.room = task.room
   pet.lift = false
-  pet.activity = task.activity
-  pet.action = task.action
-  pet.frame = task.action === 'sleep' ? 7 : 4
-  pet.wait = task.action === 'sleep' ? 12 : 4 + Math.random() * 4
-  return task
+  return true
 }
